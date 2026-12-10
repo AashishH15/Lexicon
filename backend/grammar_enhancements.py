@@ -829,7 +829,7 @@ def _punctuation_matches(text: str) -> list[dict]:
     candidates: list[dict] = []
 
     for found in re.finditer(
-        r"(?P<word>[ \t]+[,.!?;:\)\]])",
+        r"(?<![ \t])(?P<word>[ \t]+[,.!?;:\)\]])",
         text,
     ):
         original = found.group("word")

@@ -1,6 +1,7 @@
 """Tests for context-based English grammar enhancements."""
 
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -945,3 +946,21 @@ def test_stative_progressive_is_corrected(text, expected):
 )
 def test_stative_progressive_allows_dynamic_polysemes(text):
     assert enhance_matches(text, []) == []
+
+
+def test_space_before_punctuation_matches_single_and_repeated_spaces():
+    text = "Hello , world   !"
+    assert _corrections(text, enhance_matches(text, [])) == [
+        (" ,", ","),
+        ("   !", "!"),
+    ]
+
+
+def test_punctuation_match_is_linear_on_long_whitespace():
+    text = " " * 25000 + "Clean sentence."
+    start = time.monotonic()
+    matches = enhance_matches(text, [])
+    elapsed = time.monotonic() - start
+
+    assert matches == []
+    assert elapsed < 0.25
