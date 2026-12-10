@@ -15,6 +15,10 @@ Native gotchas handled:
 """
 
 import os
+import re
+import stat
+import subprocess
+import sys
 
 block_cipher = None
 
@@ -125,3 +129,103 @@ coll = COLLECT(
     upx_exclude=[],
     name="lexicon-backend",
 )
+
+
+def _inspect_macho_rpaths(binary_path: str) -> tuple[set[str], bool]:
+    """Return existing LC_RPATH entries and whether any load uses @rpath."""
+    res = subprocess.run(
+        ["otool", "-l", binary_path],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    rpaths: set[str] = set()
+    needs_rpath = False
+    section = ""
+    load_cmds = {
+        "cmd LC_LOAD_DYLIB",
+        "cmd LC_LOAD_WEAK_DYLIB",
+        "cmd LC_REEXPORT_DYLIB",
+        "cmd LC_LOAD_UPWARD_DYLIB",
+    }
+    for raw_line in res.stdout.splitlines():
+        line = raw_line.strip()
+        if line.startswith("Load command "):
+            section = ""
+        elif line == "cmd LC_RPATH":
+            section = "rpath"
+        elif line in load_cmds:
+            section = "load"
+        elif section == "rpath" and line.startswith("path "):
+            value = re.sub(r"\s+\(offset\s+\d+\)$", "", line[5:]).strip()
+            if value:
+                rpaths.add(value)
+        elif section == "load" and line.startswith("name @rpath/"):
+            needs_rpath = True
+    return rpaths, needs_rpath
+
+
+def _repair_macos_llama_rpaths(bundle_dir: str) -> None:
+    """Restore @loader_path RPATH on bundled llama_cpp dylibs and verify load."""
+    lib_dir = next(
+        (
+            candidate
+            for candidate in (
+                os.path.join(bundle_dir, "_internal", "llama_cpp", "lib"),
+                os.path.join(bundle_dir, "llama_cpp", "lib"),
+            )
+            if os.path.isdir(candidate)
+        ),
+        None,
+    )
+    if not lib_dir:
+        raise RuntimeError(f"Bundled llama_cpp library directory not found in {bundle_dir}.")
+
+    libllama = os.path.join(lib_dir, "libllama.dylib")
+    if not os.path.isfile(libllama):
+        raise RuntimeError(f"Bundled libllama.dylib not found at {libllama}.")
+
+    for entry in sorted(os.listdir(lib_dir)):
+        if not entry.endswith(".dylib"):
+            continue
+        dylib_path = os.path.join(lib_dir, entry)
+        if os.path.islink(dylib_path) or not os.path.isfile(dylib_path):
+            continue
+        rpaths, needs_rpath = _inspect_macho_rpaths(dylib_path)
+        if "@loader_path" in rpaths:
+            continue
+        rewritten = next((r for r in sorted(rpaths) if r.startswith("@loader_path/..")), None)
+        if not rewritten and not needs_rpath:
+            continue
+
+        mode = os.stat(dylib_path).st_mode
+        if not (mode & stat.S_IWUSR):
+            os.chmod(dylib_path, mode | stat.S_IWUSR)
+
+        if rewritten:
+            subprocess.run(
+                ["install_name_tool", "-rpath", rewritten, "@loader_path", dylib_path],
+                check=True,
+            )
+        else:
+            subprocess.run(
+                ["install_name_tool", "-add_rpath", "@loader_path", dylib_path],
+                check=True,
+            )
+        subprocess.run(
+            ["codesign", "--force", "--sign", "-", dylib_path],
+            check=True,
+        )
+
+    clean_env = dict(os.environ)
+    for var in ("DYLD_LIBRARY_PATH", "DYLD_FALLBACK_LIBRARY_PATH", "LLAMA_CPP_LIB_PATH"):
+        clean_env.pop(var, None)
+    subprocess.run(
+        [sys.executable, "-c", "import ctypes, sys; ctypes.CDLL(sys.argv[1])", libllama],
+        env=clean_env,
+        check=True,
+    )
+
+
+if include_llama and sys.platform == "darwin":
+    _repair_macos_llama_rpaths(os.path.join(DISTPATH, "lexicon-backend"))
