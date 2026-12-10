@@ -207,6 +207,14 @@ def test_readiness_probe_waits_for_http_server(fake_language_tool_server):
     languagetool._wait_for_server(FakeProcess(), base_url)
 
 
+def test_readiness_probe_reports_exit_code_on_early_exit():
+    process = FakeProcess()
+    process.running = False
+
+    with pytest.raises(RuntimeError, match=r"exited before becoming ready \(exit code 1\)"):
+        languagetool._wait_for_server(process, "http://127.0.0.1:1")
+
+
 @pytest.mark.parametrize(
     "result",
     [

@@ -249,3 +249,37 @@ def test_resolve_java_accepts_working_mac_usr_bin_java(monkeypatch):
     assert _resolve_java() == "/usr/bin/java"
     assert calls == [["/usr/libexec/java_home"]]
 
+
+def test_apply_bundled_env_overrides_empty_or_broken_java_home(tmp_path, monkeypatch):
+    resources = tmp_path / "resources"
+    sidecar_dir = resources / "lexicon-backend"
+    sidecar_dir.mkdir(parents=True)
+    shipped_jre = resources / "jre"
+    _make_mac_jre(shipped_jre)
+    expected_home = shipped_jre / "Contents" / "Home"
+
+    monkeypatch.setenv("LEXICON_JAVA_HOME", "")
+    monkeypatch.setenv("JAVA_HOME", str(tmp_path / "nonexistent-jdk"))
+
+    launcher._apply_bundled_env(str(sidecar_dir))
+
+    assert os.path.samefile(os.environ["LEXICON_JAVA_HOME"], expected_home)
+    assert os.path.samefile(os.environ["JAVA_HOME"], expected_home)
+
+
+def test_apply_bundled_env_keeps_valid_java_override(tmp_path, monkeypatch):
+    resources = tmp_path / "resources"
+    sidecar_dir = resources / "lexicon-backend"
+    sidecar_dir.mkdir(parents=True)
+    _make_mac_jre(resources / "jre")
+
+    custom_jre = tmp_path / "custom-jre"
+    _make_jre(custom_jre)
+    monkeypatch.setenv("LEXICON_JAVA_HOME", str(custom_jre))
+    monkeypatch.delenv("JAVA_HOME", raising=False)
+
+    launcher._apply_bundled_env(str(sidecar_dir))
+
+    assert os.path.samefile(os.environ["LEXICON_JAVA_HOME"], custom_jre)
+    assert os.path.samefile(os.environ["JAVA_HOME"], resources / "jre" / "Contents" / "Home")
+

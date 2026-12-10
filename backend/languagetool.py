@@ -253,6 +253,11 @@ def _wait_for_server(process, base_url: str) -> None:
     probe_url = f"{base_url}/v2/languages"
     while time.monotonic() < deadline:
         if not _process_running(process):
+            code = process.poll() if hasattr(process, "poll") else None
+            if code is not None:
+                raise RuntimeError(
+                    f"LanguageTool server exited before becoming ready (exit code {code})."
+                )
             raise RuntimeError("LanguageTool server exited before becoming ready.")
         try:
             response = requests.get(probe_url, timeout=1)

@@ -201,6 +201,30 @@ fn terminate_backend_tree(process: &mut BackendProcess) {
     let _ = wait_for_child_exit(&mut process.child, PROCESS_TERMINATE_WAIT);
 }
 
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn resolve_bundled_java_home(resource_dir: &std::path::Path) -> String {
+    let jre_dir = resource_dir.join("jre");
+    let mac_home = jre_dir.join("Contents").join("Home");
+    let java_bin = if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    };
+    let standard_java = jre_dir.join("bin").join(java_bin);
+    let mac_java = mac_home.join("bin").join(java_bin);
+    // Use Contents/Home only when that bundle contains java.
+    // A directory without the binary must not replace jre/bin/java.
+    if standard_java.is_file() {
+        jre_dir.to_string_lossy().to_string()
+    } else if mac_java.is_file() {
+        mac_home.to_string_lossy().to_string()
+    } else if jre_dir.is_dir() {
+        jre_dir.to_string_lossy().to_string()
+    } else {
+        String::new()
+    }
+}
+
 fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, String> {
     #[cfg(not(debug_assertions))]
     let java_home = {
@@ -208,22 +232,7 @@ fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, Strin
             .path()
             .resource_dir()
             .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
-
-        let jre_dir = resource_dir.join("jre");
-        let mac_home = jre_dir.join("Contents").join("Home");
-        let standard_java = jre_dir.join("bin").join("java");
-        let mac_java = mac_home.join("bin").join("java");
-        // Use Contents/Home only when that bundle contains java.
-        // A directory without the binary must not replace jre/bin/java.
-        if standard_java.is_file() {
-            jre_dir.to_string_lossy().to_string()
-        } else if mac_java.is_file() {
-            mac_home.to_string_lossy().to_string()
-        } else if jre_dir.is_dir() {
-            jre_dir.to_string_lossy().to_string()
-        } else {
-            String::new()
-        }
+        resolve_bundled_java_home(&resource_dir)
     };
     #[cfg(debug_assertions)]
     let java_home = String::new();
@@ -252,12 +261,19 @@ fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, Strin
 
         let java_candidates = [
             resource_dir.join("jre").join("bin").join("java"),
+            resource_dir.join("jre").join("lib").join("jspawnhelper"),
             resource_dir
                 .join("jre")
                 .join("Contents")
                 .join("Home")
                 .join("bin")
                 .join("java"),
+            resource_dir
+                .join("jre")
+                .join("Contents")
+                .join("Home")
+                .join("lib")
+                .join("jspawnhelper"),
         ];
         for java_bin in java_candidates {
             if let Ok(metadata) = std::fs::metadata(&java_bin) {
@@ -1303,5 +1319,65 @@ mod tests {
             Some(value) => env::set_var("FLATPAK_ID", value),
             None => env::remove_var("FLATPAK_ID"),
         }
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_finds_macos_bundle() {
+        let root = env::temp_dir().join(format!("lexicon-jre-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mac_home = root.join("jre").join("Contents").join("Home");
+        let mac_bin = mac_home.join("bin");
+        std::fs::create_dir_all(&mac_bin).unwrap();
+        let java_bin = if cfg!(target_os = "windows") {
+            "java.exe"
+        } else {
+            "java"
+        };
+        std::fs::write(mac_bin.join(java_bin), "").unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), mac_home.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_prefers_standard_layout() {
+        let root = env::temp_dir().join(format!("lexicon-jre-std-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let jre_dir = root.join("jre");
+        let std_bin = jre_dir.join("bin");
+        let mac_bin = jre_dir.join("Contents").join("Home").join("bin");
+        std::fs::create_dir_all(&std_bin).unwrap();
+        std::fs::create_dir_all(&mac_bin).unwrap();
+        let java_bin = if cfg!(target_os = "windows") {
+            "java.exe"
+        } else {
+            "java"
+        };
+        std::fs::write(std_bin.join(java_bin), "").unwrap();
+        std::fs::write(mac_bin.join(java_bin), "").unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), jre_dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_ignores_empty_contents_home() {
+        let root = env::temp_dir().join(format!("lexicon-jre-empty-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let jre_dir = root.join("jre");
+        std::fs::create_dir_all(jre_dir.join("Contents").join("Home").join("bin")).unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), jre_dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_returns_empty_when_missing() {
+        let root = env::temp_dir().join(format!("lexicon-jre-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), "");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
