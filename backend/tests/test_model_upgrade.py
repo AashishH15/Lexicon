@@ -3,7 +3,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from fastapi.testclient import TestClient
 
@@ -164,12 +164,12 @@ def test_verify_model_runs_validates_gguf_header(tmp_path):
         f.write(b"GGUF")
         f.truncate(int(MODELS["2b"]["size"] * 0.95))
 
-    with patch("model_manager.models_dir", return_value=str(tmp_path)):
-        # When mocked or if llama_cpp fails to load dummy truncate, test with mock Llama
-        with patch("llama_cpp.Llama") as mock_llama:
-            instance = mock_llama.return_value
-            instance.return_value = {"choices": [{"text": "Hello"}]}
-            assert verify_model_runs("2b") is True
+    mock_llama = MagicMock()
+    mock_llama.return_value.return_value = {"choices": [{"text": "Hello"}]}
+    with patch("model_manager.models_dir", return_value=str(tmp_path)), patch.dict(
+        "sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}
+    ):
+        assert verify_model_runs("2b") is True
 
 
 def test_verify_model_runs_fails_on_corrupted_header(tmp_path):
