@@ -22,6 +22,15 @@ def create_dummy_whl_bytes(files: dict[str, bytes]) -> bytes:
     return buf.getvalue()
 
 
+def create_dummy_package(base_dir: Path, package_id: str) -> Path:
+    """Create minimal fake library files matching gpu_manager requirements."""
+    pkg_dir = base_dir / package_id
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    for lib_name in gpu_manager.PACKAGE_REGISTRY[package_id]["required_dlls"]:
+        (pkg_dir / lib_name).write_bytes(b"dummy")
+    return pkg_dir
+
+
 def test_get_backends_dir_respects_env_override(tmp_path):
     custom = tmp_path / "custom_backends"
     with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(custom)}):
@@ -36,13 +45,10 @@ def test_package_installed_detection(tmp_path):
 
         cuda_dir = tmp_path / "cuda"
         cuda_dir.mkdir(parents=True, exist_ok=True)
-        # Missing required DLLs
+        # Missing required libraries
         assert gpu_manager.is_package_installed("cuda") is False
 
-        # Create expected DLLs for Windows
-        ext = ".dll" if sys.platform == "win32" else ".so"
-        (cuda_dir / f"llama{ext}").write_bytes(b"dummy")
-        (cuda_dir / f"ggml-cuda{ext}").write_bytes(b"dummy")
+        create_dummy_package(tmp_path, "cuda")
         assert gpu_manager.is_package_installed("cuda") is True
 
 
@@ -51,22 +57,14 @@ def test_resolve_best_backend_path(tmp_path):
         # No packages installed
         assert gpu_manager.resolve_best_backend_path(has_nvidia=True) is None
 
-        ext = ".dll" if sys.platform == "win32" else ".so"
-
         # Install vulkan
-        vulkan_dir = tmp_path / "vulkan"
-        vulkan_dir.mkdir(parents=True, exist_ok=True)
-        (vulkan_dir / f"llama{ext}").write_bytes(b"dummy")
-        (vulkan_dir / f"ggml-vulkan{ext}").write_bytes(b"dummy")
+        vulkan_dir = create_dummy_package(tmp_path, "vulkan")
 
         # For non-NVIDIA or when CUDA not present, Vulkan is best
         assert gpu_manager.resolve_best_backend_path(has_nvidia=False) == vulkan_dir
 
         # Install CUDA
-        cuda_dir = tmp_path / "cuda"
-        cuda_dir.mkdir(parents=True, exist_ok=True)
-        (cuda_dir / f"llama{ext}").write_bytes(b"dummy")
-        (cuda_dir / f"ggml-cuda{ext}").write_bytes(b"dummy")
+        cuda_dir = create_dummy_package(tmp_path, "cuda")
 
         # When NVIDIA is present, CUDA takes priority over Vulkan
         assert gpu_manager.resolve_best_backend_path(has_nvidia=True) == cuda_dir
@@ -76,11 +74,7 @@ def test_resolve_best_backend_path(tmp_path):
 
 def test_configure_engine_library_path(tmp_path):
     with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}):
-        ext = ".dll" if sys.platform == "win32" else ".so"
-        cuda_dir = tmp_path / "cuda"
-        cuda_dir.mkdir(parents=True, exist_ok=True)
-        (cuda_dir / f"llama{ext}").write_bytes(b"dummy")
-        (cuda_dir / f"ggml-cuda{ext}").write_bytes(b"dummy")
+        cuda_dir = create_dummy_package(tmp_path, "cuda")
 
         with patch.dict(os.environ, {}, clear=False):
             configured = gpu_manager.configure_engine_library_path(has_nvidia=True)
@@ -167,11 +161,7 @@ def test_download_package_cancellation(tmp_path):
 
 def test_uninstall_package(tmp_path):
     with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}):
-        target = tmp_path / "cuda"
-        target.mkdir(parents=True, exist_ok=True)
-        ext = ".dll" if sys.platform == "win32" else ".so"
-        (target / f"llama{ext}").write_bytes(b"dummy")
-        (target / f"ggml-cuda{ext}").write_bytes(b"dummy")
+        target = create_dummy_package(tmp_path, "cuda")
 
         assert gpu_manager.is_package_installed("cuda") is True
         result = gpu_manager.uninstall_package("cuda")
@@ -182,16 +172,8 @@ def test_uninstall_package(tmp_path):
 
 def test_preferred_backend_activation(tmp_path):
     with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}):
-        ext = ".dll" if sys.platform == "win32" else ".so"
-        cuda_dir = tmp_path / "cuda"
-        cuda_dir.mkdir(parents=True, exist_ok=True)
-        (cuda_dir / f"llama{ext}").write_bytes(b"dummy")
-        (cuda_dir / f"ggml-cuda{ext}").write_bytes(b"dummy")
-
-        vulkan_dir = tmp_path / "vulkan"
-        vulkan_dir.mkdir(parents=True, exist_ok=True)
-        (vulkan_dir / f"llama{ext}").write_bytes(b"dummy")
-        (vulkan_dir / f"ggml-vulkan{ext}").write_bytes(b"dummy")
+        cuda_dir = create_dummy_package(tmp_path, "cuda")
+        vulkan_dir = create_dummy_package(tmp_path, "vulkan")
 
         # Default on NVIDIA is CUDA
         assert gpu_manager.resolve_best_backend_path(has_nvidia=True) == cuda_dir
@@ -210,11 +192,7 @@ def test_preferred_backend_activation(tmp_path):
 
 def test_uninstall_package_locked_file_fallback(tmp_path):
     with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}):
-        target = tmp_path / "cuda"
-        target.mkdir(parents=True, exist_ok=True)
-        ext = ".dll" if sys.platform == "win32" else ".so"
-        (target / f"llama{ext}").write_bytes(b"dummy")
-        (target / f"ggml-cuda{ext}").write_bytes(b"dummy")
+        target = create_dummy_package(tmp_path, "cuda")
 
         orig_rmtree = shutil.rmtree
         attempts = 0
