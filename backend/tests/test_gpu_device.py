@@ -295,9 +295,14 @@ def test_detect_windows_intel_arc_vram_from_registry():
 def test_ai_prefs_device_default_and_validation(tmp_path):
     prefs_file = tmp_path / "ai_prefs.json"
     with patch("ai_prefs.PREFS_PATH", str(prefs_file)):
-        prefs = ai_prefs.load_prefs()
-        assert prefs["device"] == "gpu"
-        assert prefs["limit_vram_offload"] is True
+        with patch("shutil.which", return_value="nvidia-smi"):
+            prefs = ai_prefs.load_prefs()
+            assert prefs["device"] == "gpu"
+            assert prefs["limit_vram_offload"] is True
+
+        with patch("shutil.which", return_value=None):
+            cpu_prefs = ai_prefs.load_prefs()
+            assert cpu_prefs["device"] == "cpu"
 
         saved = ai_prefs.save_prefs("bundled", "2b", device="cpu")
         assert saved["device"] == "cpu"
@@ -306,8 +311,9 @@ def test_ai_prefs_device_default_and_validation(tmp_path):
         assert loaded["device"] == "cpu"
         assert loaded["limit_vram_offload"] is True
 
-        saved_invalid = ai_prefs.save_prefs("bundled", "2b", device="tpu")
-        assert saved_invalid["device"] == "gpu"
+        with patch("shutil.which", return_value="nvidia-smi"):
+            saved_invalid = ai_prefs.save_prefs("bundled", "2b", device="tpu")
+            assert saved_invalid["device"] == "gpu"
 
 
 def test_cpu_compatibility_uses_detected_flags():
@@ -318,12 +324,13 @@ def test_cpu_compatibility_uses_detected_flags():
 
 
 def test_resolve_n_gpu_layers_caps_to_dedicated_vram():
-    assert inference.resolve_n_gpu_layers("2b", "cpu", True, vram_gb=12.0) == 0
-    assert inference.resolve_n_gpu_layers("2b", "gpu", False, vram_gb=12.0) == -1
-    assert inference.resolve_n_gpu_layers("2b", "gpu", True, vram_gb=12.0) == -1
-    limited = inference.resolve_n_gpu_layers("quality", "gpu", True, vram_gb=12.0)
-    assert 1 <= limited <= 63
-    assert inference.resolve_n_gpu_layers("quality", "gpu", True, vram_gb=0) == 0
+    with patch("inference.is_engine_gpu_supported", return_value=True):
+        assert inference.resolve_n_gpu_layers("2b", "cpu", True, vram_gb=12.0) == 0
+        assert inference.resolve_n_gpu_layers("2b", "gpu", False, vram_gb=12.0) == -1
+        assert inference.resolve_n_gpu_layers("2b", "gpu", True, vram_gb=12.0) == -1
+        limited = inference.resolve_n_gpu_layers("quality", "gpu", True, vram_gb=12.0)
+        assert 1 <= limited <= 63
+        assert inference.resolve_n_gpu_layers("quality", "gpu", True, vram_gb=0) == 0
 
 
 def test_bundled_backend_loads_with_device_layers(tmp_path):
@@ -341,7 +348,12 @@ def test_bundled_backend_loads_with_device_layers(tmp_path):
         mock_instance.chat_format = "qwen"
         return mock_instance
 
-    with patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}):
+    active_gpu = {"count": 1, "vram_gb": 12.0, "offload_supported": True}
+    with (
+        patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}),
+        patch("inference.is_engine_gpu_supported", return_value=True),
+        patch("inference.get_active_compute_gpu", return_value=active_gpu),
+    ):
         with patch(
             "inference.load_prefs",
             return_value={"device": "gpu", "limit_vram_offload": False},
