@@ -762,8 +762,15 @@ def model_cleanup_legacy(request: ModelDownloadRequest):
     except ValueError:
         return JSONResponse(status_code=400, content={"error": "unknown_model"})
     if result.get("error"):
-        return JSONResponse(status_code=500, content=result)
-    return result
+        return JSONResponse(
+            status_code=500,
+            content={"cleaned": False, "error": "legacy_cleanup_failed"},
+        )
+    return {
+        "cleaned": bool(result.get("cleaned")),
+        "reclaimed_bytes": int(result.get("reclaimed_bytes") or 0),
+        "reclaimed_gb": str(result.get("reclaimed_gb") or "0 GB"),
+    }
 
 
 @app.post("/model/verify")
@@ -799,7 +806,19 @@ def model_download(request: ModelDownloadRequest):
             current.get("lmstudio_url", ""),
         )
         get_backend(force_refresh=True)
-    return status
+    response_body = {
+        "state": str(status.get("state") or "idle"),
+        "bytes_done": int(status.get("bytes_done") or 0),
+        "bytes_total": int(status.get("bytes_total") or 0),
+        "error": "model_download_failed" if status.get("error") else None,
+    }
+    if status.get("legacy_reclaimed"):
+        response_body["legacy_reclaimed"] = True
+    if status.get("reclaimed_message"):
+        response_body["reclaimed_message"] = str(status["reclaimed_message"])
+    if status.get("cleanup_error"):
+        response_body["cleanup_error"] = "Could not remove the previous model file."
+    return response_body
 
 
 @app.post("/transform")

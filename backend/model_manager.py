@@ -331,12 +331,12 @@ def cleanup_legacy_model(model_key: str, *, primary_verified: bool = False) -> d
         time.sleep(0.15)
         try:
             os.remove(legacy_path)
-        except OSError as exc:
+        except OSError:
             return {
                 "cleaned": False,
                 "reclaimed_bytes": reclaimed_bytes,
                 "reclaimed_gb": reclaimed_gb,
-                "error": f"Could not remove legacy model: {exc}",
+                "error": "Could not remove legacy model file.",
             }
 
     return {
@@ -445,7 +445,7 @@ def delete_model(model_key: str) -> None:
             "state": "error",
             "bytes_done": 0,
             "bytes_total": 0,
-            "error": message,
+            "error": "Could not delete model file(s).",
         }
         raise OSError(message)
     MODEL_STATUS[model_key] = {
@@ -541,7 +541,8 @@ def _download_model_locked(model_key: str) -> dict:
             MODEL_STATUS[model_key]["error"] = None
             return dict(MODEL_STATUS[model_key])
         MODEL_STATUS[model_key]["state"] = "error"
-        MODEL_STATUS[model_key]["error"] = str(exc)
+        if not MODEL_STATUS[model_key].get("error"):
+            MODEL_STATUS[model_key]["error"] = "Model download failed."
         raise RuntimeError(f"Model download failed: {exc}") from exc
 
     return dict(MODEL_STATUS[model_key])
