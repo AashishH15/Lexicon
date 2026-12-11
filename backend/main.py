@@ -1,5 +1,7 @@
 import os
 import subprocess
+import threading
+import uuid
 
 if os.name == "nt":
     _CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
@@ -18,26 +20,49 @@ if os.name == "nt":
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from ai_prefs import load_prefs, save_prefs
+import auth
+import gpu_manager
+from ai_prefs import load_prefs, public_prefs, save_prefs
+from dictionary import (
+    add_word as add_dictionary_word,
+)
+from dictionary import (
+    get_dictionary,
+)
+from dictionary import (
+    remove_word as remove_dictionary_word,
+)
 from inference import (
+    LM_STUDIO_SERVER,
     BundledBackend,
+    InferenceCancelled,
     InferenceUnavailable,
+    LMStudioBackend,
     OllamaBackend,
+    detect_gpu_hardware,
     get_backend,
+    get_hardware_diagnostics,
+    get_loaded_bundled_model_info,
+    load_bundled_model,
+    reload_bundled_engine,
     unload_active_backend,
 )
 from languagetool import check_text, close_tool
 from model_manager import (
+    active_model_download,
     cancel_download,
+    cleanup_legacy_model,
     delete_model,
     download_model,
+    get_upgrade_info,
     model_state,
     models_ready,
+    verify_model_runs,
 )
 
 
@@ -48,39 +73,132 @@ async def lifespan(app: FastAPI):
     # Inference backends also resolve lazily. Do not probe Ollama here: a
     # stopped local server can take several seconds to time out, and Tauri
     # waits for this sidecar before showing the first window.
+    app.state.auth_token = auth.get_or_create_token()
     try:
         yield
     finally:
         close_tool()
+        auth.cleanup_auth_token_file()
 
 
 app = FastAPI(lifespan=lifespan)
+app.state.auth_token = auth.get_or_create_token()
+
+# Pinned extension origins. The local API is not open to arbitrary
+# extensions.
+# Chrome: the ID derives from the `key` field in
+# extension/chrome/manifest.json and is stable across machines. If the Web
+# Store ID differs, add it here or via LEXICON_EXTENSION_ORIGINS.
+# Firefox: moz-extension origins are random per profile. The regex admits
+# only well-formed moz-extension UUID origins.
+EXTENSION_ORIGINS = [
+    "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg",
+]
+EXTENSION_ORIGIN_REGEX = (
+    r"^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+
+
+def _cors_origins() -> list[str]:
+    """Fixed dev/Tauri origins plus pinned extension origins.
+
+    LEXICON_EXTENSION_ORIGINS (comma-separated full origins) appends extra
+    origins without editing this file — e.g. a second Chrome ID the day the
+    Web Store build publishes with a different one.
+    """
+    override = os.environ.get("LEXICON_EXTENSION_ORIGINS", "")
+    extra = [origin.strip() for origin in override.split(",") if origin.strip()]
+    return list(
+        dict.fromkeys(
+            [
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                # Tauri's bundled WebView origin, so the desktop app can call
+                # the sidecar API on localhost without a CORS block.
+                "tauri://localhost",
+                "http://tauri.localhost",
+                "https://tauri.localhost",
+                "http://localhost",
+                "http://localhost:8000",
+                "http://127.0.0.1:8000",
+                "http://localhost:18000",
+                "http://127.0.0.1:18000",
+                *EXTENSION_ORIGINS,
+                *extra,
+            ]
+        )
+    )
+
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        # Tauri's bundled WebView origin, so the desktop app can call the
-        # sidecar API on localhost without a CORS block.
-        "tauri://localhost",
-        "http://tauri.localhost",
-        "https://tauri.localhost",
-        "http://localhost",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000",
-        "http://localhost:18000",
-        "http://127.0.0.1:18000",
-    ],
+    allow_origins=_cors_origins(),
+    allow_origin_regex=EXTENSION_ORIGIN_REGEX,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def authenticate_request(request: Request, call_next):
+    """Verify that requests to protected endpoints include a valid bearer token.
+
+    Public probes (/health, /extension/ping) and handshake (/auth/handshake)
+    stay accessible without a token. OPTIONS preflight passes through.
+    """
+    if request.method == "OPTIONS":
+        return await call_next(request)
+
+    path = request.url.path
+    if path in ("/health", "/extension/ping", "/auth/handshake"):
+        return await call_next(request)
+
+    header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
+    candidate = header[7:].strip() if header.startswith("Bearer ") else ""
+    expected = getattr(app.state, "auth_token", None) or auth.get_or_create_token()
+
+    if not auth.validate_token(candidate, expected):
+        return JSONResponse(
+            status_code=401,
+            content={"error": "unauthorized", "detail": "Missing or invalid bearer token"},
+        )
+
+    return await call_next(request)
+
+
+@app.post("/auth/handshake")
+def auth_handshake(request: Request):
+    """Return the active bearer token to verified extension or desktop origins.
+
+    The endpoint checks the Origin header against the CORS whitelist.
+    It returns 403 Forbidden for untrusted origins.
+    """
+    origin = request.headers.get("origin") or request.headers.get("Origin") or ""
+    allowed = _cors_origins()
+    is_valid = origin in allowed
+    if not is_valid and EXTENSION_ORIGIN_REGEX:
+        import re
+
+        is_valid = bool(re.fullmatch(EXTENSION_ORIGIN_REGEX, origin))
+
+    if not is_valid:
+        return JSONResponse(
+            status_code=403,
+            content={"error": "forbidden", "detail": "Disallowed handshake origin"},
+        )
+
+    token = getattr(app.state, "auth_token", None) or auth.get_or_create_token()
+    return {"ok": True, "token": token}
 
 
 class GrammarRequest(BaseModel):
     text: str
     language: str = "en-US"
     ignore: list[str] = []
+
+
+class DictionaryWordRequest(BaseModel):
+    word: str
 
 
 class ModelDownloadRequest(BaseModel):
@@ -91,12 +209,117 @@ class TransformRequest(BaseModel):
     prompt: str
     text: str
     model_key: str | None = None
-    backend: str | None = None  # "bundled" | "ollama" | None (auto)
+    backend: str | None = None  # Backend name, or None for automatic selection.
+    request_id: str | None = None
+    temperature: float | None = None
+    max_tokens: int | None = None
+
+
+class TransformCancelRequest(BaseModel):
+    request_id: str
+
+
+class _TransformJob:
+    """Manage the cancellation signal and active model response for one run."""
+
+    def __init__(self):
+        self.cancel_event = threading.Event()
+        self._response = None
+        self._lock = threading.Lock()
+
+    def set_response(self, response):
+        close_now = False
+        with self._lock:
+            if response is None:
+                self._response = None
+            elif self.cancel_event.is_set():
+                close_now = True
+            else:
+                self._response = response
+        if close_now:
+            response.close()
+
+    def cancel(self):
+        self.cancel_event.set()
+        with self._lock:
+            response = self._response
+            self._response = None
+        if response is not None:
+            response.close()
+
+
+_transform_jobs = {}
+_transform_jobs_lock = threading.Lock()
+
+
+def _start_transform_job(request_id: str | None) -> tuple[str, _TransformJob]:
+    job_id = request_id or uuid.uuid4().hex
+    job = _TransformJob()
+    with _transform_jobs_lock:
+        previous = _transform_jobs.get(job_id)
+        _transform_jobs[job_id] = job
+    if previous is not None:
+        previous.cancel()
+    return job_id, job
+
+
+def _remove_transform_job(job_id: str, job: _TransformJob) -> None:
+    with _transform_jobs_lock:
+        if _transform_jobs.get(job_id) is job:
+            _transform_jobs.pop(job_id, None)
 
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/extension/ping")
+def extension_ping():
+    """Health probe for the browser extension.
+
+    It has no LanguageTool or model dependencies. It proves the caller is
+    talking to Lexicon's backend and not another process on the port.
+    """
+    return {"ok": True, "app": "lexicon"}
+
+
+@app.get("/dictionary")
+def dictionary_get():
+    """Return the canonical user dictionary and its change revision."""
+    return {"ok": True, **get_dictionary()}
+
+
+@app.post("/dictionary/add")
+def dictionary_add(request: DictionaryWordRequest):
+    """Add one dictionary word without replacing concurrent changes."""
+    try:
+        return {"ok": True, **add_dictionary_word(request.word)}
+    except ValueError:
+        return JSONResponse(
+            status_code=400, content={"error": "Dictionary word cannot be empty."}
+        )
+    except OSError:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "dictionary_unavailable"},
+        )
+
+
+@app.post("/dictionary/remove")
+def dictionary_remove(request: DictionaryWordRequest):
+    """Remove one dictionary word without replacing concurrent changes."""
+    try:
+        return {"ok": True, **remove_dictionary_word(request.word)}
+    except ValueError:
+        return JSONResponse(
+            status_code=400, content={"error": "Dictionary word cannot be empty."}
+        )
+    except OSError:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "dictionary_unavailable"},
+        )
 
 
 @app.post("/shutdown")
@@ -109,11 +332,37 @@ def shutdown():
     return {"shutting_down": server is not None}
 
 
+@app.post("/ai/restart")
+def ai_restart():
+    """Gracefully cycle the sidecar for clean accelerator runtime switching."""
+    close_tool()
+    server = getattr(app.state, "server", None)
+    if server is not None:
+        server.should_exit = True
+    return {"restarting": True}
+
+
+class ModelLoadRequest(BaseModel):
+    model_key: str | None = None
+
+
+@app.post("/ai/load")
+@app.post("/model/load")
+def ai_load(request: ModelLoadRequest | None = None):
+    """Load LLM model weights into RAM or GPU memory."""
+    try:
+        info = load_bundled_model(request.model_key if request else None)
+        return {"loaded": True, **info}
+    except Exception:
+        return JSONResponse(status_code=500, content={"error": "model_load_failed"})
+
+
 @app.post("/ai/unload")
+@app.post("/model/unload")
 def ai_unload():
     """Tier 1 offload: free LLM model weights from RAM."""
     unload_active_backend()
-    return {"unloaded": "llm"}
+    return {"unloaded": "llm", "loaded": False, "model_key": None}
 
 
 @app.post("/languagetool/unload")
@@ -128,16 +377,20 @@ def languagetool_unload():
 @app.post("/grammar/check")
 def grammar_check(request: GrammarRequest):
     try:
-        matches = check_text(request.text, request.language, request.ignore)
+        dictionary = get_dictionary()
+        ignore = [*request.ignore, *dictionary["words"]]
+        matches = check_text(request.text, request.language, ignore)
         return {"matches": matches}
     except Exception as exc:
-        # Surface a clear message (e.g. "can't find Java") instead of a bare
-        # unhandled 500 so Review can show a useful diagnostic.
+        # Keep the Java-missing hint. Do not return exception text or paths.
+        detail = "grammar_engine_unavailable"
+        if "java" in str(exc).lower():
+            detail = "can't find Java"
         return JSONResponse(
             status_code=503,
             content={
                 "error": "grammar_engine_unavailable",
-                "detail": str(exc) or exc.__class__.__name__,
+                "detail": detail,
             },
         )
 
@@ -156,42 +409,333 @@ def ai_status():
     preference. Drives the first-run setup flow and the settings
     surface."""
     prefs = load_prefs()
-    # Always probe Ollama — even if the user chose "bundled" — so the frontend
-    # can detect a running server and show available models.
+    # Probe both local servers at the same time.
+    from concurrent.futures import ThreadPoolExecutor
+
     ollama = OllamaBackend()
-    ollama_available = ollama.available()
-    ollama_models = ollama._chat_models() if ollama_available else []
-    active = get_backend()
+    lmstudio = LMStudioBackend(
+        base_url=prefs.get("lmstudio_url") or LM_STUDIO_SERVER,
+        model=prefs.get("lmstudio_model") or None,
+        api_key=prefs.get("lmstudio_api_key") or None,
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        ollama_probe = executor.submit(ollama._chat_models)
+        lmstudio_probe = executor.submit(lmstudio._models)
+        ollama_models = ollama_probe.result()
+        lmstudio_models = lmstudio_probe.result()
+        lmstudio_loaded_models = lmstudio.loaded_models()
+    ollama_available = bool(ollama_models)
+    lmstudio_available = bool(lmstudio_models)
+    active = get_backend(
+        probe_results={
+            "ollama": ollama_models,
+            "lmstudio": lmstudio_models,
+            "lmstudio_loaded": lmstudio_loaded_models,
+        }
+    )
+    pref_model_key = prefs.get("model_key") or "2b"
+    loaded_info = get_loaded_bundled_model_info()
+    tier_upgrades = {
+        key: get_upgrade_info(key)
+        for key in ("2b", "0.8b", "quality")
+    }
+    upgrade_info = tier_upgrades.get(pref_model_key, {})
+    if not upgrade_info.get("upgrade_available"):
+        for key in ("2b", "0.8b", "quality"):
+            alt_info = tier_upgrades.get(key, {})
+            if alt_info.get("upgrade_available"):
+                upgrade_info = alt_info
+                break
+
     return {
         "ollama_available": ollama_available,
         "ollama_models": ollama_models,
+        "lmstudio_available": lmstudio_available,
+        "lmstudio_models": lmstudio_models,
+        "lmstudio_loaded_models": lmstudio_loaded_models,
+        "lmstudio_server_available": lmstudio.server_reachable(),
+        "lmstudio_auth_required": lmstudio.authentication_required(),
         "models_ready": models_ready(),
         "model_key": prefs["model_key"],
-        "preference": prefs,
+        "loaded_model_key": loaded_info.get("model_key"),
+        "is_model_loaded": loaded_info.get("loaded", False),
+        "loaded_device": loaded_info.get("device"),
+        "preference": public_prefs(prefs),
         "active_backend": active.name,
+        "active_model_key": getattr(active, "model_key", None),
+        "upgrade_available": upgrade_info.get("upgrade_available", False),
+        "accuracy_gain": upgrade_info.get("accuracy_gain"),
+        "size_diff": upgrade_info.get("size_diff"),
+        "upgrade_model_key": upgrade_info.get("model_key"),
+        "upgrade_tier_name": upgrade_info.get("tier_name"),
+        "upgrade_info": upgrade_info,
+        "tier_upgrades": tier_upgrades,
+        "active_download": active_model_download(),
+        "active_gpu_download": gpu_manager.active_package_download(),
+        "gpu_info": detect_gpu_hardware(),
+        "hardware": get_hardware_diagnostics(),
     }
+
+
+@app.get("/ai/hardware")
+def ai_hardware_get():
+    """Detailed hardware diagnostics for CPU, Memory, GPU, and recommendations."""
+    return get_hardware_diagnostics()
+
+
+class GpuPackageActionRequest(BaseModel):
+    package: str  # e.g. "cuda" or "vulkan"
+
+
+@app.get("/ai/gpu/packages")
+def ai_gpu_packages_get():
+    """Available and installed modular acceleration packages for system hardware."""
+    diag = get_hardware_diagnostics()
+    accelerators = diag.get("accelerators", {})
+    gpu = diag.get("gpu", {})
+    nv_info = {
+        "name": gpu.get("name"),
+        "cuda_available": gpu.get("backend") == "CUDA" and gpu.get("count", 0) > 0,
+    }
+    packages = gpu_manager.get_available_packages(accelerators, nv_info)
+    return {
+        "packages": packages,
+        "engine_supported": gpu.get("engine_supported", False),
+        "offload_supported": gpu.get("offload_supported", False),
+        "active_backend": gpu.get("backend", "None"),
+    }
+
+
+_ALLOWED_ACTIVATE_BACKENDS = {
+    "cuda": "cuda",
+    "vulkan": "vulkan",
+    "cpu": "cpu",
+}
+
+
+def _resolve_gpu_package_id(package: str) -> str | None:
+    spec = gpu_manager.PACKAGE_REGISTRY.get(package)
+    if not spec:
+        return None
+    return str(spec["id"])
+
+
+@app.post("/ai/gpu/packages/install")
+def ai_gpu_packages_install(request: GpuPackageActionRequest):
+    """Start asynchronous streaming download and installation of an accelerator pack."""
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    status = gpu_manager.start_package_download_async(package_id)
+    return status
+
+
+@app.post("/ai/gpu/packages/cancel")
+def ai_gpu_packages_cancel(request: GpuPackageActionRequest):
+    """Cancel in-flight download of an accelerator pack."""
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    return gpu_manager.cancel_package_download(package_id)
+
+
+@app.post("/ai/gpu/packages/uninstall")
+def ai_gpu_packages_uninstall(request: GpuPackageActionRequest):
+    """Remove installed accelerator pack and reload default engine."""
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    success = gpu_manager.uninstall_package(package_id)
+    reload_bundled_engine()
+    return {"success": success, "package": package_id}
+
+
+@app.post("/ai/gpu/packages/activate")
+def ai_gpu_packages_activate(request: GpuPackageActionRequest):
+    """Switch active runtime preference and reload bundled engine."""
+    package_id = _ALLOWED_ACTIVATE_BACKENDS.get((request.package or "").lower())
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    gpu_manager.set_preferred_backend(package_id)
+    gpu_manager.configure_engine_library_path()
+    current = load_prefs()
+    save_prefs(
+        current.get("backend", "auto"),
+        current.get("model_key", "2b"),
+        current.get("ollama_model", ""),
+        current.get("lmstudio_model", ""),
+        current.get("lmstudio_url", ""),
+        current.get("lmstudio_api_key"),
+        device="gpu",
+        limit_vram_offload=current.get("limit_vram_offload", True),
+        proofreading_language=current.get("proofreading_language", "en-US"),
+    )
+    reload_bundled_engine()
+    return {"success": True, "active_package": package_id}
+
+
+class HardwareSettingsRequest(BaseModel):
+    device: str  # "gpu" or "cpu"
+    limit_vram_offload: bool | None = None
+
+
+@app.post("/ai/hardware/settings")
+def ai_hardware_settings_set(request: HardwareSettingsRequest):
+    """Persist GPU/CPU compute device and memory offload settings."""
+    current = load_prefs()
+    next_offload = (
+        current.get("limit_vram_offload", True)
+        if request.limit_vram_offload is None
+        else bool(request.limit_vram_offload)
+    )
+    settings_changed = request.device != current.get("device") or next_offload != bool(
+        current.get("limit_vram_offload", True)
+    )
+    save_prefs(
+        current["backend"],
+        current["model_key"],
+        current.get("ollama_model", ""),
+        current.get("lmstudio_model", ""),
+        current.get("lmstudio_url", ""),
+        current.get("lmstudio_api_key"),
+        device=request.device,
+        limit_vram_offload=request.limit_vram_offload,
+    )
+    if settings_changed:
+        unload_active_backend()
+    get_backend(force_refresh=True)
+    return get_hardware_diagnostics()
 
 
 @app.get("/ai/preference")
 def ai_preference_get():
     """Current persisted backend choice."""
-    return load_prefs()
+    return public_prefs()
 
 
 class AiPreferenceRequest(BaseModel):
-    backend: str  # "auto" | "ollama" | "bundled"
-    model_key: str = "2b"  # "2b" | "0.8b"
-    ollama_model: str = ""  # selected Ollama model name, e.g. "granite4.1:3b"
+    backend: str  # Backend name: auto, ollama, lmstudio, or bundled.
+    model_key: str = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
+    ollama_model: str = ""  # Selected Ollama model name.
+    lmstudio_model: str = ""  # Selected LM Studio model name.
+    lmstudio_url: str = ""  # LM Studio server URL.
+    lmstudio_api_key: str | None = None  # Optional LM Studio API token.
+    device: str | None = None  # "gpu" or "cpu"
+    limit_vram_offload: bool | None = None
+    proofreading_language: str | None = None  # BCP 47 tag shared with the extension.
 
 
 @app.post("/ai/preference")
 def ai_preference_set(request: AiPreferenceRequest):
     """Persist the user's backend choice so it survives restarts and drives
     get_backend(). The editor's AI tools read this via get_backend()."""
-    prefs = save_prefs(request.backend, request.model_key, request.ollama_model)
+    current = load_prefs()
+    backend_changed = request.backend is not None and request.backend != current.get("backend")
+    model_changed = request.model_key is not None and request.model_key != current.get("model_key")
+    device_changed = request.device is not None and request.device != current.get("device")
+    offload_changed = (
+        request.limit_vram_offload is not None
+        and request.limit_vram_offload != current.get("limit_vram_offload")
+    )
+    prefs = save_prefs(
+        request.backend,
+        request.model_key,
+        request.ollama_model,
+        request.lmstudio_model,
+        request.lmstudio_url,
+        request.lmstudio_api_key,
+        device=request.device,
+        limit_vram_offload=request.limit_vram_offload,
+        proofreading_language=request.proofreading_language,
+    )
+    if backend_changed or model_changed or device_changed or offload_changed:
+        unload_active_backend()
     # Force the cached backend to re-resolve against the new preference.
     get_backend(force_refresh=True)
-    return prefs
+    return public_prefs(prefs)
+
+
+@app.get("/ai/status/lite")
+def ai_status_lite():
+    """Fast subset of /ai/status for hot paths (extension popup and badge).
+
+    Skips GPU detection, hardware diagnostics, upgrade metadata, model
+    lists, and any external probe the saved preference does not need, so
+    a bundled setup answers from local state alone.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    prefs = load_prefs()
+    backend_choice = prefs.get("backend", "auto")
+    ollama_models: list = []
+    lmstudio_models: list = []
+
+    def probe_ollama():
+        try:
+            return OllamaBackend()._chat_models()
+        except Exception:
+            return []
+
+    def probe_lmstudio():
+        try:
+            return LMStudioBackend(
+                base_url=prefs.get("lmstudio_url") or LM_STUDIO_SERVER,
+                model=prefs.get("lmstudio_model") or None,
+                api_key=prefs.get("lmstudio_api_key") or None,
+            )._models()
+        except Exception:
+            return []
+
+    jobs = {}
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        if backend_choice in ("auto", "ollama"):
+            jobs["ollama"] = executor.submit(probe_ollama)
+        if backend_choice in ("auto", "lmstudio"):
+            jobs["lmstudio"] = executor.submit(probe_lmstudio)
+        if "ollama" in jobs:
+            ollama_models = jobs["ollama"].result()
+        if "lmstudio" in jobs:
+            lmstudio_models = jobs["lmstudio"].result()
+
+    active = get_backend(
+        probe_results={"ollama": ollama_models, "lmstudio": lmstudio_models}
+    )
+    loaded_info = get_loaded_bundled_model_info()
+    return {
+        "preference": public_prefs(prefs),
+        "models_ready": models_ready(),
+        "model_key": prefs.get("model_key") or "2b",
+        "loaded_model_key": loaded_info.get("model_key"),
+        "is_model_loaded": loaded_info.get("loaded", False),
+        "loaded_device": loaded_info.get("device"),
+        "ollama_available": bool(ollama_models),
+        "lmstudio_available": bool(lmstudio_models),
+        "active_backend": active.name,
+        "active_model_key": getattr(active, "model_key", None),
+    }
+
+
+class ProofreadingLanguageRequest(BaseModel):
+    language: str = "en-US"  # BCP 47 tag shared by the desktop app and the extension.
+
+
+@app.post("/proofreading/language")
+def proofreading_language_set(request: ProofreadingLanguageRequest):
+    """Persist the proofreading language so the desktop app and the browser
+    extension check the same variant. Changing it never unloads the model."""
+    current = load_prefs()
+    prefs = save_prefs(
+        current.get("backend", "auto"),
+        current.get("model_key", "2b"),
+        current.get("ollama_model", ""),
+        current.get("lmstudio_model", ""),
+        current.get("lmstudio_url", ""),
+        current.get("lmstudio_api_key", ""),
+        device=current.get("device"),
+        limit_vram_offload=current.get("limit_vram_offload"),
+        proofreading_language=request.language,
+    )
+    return {"proofreading_language": prefs["proofreading_language"]}
 
 
 @app.post("/model/cancel")
@@ -202,14 +746,64 @@ def model_cancel(request: ModelDownloadRequest | None = None):
     return {"cancelled": True, "model_key": model_key}
 
 
+@app.post("/transform/cancel")
+def transform_cancel(request: TransformCancelRequest):
+    """Cancel an active transform and close its active model response."""
+    with _transform_jobs_lock:
+        job = _transform_jobs.get(request.request_id)
+    if job is None:
+        return {"cancelled": False, "request_id": request.request_id}
+    job.cancel()
+    return {"cancelled": True, "request_id": request.request_id}
+
+
 @app.post("/model/delete")
 def model_delete(request: ModelDownloadRequest):
     """Remove a downloaded GGUF (user switched models / freed space)."""
     try:
         delete_model(request.model_key)
-    except ValueError as exc:
-        return JSONResponse(status_code=400, content={"error": str(exc)})
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "unknown_model"})
+    except OSError:
+        return JSONResponse(status_code=500, content={"error": "model_delete_failed"})
     return {"deleted": request.model_key}
+
+
+@app.post("/model/cleanup-legacy")
+def model_cleanup_legacy(request: ModelDownloadRequest):
+    """Remove an obsolete previous-generation model file to reclaim disk space,
+    strictly guarded by verifying that the primary model runs correctly.
+    """
+    if not verify_model_runs(request.model_key):
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": (
+                    "Cannot cleanup legacy model: primary model failed execution verification."
+                )
+            },
+        )
+    try:
+        result = cleanup_legacy_model(request.model_key, primary_verified=True)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "unknown_model"})
+    if result.get("error"):
+        return JSONResponse(
+            status_code=500,
+            content={"cleaned": False, "error": "legacy_cleanup_failed"},
+        )
+    return {
+        "cleaned": bool(result.get("cleaned")),
+        "reclaimed_bytes": int(result.get("reclaimed_bytes") or 0),
+        "reclaimed_gb": str(result.get("reclaimed_gb") or "0 GB"),
+    }
+
+
+@app.post("/model/verify")
+def model_verify(request: ModelDownloadRequest):
+    """Verify whether the downloaded primary model executes correctly."""
+    ok = verify_model_runs(request.model_key)
+    return {"verified": ok, "model_key": request.model_key}
 
 
 @app.post("/model/download")
@@ -222,31 +816,86 @@ def model_download(request: ModelDownloadRequest):
     """
     try:
         status = download_model(request.model_key)
-    except ValueError as exc:
-        return JSONResponse(status_code=400, content={"error": str(exc)})
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "unknown_model"})
     except RuntimeError as exc:
         if "cancelled" in str(exc).lower():
             return {"state": "cancelled", "error": None}
-        return JSONResponse(status_code=500, content={"error": str(exc)})
+        return JSONResponse(status_code=500, content={"error": "model_download_failed"})
     if status.get("state") == "ready":
-        save_prefs("bundled", request.model_key)
+        current = load_prefs()
+        save_prefs(
+            "bundled",
+            request.model_key,
+            current.get("ollama_model", ""),
+            current.get("lmstudio_model", ""),
+            current.get("lmstudio_url", ""),
+        )
         get_backend(force_refresh=True)
-    return status
+    response_body = {
+        "state": str(status.get("state") or "idle"),
+        "bytes_done": int(status.get("bytes_done") or 0),
+        "bytes_total": int(status.get("bytes_total") or 0),
+        "error": "model_download_failed" if status.get("error") else None,
+    }
+    if status.get("legacy_reclaimed"):
+        response_body["legacy_reclaimed"] = True
+    if status.get("reclaimed_message"):
+        response_body["reclaimed_message"] = str(status["reclaimed_message"])
+    if status.get("cleanup_error"):
+        response_body["cleanup_error"] = "Could not remove the previous model file."
+    return response_body
 
 
 @app.post("/transform")
 def transform(request: TransformRequest):
-    """Generic transform endpoint: prompt in, text out, routed through
-    whichever backend is active (Ollama preferred, else bundled). The request
-    may force a backend or pick a bundled model size."""
-    if request.backend == "bundled":
-        backend = BundledBackend(model_key=request.model_key or "2b")
-    elif request.backend == "ollama":
-        backend = OllamaBackend()
-    else:
-        backend = get_backend()
+    """Run a text transform with the active backend.
+
+    The request can select a backend or a bundled model tier.
+    """
+    job_id, job = _start_transform_job(request.request_id)
     try:
-        result = backend.complete(request.prompt, request.text)
-    except InferenceUnavailable as exc:
-        return JSONResponse(status_code=503, content={"error": str(exc)})
+        if request.backend == "bundled":
+            backend = BundledBackend(model_key=request.model_key or "2b")
+        elif request.backend == "ollama":
+            backend = OllamaBackend()
+        elif request.backend == "lmstudio":
+            prefs = load_prefs()
+            backend = LMStudioBackend(
+                base_url=prefs.get("lmstudio_url") or LM_STUDIO_SERVER,
+                model=prefs.get("lmstudio_model") or None,
+                api_key=prefs.get("lmstudio_api_key") or None,
+            )
+        else:
+            backend = get_backend()
+        opts = {
+            "cancel_event": job.cancel_event,
+            "on_response": job.set_response,
+        }
+        if request.temperature is not None:
+            opts["temperature"] = request.temperature
+        if request.max_tokens is not None:
+            opts["max_tokens"] = request.max_tokens
+        result = backend.complete(
+            request.prompt,
+            request.text,
+            **opts,
+        )
+    except InferenceCancelled:
+        return JSONResponse(
+            status_code=499,
+            content={"error": "cancelled"},
+        )
+    except InferenceUnavailable:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "inference_unavailable"},
+        )
+    except Exception:
+        return JSONResponse(
+            status_code=500,
+            content={"error": "transform_failed"},
+        )
+    finally:
+        _remove_transform_job(job_id, job)
     return {"text": result}

@@ -1,0 +1,425 @@
+/* Colors match the desktop app design system. */
+
+:root {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 360px;
+  margin: 0;
+  padding: 12px;
+  background: #f7f6f3;
+  color: #111111;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial,
+    sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+h1 {
+  margin: 0;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.status {
+  margin: 0;
+  font-size: 11px;
+  color: #346538;
+}
+
+.status-lines {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.engine {
+  margin: 0;
+  font-size: 10px;
+  color: #5f5e5b;
+}
+
+.lex-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+}
+
+.lex-status .status-icon {
+  display: block;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  object-fit: contain;
+}
+
+.lex-status.checking .status-icon {
+  animation: lex-status-pulse 1.25s ease-in-out infinite;
+}
+
+.lex-status.offline .status,
+.lex-status.no-connection .status,
+.lex-status.error .status {
+  color: #9f2f2d;
+}
+
+.lex-status.disabled .status {
+  color: #5f5e5b;
+}
+
+@keyframes lex-status-pulse {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: scale(0.96);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lex-status.checking .status-icon {
+    animation: none;
+  }
+}
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e5e4e0;
+  border-radius: 6px;
+  background: #efeee9;
+}
+
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #353431;
+  font-size: 12px;
+}
+
+.toggle input {
+  flex: none;
+  margin: 2px 0 0;
+  accent-color: #1f6c9f;
+}
+
+.toggle input:disabled {
+  opacity: 0.55;
+}
+
+.settings-status {
+  min-height: 16px;
+  margin: 0;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.proofread-language {
+  min-height: 16px;
+  margin: 4px 0 0;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.dictionary {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e5e4e0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.dictionary-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dictionary-heading h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.dictionary-count {
+  color: #71706c;
+  font-size: 11px;
+}
+
+.dictionary-help {
+  margin: 4px 0 8px;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.dictionary-add {
+  display: flex;
+  gap: 6px;
+}
+
+.dictionary-add input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid #d8d7d3;
+  border-radius: 5px;
+  background: #f7f6f3;
+  color: #111111;
+  font: inherit;
+}
+
+.dictionary-add input:focus {
+  outline: 2px solid #1f6c9f;
+  outline-offset: 1px;
+}
+
+.dictionary-add button {
+  flex: none;
+  padding: 6px 10px;
+}
+
+.dictionary-add button:disabled {
+  cursor: default;
+}
+
+.dictionary-status {
+  min-height: 15px;
+  margin: 5px 0 0;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.dictionary-status.error {
+  color: #9f2f2d;
+}
+
+.dictionary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 120px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.dictionary-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: #f7f6f3;
+}
+
+.dictionary-list .word {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dictionary-list button {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid #d8d7d3;
+  background: transparent;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.dictionary-list .dictionary-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+}
+
+.dictionary-list .dictionary-remove svg {
+  display: block;
+}
+
+.dictionary-list button:hover:not(:disabled) {
+  background: #ebeae6;
+  color: #9f2f2d;
+  filter: none;
+}
+
+.dictionary-empty {
+  margin: 6px 0 0;
+  color: #71706c;
+  font-size: 11px;
+}
+
+.popup-help {
+  margin: 10px 2px;
+  color: #5f5e5b;
+  font-size: 12px;
+}
+
+.field-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.field-picker label {
+  color: #5f5e5b;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid #eaeaea;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111111;
+  font: inherit;
+}
+
+textarea:focus {
+  outline: 2px solid #1f6c9f;
+  outline-offset: 1px;
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+button {
+  flex: 1;
+  padding: 7px 12px;
+  border: 1px solid #1f6c9f;
+  border-radius: 6px;
+  background: #1f6c9f;
+  color: #ffffff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+select {
+  flex: 1;
+  padding: 7px 10px;
+  border: 1px solid #d8d7d3;
+  border-radius: 6px;
+  background: #ffffff;
+  color: #111111;
+  font: inherit;
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.results .empty {
+  color: #5f5e5b;
+}
+
+.results .match {
+  padding: 7px 9px;
+  border-left: 3px solid #956400;
+  border-radius: 0 6px 6px 0;
+  background: #fbf3db;
+}
+
+.results .match .message {
+  margin: 0 0 2px;
+}
+
+.results .match .suggestion {
+  margin: 0;
+  color: #5f5e5b;
+  font-size: 12px;
+}
+
+.results .rewrite {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #e1f3fe;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.results button {
+  flex: none;
+  align-self: flex-start;
+  background: #ffffff;
+  color: #1f6c9f;
+}
+
+.results .hint {
+  color: #5f5e5b;
+  font-size: 12px;
+}
+
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #e5e4e0;
+}
+
+.footer-dot {
+  color: #a8a7a3;
+  font-size: 11px;
+}
+
+.footer-link {
+  color: #71706c;
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.footer-link:hover {
+  color: #111111;
+  text-decoration: underline;
+}

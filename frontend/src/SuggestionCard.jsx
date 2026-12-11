@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { BookBookmark, CircleNotch, MagicWand } from "@phosphor-icons/react";
+import { BookBookmark, CircleNotch, MagicWand, Sparkle } from "@phosphor-icons/react";
 
-function getCategoryBadgeStyle(category = "") {
+function getCategoryBadgeStyle(category = "", engine = "") {
+  if (engine === "ai" || category.toLowerCase().includes("clarity") || category.toLowerCase().includes("deep")) {
+    return "bg-[#F3E8FF] text-[#6B21A8] border-[#E9D5FF]";
+  }
   const cat = category.toLowerCase();
   if (cat.includes("spell") || cat.includes("typo")) {
     return "bg-[#FDEBEC] text-[#9F2F2D] border-[#F8C9C8]";
@@ -27,8 +30,15 @@ export default function SuggestionCard({
   onLocate,
   onAiRewrite,
 }) {
-  const replacement = match.replacements[0];
-  const badgeStyle = getCategoryBadgeStyle(match.category);
+  const isAiMatch =
+    match.engine === "ai" ||
+    match.category === "Clarity" ||
+    match.category === "Deep Proofread";
+  const hasReplacement =
+    Array.isArray(match.replacements) && match.replacements.length > 0;
+  const isRemoval = match.action === "remove";
+  const replacement = hasReplacement ? match.replacements[0] : null;
+  const badgeStyle = getCategoryBadgeStyle(match.category, match.engine);
   const [exiting, setExiting] = useState(false);
   const [entered, setEntered] = useState(false);
   const [aiLoading, setAiLoading] = useState(false);
@@ -38,13 +48,20 @@ export default function SuggestionCard({
 
   const isPassive =
     match.category === "Prose Style" &&
-    match.message?.toLowerCase().includes("passive") &&
+    match.message?.toLowerCase().includes("passive");
+  const canAiRewrite =
+    match.category === "Prose Style" &&
+    !hasReplacement &&
+    !isRemoval &&
     match.sentence &&
     onAiRewrite;
 
   async function handleAiRewrite() {
     setAiLoading(true);
-    const result = await onAiRewrite(match.sentence);
+    const result = await onAiRewrite(
+      match.sentence,
+      isPassive ? "activeVoice" : "prose",
+    );
     setAiLoading(false);
     if (result) setAiResult(result);
   }
@@ -70,20 +87,29 @@ export default function SuggestionCard({
       onClick={handleClick}
       data-match-id={match.id}
       className={
-        "cursor-pointer rounded-xl border bg-white p-6 pb-4 transition-colors duration-200 " +
+        "lex-paper-surface cursor-pointer rounded-xl border p-6 pb-4 transition-colors duration-200 " +
         (exiting ? "lex-card-slide-out" : folding ? "lex-card-fold overflow-hidden" : entered ? "" : "lex-card-enter") +
         " " +
         (active
-          ? "border-ink ring-1 ring-ink/10 bg-canvas"
+          ? "border-ink ring-1 ring-ink/10"
           : "border-hairline hover:border-muted")
       }
       style={{ animationDelay: exiting ? "0ms" : folding ? `${foldDelay}ms` : `${index * 80}ms` }}
     >
-      <span
-        className={`inline-block rounded border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${badgeStyle}`}
-      >
-        {match.category === "Prose Style" ? "Prose Style" : `${match.category} Suggestion`}
-      </span>
+      {isAiMatch ? (
+        <span
+          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${badgeStyle}`}
+        >
+          <Sparkle size={10} weight="fill" className="text-[#6B21A8]" />
+          <span>Clarity &amp; Flow</span>
+        </span>
+      ) : (
+        <span
+          className={`inline-block rounded border px-2 py-0.5 font-mono text-[10px] uppercase tracking-[0.08em] ${badgeStyle}`}
+        >
+          {match.category === "Prose Style" ? "Prose Style" : `${match.category} Suggestion`}
+        </span>
+      )}
 
       <p className="mt-3 font-sans text-sm italic text-muted">{match.message}</p>
 
@@ -100,18 +126,23 @@ export default function SuggestionCard({
               </span>
             </>
           )}
-          {!aiResult && replacement && (
+          {!aiResult && (hasReplacement || isRemoval) && (
             <>
               <span className="mx-1 text-muted">&rarr;</span>
               <span className="rounded bg-pale-green px-1 text-pale-green-text">
-                {replacement}
+                {isRemoval ? "Remove" : replacement}
               </span>
             </>
           )}
         </p>
       </div>
 
-      <div className="mt-4 flex items-center gap-3">
+      <div
+        className={
+          "lex-suggestion-actions mt-4 flex min-w-0 items-center gap-3 " +
+          (match.category === "Prose Style" ? "lex-prose-actions" : "")
+        }
+      >
         {aiResult ? (
           <button
             type="button"
@@ -125,30 +156,39 @@ export default function SuggestionCard({
           >
             Accept
           </button>
-        ) : replacement && !isPassive ? (
+        ) : (hasReplacement || isRemoval) && !isPassive ? (
           <button
             type="button"
-            aria-label="Accept replacement"
+            aria-label={
+              isRemoval ? "Remove flagged language" : "Accept replacement"
+            }
             onClick={(event) => {
               event.stopPropagation();
               setExiting(true);
-              setTimeout(() => onApply(match, replacement), 280);
+              setTimeout(
+                () => onApply(match, isRemoval ? "" : replacement),
+                280,
+              );
             }}
             className="flex-1 rounded bg-ink py-2 font-sans text-sm font-medium text-white transition-transform duration-150 focus-visible:ring-1 focus-visible:ring-ink active:scale-[0.98]"
           >
-            Accept
+            {isRemoval ? "Remove" : "Accept"}
           </button>
         ) : null}
-        {isPassive && !aiResult && (
+        {canAiRewrite && !aiResult && (
           <button
             type="button"
-            aria-label="Rewrite in active voice with AI"
+            aria-label={
+              isPassive
+                ? "Rewrite in active voice with Lex"
+                : "Rewrite prose suggestion with Lex"
+            }
             disabled={aiLoading}
             onClick={(event) => {
               event.stopPropagation();
               handleAiRewrite();
             }}
-            className="flex-1 rounded border border-hairline bg-canvas py-2 font-sans text-xs font-medium text-ink transition-colors hover:bg-hairline/60 active:scale-[0.98] disabled:opacity-50"
+            className="min-w-0 flex-1 rounded border border-hairline bg-canvas py-2 font-sans text-xs font-medium text-ink transition-colors hover:bg-hairline/60 active:scale-[0.98] disabled:opacity-50"
           >
             {aiLoading ? (
               <span className="inline-flex items-center justify-center gap-1.5 text-muted">
@@ -156,9 +196,9 @@ export default function SuggestionCard({
                 Rewriting&hellip;
               </span>
             ) : (
-              <span className="inline-flex items-center justify-center gap-1.5">
+              <span className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap">
                 <MagicWand size={13} weight="bold" className="text-muted" />
-                Active Voice
+                {isPassive ? "Active Voice" : "Rewrite with Lex"}
               </span>
             )}
           </button>
@@ -175,7 +215,7 @@ export default function SuggestionCard({
         >
           Dismiss
         </button>
-        {!match.category?.toLowerCase().includes("prose") && (
+        {!match.noDictionary && !match.category?.toLowerCase().includes("prose") && (
           <button
             type="button"
             aria-label="Add to dictionary"

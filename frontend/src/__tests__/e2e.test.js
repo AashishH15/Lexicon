@@ -9,6 +9,7 @@ import {
   applyGrammarDecorations,
   clearGrammarDecorations,
   applySuggestion,
+  shouldReplaceSentence,
   dismissError,
   GrammarHighlight,
 } from "../grammarHighlight.js";
@@ -34,14 +35,16 @@ function plainTextToHtml(text) {
   return paragraphs || "<p></p>";
 }
 
-import { extractSentenceContext } from "../proseQualityEngine.js";
+import {
+  checkProseQuality,
+  extractSentenceContext,
+} from "../proseQualityEngine.js";
 
 function matchKey(match, text) {
-  const original = (
-    text && match.offset != null && match.length != null
+  const original =
+    (text && match.offset != null && match.length != null
       ? text.slice(match.offset, match.offset + match.length)
-      : match.original
-  ) || "";
+      : match.original) || "";
   let sentence = match.sentence || "";
   if (!sentence && text && match.offset != null) {
     sentence = extractSentenceContext(text, match.offset).text;
@@ -82,7 +85,7 @@ describe("Editor hydration", () => {
 
   it("buildTextWithMap returns correct text and offset map", () => {
     editor.commands.setContent(
-      "<p>The quick brown fox</p><p>jumps over the lazy dog.</p>",
+      "<p>The quick brown fox</p><p>jumps over the lazy dog.</p>"
     );
     const { text, map } = buildTextWithMap(editor.state.doc);
     expect(text).toBe("The quick brown fox\njumps over the lazy dog.");
@@ -93,12 +96,21 @@ describe("Editor hydration", () => {
     expect(text[n + 1]).toBe("j");
   });
 
+  it("buildTextWithMap preserves hard breaks as sentence boundaries", () => {
+    editor.commands.setContent("<p>First line<br>Second line.</p>");
+    const { text, map } = buildTextWithMap(editor.state.doc);
+
+    expect(text).toBe("First line\nSecond line.");
+    expect(map[text.indexOf("\n")]).toBeGreaterThan(0);
+    expect(text[text.indexOf("\n") + 1]).toBe("S");
+  });
+
   it("handles empty content gracefully", () => {
     // TipTap defaults to a single empty paragraph
     const { text, map } = buildTextWithMap(
       new Editor({
         extensions: [StarterKit.configure({ codeBlock: false })],
-      }).state.doc,
+      }).state.doc
     );
     expect(text).toBe("");
     expect(map).toEqual([]);
@@ -140,16 +152,25 @@ describe("Proofread pass & decoration attachment", () => {
     const { map } = buildTextWithMap(editor.state.doc);
     const matches = [
       {
-        offset: 0, length: 3, message: "Spelling: teh",
-        replacements: ["the"], rule: { id: "TEH", description: "Spelling" },
+        offset: 0,
+        length: 3,
+        message: "Spelling: teh",
+        replacements: ["the"],
+        rule: { id: "TEH", description: "Spelling" },
       },
       {
-        offset: 4, length: 3, message: "Spelling: wer",
-        replacements: ["we"], rule: { id: "WER", description: "Spelling" },
+        offset: 4,
+        length: 3,
+        message: "Spelling: wer",
+        replacements: ["we"],
+        rule: { id: "WER", description: "Spelling" },
       },
       {
-        offset: 8, length: 6, message: "Spelling: happpy",
-        replacements: ["happy"], rule: { id: "HAPPPY", description: "Spelling" },
+        offset: 8,
+        length: 6,
+        message: "Spelling: happpy",
+        replacements: ["happy"],
+        rule: { id: "HAPPPY", description: "Spelling" },
       },
     ];
     applyGrammarDecorations(editor, matches, map, null);
@@ -160,7 +181,20 @@ describe("Proofread pass & decoration attachment", () => {
   it("clearGrammarDecorations removes all decorations", () => {
     editor.commands.setContent("<p>test</p>");
     const { map } = buildTextWithMap(editor.state.doc);
-    applyGrammarDecorations(editor, [{ offset: 0, length: 4, message: "Test", replacements: ["tested"], rule: { id: "TEST", description: "Grammar" } }], map, null);
+    applyGrammarDecorations(
+      editor,
+      [
+        {
+          offset: 0,
+          length: 4,
+          message: "Test",
+          replacements: ["tested"],
+          rule: { id: "TEST", description: "Grammar" },
+        },
+      ],
+      map,
+      null
+    );
     clearGrammarDecorations(editor);
     expect(editor.getText()).toBe("test");
   });
@@ -168,12 +202,61 @@ describe("Proofread pass & decoration attachment", () => {
 
 // Scenario 3 – Suggestion Accept & Dismiss Workflow
 describe("Suggestion accept & dismiss", () => {
+  it("does not treat a direct prose replacement as a sentence rewrite", () => {
+    expect(
+      shouldReplaceSentence({
+        category: "Prose Style",
+        replacements: ["used"],
+        sentence: "We made use of the tool, and the result was clear.",
+        sentenceOffset: 0,
+        sentenceLength: "We made use of the tool, and the result was clear."
+          .length,
+      })
+    ).toBe(false);
+  });
+
+  it("treats a prose suggestion without a replacement as a sentence rewrite", () => {
+    expect(
+      shouldReplaceSentence({
+        category: "Prose Style",
+        replacements: [],
+        sentence: "The report was written by her.",
+        sentenceOffset: 0,
+        sentenceLength: "The report was written by her.".length,
+      })
+    ).toBe(true);
+  });
+
+  it("keeps a long-sentence warning rewrite-only", () => {
+    const text =
+      "The research team reviewed the proposal and identified several practical improvements before recommending approval to the board during Monday's meeting with stakeholders from every department today.";
+    const warning = checkProseQuality(text).find((match) =>
+      match.message?.toLowerCase().includes("long sentence")
+    );
+
+    expect(warning).toBeTruthy();
+    expect(warning.replacements).toEqual([]);
+    const context = extractSentenceContext(text, warning.offset);
+    expect(
+      shouldReplaceSentence({
+        ...warning,
+        sentence: context.text,
+        sentenceOffset: context.offset,
+        sentenceLength: context.length,
+      })
+    ).toBe(true);
+  });
+
   it("applies a suggestion replacement via applySuggestion", () => {
     editor.commands.setContent("<p>teh</p>");
     const { map } = buildTextWithMap(editor.state.doc);
     const matches = [
       {
-        id: 0, offset: 0, length: 3, message: "Spelling", replacements: ["the"],
+        id: 0,
+        offset: 0,
+        length: 3,
+        message: "Spelling",
+        replacements: ["the"],
         rule: { id: "TEH", description: "Spelling" },
       },
     ];
@@ -182,16 +265,126 @@ describe("Suggestion accept & dismiss", () => {
     expect(editor.getText()).toBe("the");
   });
 
+  it("applies a weak-verb replacement without changing the surrounding sentence", () => {
+    const text = "We made use of the tool, and the result was clear.";
+    editor.commands.setContent(`<p>${text}</p>`);
+    const { map } = buildTextWithMap(editor.state.doc);
+    const match = {
+      id: 0,
+      offset: text.indexOf("made use of"),
+      length: "made use of".length,
+      message: "Weak verb phrase",
+      replacements: ["used"],
+      category: "Prose Style",
+      sentenceOffset: 0,
+      sentenceLength: text.length,
+    };
+
+    applyGrammarDecorations(editor, [match], map, null);
+    applySuggestion(editor, 0, "used", match);
+
+    expect(editor.getText()).toBe(
+      "We used the tool, and the result was clear."
+    );
+  });
+
+  it("removes a filler word and its following space", () => {
+    const text = "This is very important.";
+    editor.commands.setContent(`<p>${text}</p>`);
+    const { map } = buildTextWithMap(editor.state.doc);
+    const match = {
+      id: 0,
+      offset: text.indexOf("very"),
+      length: "very".length,
+      message: "Filler word",
+      replacements: [""],
+      action: "remove",
+    };
+
+    applyGrammarDecorations(editor, [match], map, null);
+    applySuggestion(editor, 0, "", match);
+
+    expect(editor.getText()).toBe("This is important.");
+  });
+
+  it("removes an introductory filler and its comma", () => {
+    const text = "Actually, the plan works.";
+    editor.commands.setContent(`<p>${text}</p>`);
+    const { map } = buildTextWithMap(editor.state.doc);
+    const match = {
+      id: 0,
+      offset: 0,
+      length: "Actually".length,
+      message: "Filler word",
+      replacements: [""],
+      action: "remove",
+    };
+
+    applyGrammarDecorations(editor, [match], map, null);
+    applySuggestion(editor, 0, "", match);
+
+    expect(editor.getText()).toBe("The plan works.");
+  });
+
+  it("capitalizes a removed introductory filler after a paragraph break", () => {
+    const text = "First paragraph\nActually, the plan works.";
+    editor.commands.setContent(
+      "<p>First paragraph</p><p>Actually, the plan works.</p>"
+    );
+    const { map } = buildTextWithMap(editor.state.doc);
+    const match = {
+      id: 0,
+      offset: text.indexOf("Actually"),
+      length: "Actually".length,
+      message: "Filler word",
+      replacements: [""],
+      action: "remove",
+    };
+
+    applyGrammarDecorations(editor, [match], map, null);
+    applySuggestion(editor, 0, "", match);
+
+    expect(buildTextWithMap(editor.state.doc).text).toBe(
+      "First paragraph\nThe plan works."
+    );
+  });
+
+  it("removes a trailing filler and its separating comma", () => {
+    const text = "The result works, actually.";
+    editor.commands.setContent(`<p>${text}</p>`);
+    const { map } = buildTextWithMap(editor.state.doc);
+    const match = {
+      id: 0,
+      offset: text.indexOf("actually"),
+      length: "actually".length,
+      message: "Filler word",
+      replacements: [""],
+      action: "remove",
+    };
+
+    applyGrammarDecorations(editor, [match], map, null);
+    applySuggestion(editor, 0, "", match);
+
+    expect(editor.getText()).toBe("The result works.");
+  });
+
   it("dismissError removes only the targeted decoration", () => {
     editor.commands.setContent("<p>teh wer</p>");
     const { map } = buildTextWithMap(editor.state.doc);
     const matches = [
       {
-        id: 0, offset: 0, length: 3, message: "Spelling: teh", replacements: ["the"],
+        id: 0,
+        offset: 0,
+        length: 3,
+        message: "Spelling: teh",
+        replacements: ["the"],
         rule: { id: "TEH", description: "Spelling" },
       },
       {
-        offset: 4, length: 3, message: "Spelling: wer", replacements: ["we"],
+        offset: 4,
+        length: 3,
+        message: "Spelling: wer",
+        replacements: ["we"],
         rule: { id: "WER", description: "Spelling" },
       },
     ];
@@ -202,7 +395,12 @@ describe("Suggestion accept & dismiss", () => {
   });
 
   it("matchKey produces stable signature for dismissed-key tracking", () => {
-    const match = { offset: 0, length: 3, message: "Spelling error", original: "teh" };
+    const match = {
+      offset: 0,
+      length: 3,
+      message: "Spelling error",
+      original: "teh",
+    };
     const key = matchKey(match, null);
     expect(key).toBe("Spelling error::teh::");
   });
@@ -256,7 +454,8 @@ describe("Document import/export pipeline", () => {
   });
 
   it("TurndownService converts HTML to Markdown (atx headings, fenced code)", () => {
-    const html = "<h1>Title</h1><p>Body text.</p><pre><code>code block</code></pre>";
+    const html =
+      "<h1>Title</h1><p>Body text.</p><pre><code>code block</code></pre>";
     const md = turndown.turndown(html);
     expect(md).toContain("# Title");
     expect(md).toContain("Body text.");
@@ -266,7 +465,8 @@ describe("Document import/export pipeline", () => {
 
   it("TurndownService handles tables", () => {
     // Without turndown-plugin-gfm, tables are not converted to pipe syntax
-    const html = "<table><thead><tr><th>Name</th><th>Age</th></tr></thead><tbody><tr><td>Alice</td><td>30</td></tr></tbody></table>";
+    const html =
+      "<table><thead><tr><th>Name</th><th>Age</th></tr></thead><tbody><tr><td>Alice</td><td>30</td></tr></tbody></table>";
     const md = turndown.turndown(html);
     expect(md).toContain("Name");
     expect(md).toContain("Alice");
@@ -283,7 +483,8 @@ describe("Document import/export pipeline", () => {
     let originalHtml = "<h1>Hello</h1><p>This is a <strong>test</strong>.</p>";
     const md = turndown.turndown(originalHtml);
     const html = marked.parse(md);
-    const text = new DOMParser().parseFromString(html, "text/html").body.textContent;
+    const text = new DOMParser().parseFromString(html, "text/html").body
+      .textContent;
     // textContent preserves newlines between block elements from the parsed HTML
     expect(text.replace(/\n/g, "")).toBe("HelloThis is a test.");
   });

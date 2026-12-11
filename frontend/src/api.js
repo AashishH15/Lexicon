@@ -16,26 +16,166 @@ function getApiUrl() {
   );
 }
 
-export async function ensureBackend() {
+export async function ensureBackend(touchActivity = true) {
   if (isTauriRuntime()) {
-    await invoke("ensure_backend");
+    await invoke("ensure_backend", {
+      touch_activity: touchActivity,
+      touchActivity,
+    });
   }
 }
 
-async function request(path, options) {
-  await ensureBackend();
-  const apiUrl = getApiUrl();
+let cachedAuthToken =
+  typeof import.meta !== "undefined" && import.meta.env?.MODE === "test"
+    ? "test-token"
+    : null;
+
+export function setCachedAuthToken(token) {
+  cachedAuthToken = token;
+}
+
+export async function getAuthToken() {
+  if (cachedAuthToken) return cachedAuthToken;
+  if (isTauriRuntime()) {
+    try {
+      cachedAuthToken = await invoke("get_auth_token");
+      return cachedAuthToken;
+    } catch {
+      // Failed to retrieve via Tauri IPC
+    }
+  }
+  if (import.meta.env.VITE_LEXICON_AUTH_TOKEN) {
+    cachedAuthToken = import.meta.env.VITE_LEXICON_AUTH_TOKEN;
+    return cachedAuthToken;
+  }
   try {
-    return await fetch(`${apiUrl}${path}`, options);
+    const res = await fetch(`${getApiUrl()}/auth/handshake`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.token) {
+        cachedAuthToken = data.token;
+        return cachedAuthToken;
+      }
+    }
+  } catch {
+    // Handshake failed
+  }
+  return cachedAuthToken;
+}
+
+export async function restartBackend() {
+  cachedAuthToken =
+    typeof import.meta !== "undefined" && import.meta.env?.MODE === "test"
+      ? "test-token"
+      : null;
+  if (isTauriRuntime()) {
+    try {
+      await invoke("restart_backend");
+    } catch {
+      await ensureBackend(true);
+    }
+  } else {
+    try {
+      const token = await getAuthToken();
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      await fetch(`${getApiUrl()}/ai/restart`, { method: "POST", headers });
+    } catch {
+      // Ignored
+    }
+    const start = Date.now();
+    while (Date.now() - start < 10000) {
+      try {
+        const token = await getAuthToken();
+        const headers = token ? { Authorization: `Bearer ${token}` } : {};
+        const res = await fetch(`${getApiUrl()}/ai/status`, { headers });
+        if (res.ok) break;
+      } catch {
+        // Waiting for backend server to restart
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+}
+
+export async function request(path, options, { touchActivity } = {}) {
+  const isPassivePoll =
+    path === "/dictionary" ||
+    path === "/ai/status" ||
+    path.startsWith("/model/status");
+  const shouldTouch =
+    touchActivity !== undefined ? touchActivity : !isPassivePoll;
+  await ensureBackend(shouldTouch);
+  const apiUrl = getApiUrl();
+  const token = await getAuthToken();
+
+  const headers = { ...(options?.headers || {}) };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+  const opts = { ...options, headers };
+
+  try {
+    const response = await fetch(`${apiUrl}${path}`, opts);
+    if (response.status === 401) {
+      cachedAuthToken = null;
+      const refreshed = await getAuthToken();
+      if (refreshed) {
+        const retryHeaders = { ...headers, Authorization: `Bearer ${refreshed}` };
+        return fetch(`${apiUrl}${path}`, { ...options, headers: retryHeaders });
+      }
+    }
+    return response;
   } catch (error) {
     if (error?.name === "AbortError") {
       throw error;
     }
     // The idle monitor may have stopped the sidecar between the first
     // lifecycle check and the HTTP request. Start it once and retry.
-    await ensureBackend();
-    return fetch(`${apiUrl}${path}`, options);
+    await ensureBackend(shouldTouch);
+    const retryToken = await getAuthToken();
+    if (retryToken) {
+      headers["Authorization"] = `Bearer ${retryToken}`;
+    }
+    return fetch(`${apiUrl}${path}`, { ...options, headers });
   }
+}
+
+async function dictionaryRequest(path, options) {
+  const response = await request(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...(options?.headers || {}),
+    },
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail || data.error || `Dictionary request failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
+export async function getDictionary() {
+  return dictionaryRequest("/dictionary", { cache: "no-store" });
+}
+
+export async function addDictionaryWord(word) {
+  return dictionaryRequest("/dictionary/add", {
+    method: "POST",
+    body: JSON.stringify({ word }),
+  });
+}
+
+export async function removeDictionaryWord(word) {
+  return dictionaryRequest("/dictionary/remove", {
+    method: "POST",
+    body: JSON.stringify({ word }),
+  });
 }
 
 export async function checkGrammar(
@@ -60,13 +200,49 @@ export async function checkGrammar(
   return data.matches;
 }
 
+// Cache window for AI status probes. Probes hit local servers and
+// hardware checks, so reuse fresh answers across quick callers.
+// A minute covers reopen bursts. Mutations still clear it at once.
+const AI_STATUS_TTL_MS = 60000;
+let aiStatusCache = null; // { at, data } | null
+let aiStatusInflight = null; // shared request | null
+
+// Drop the cached AI status. Call it after a change that moves status.
+export function invalidateAiStatus() {
+  aiStatusCache = null;
+  aiStatusInflight = null;
+}
+
 // Probe which AI backend is active and what's available.
-export async function getAiStatus() {
-  const response = await request("/ai/status");
-  if (!response.ok) {
-    throw new Error(`AI status failed: ${response.status}`);
+// Reuse a fresh answer. Share one request between quick callers.
+// Pass { force: true } to skip the cache. Never keep a failed probe.
+export async function getAiStatus({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && aiStatusCache && now - aiStatusCache.at < AI_STATUS_TTL_MS) {
+    return aiStatusCache.data;
   }
-  return response.json();
+  if (!force && aiStatusInflight) {
+    return aiStatusInflight;
+  }
+  const task = (async () => {
+    const response = await request("/ai/status");
+    if (!response.ok) {
+      throw new Error(`AI status failed: ${response.status}`);
+    }
+    const data = await response.json();
+    aiStatusCache = { at: Date.now(), data };
+    return data;
+  })();
+  if (!force) {
+    aiStatusInflight = task;
+  }
+  try {
+    return await task;
+  } finally {
+    if (aiStatusInflight === task) {
+      aiStatusInflight = null;
+    }
+  }
 }
 
 // Read the user's persisted backend preference.
@@ -79,20 +255,148 @@ export async function getAiPreference() {
 }
 
 // Persist the user's backend choice (survives restart, drives get_backend).
-export async function setAiPreference(backend, modelKey = "2b", ollamaModel = "") {
+export async function setAiPreference(
+  backend,
+  modelKey = "2b",
+  ollamaModel = "",
+  lmstudioModel = "",
+  lmstudioUrl = "",
+  lmstudioApiKey = null,
+  device = undefined,
+) {
   const response = await request("/ai/preference", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ backend, model_key: modelKey, ollama_model: ollamaModel }),
+    body: JSON.stringify({
+      backend,
+      model_key: modelKey,
+      ollama_model: ollamaModel,
+      lmstudio_model: lmstudioModel,
+      lmstudio_url: lmstudioUrl,
+      lmstudio_api_key: lmstudioApiKey,
+      device: device !== undefined ? device : undefined,
+    }),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Set AI preference failed: ${response.status}`);
   }
+  const saved = await response.json();
+  invalidateAiStatus();
+  return saved;
+}
+
+// Persist the proofreading language so the desktop app and the browser
+// extension check the same variant. Never unloads the model.
+export async function setProofreadingLanguage(language) {
+  const response = await request("/proofreading/language", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ language }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Set proofreading language failed: ${response.status}`);
+  }
   return response.json();
 }
 
-// Trigger the bundled-model download (runs synchronously server-side).
+// Fetch detailed hardware profile (CPU, Memory, GPU, tier recommendations).
+export async function getHardwareProfile() {
+  const response = await request("/ai/hardware");
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Get hardware profile failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Fetch available and installed modular GPU acceleration packages.
+export async function getGpuPackages() {
+  const response = await request("/ai/gpu/packages");
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Get GPU packages failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Start asynchronous download and installation of an accelerator package.
+export async function installGpuPackage(packageName) {
+  const response = await request("/ai/gpu/packages/install", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ package: packageName }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Install GPU package failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Cancel in-flight download of an accelerator package.
+export async function cancelGpuPackageInstall(packageName) {
+  const response = await request("/ai/gpu/packages/cancel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ package: packageName }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Cancel GPU package download failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Uninstall a modular accelerator package.
+export async function uninstallGpuPackage(packageName) {
+  const response = await request("/ai/gpu/packages/uninstall", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ package: packageName }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Uninstall GPU package failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Switch active accelerator package runtime.
+export async function activateGpuPackage(packageName) {
+  const response = await request("/ai/gpu/packages/activate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ package: packageName }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Activate GPU package failed: ${response.status}`);
+  }
+  return response.json();
+}
+
+// Persist GPU/CPU compute device and memory offload settings.
+export async function setHardwareSettings({ device, limitVramOffload }) {
+  const response = await request("/ai/hardware/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      device,
+      limit_vram_offload: limitVramOffload !== undefined ? limitVramOffload : undefined,
+    }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Set hardware settings failed: ${response.status}`);
+  }
+  const hardware = await response.json();
+  invalidateAiStatus();
+  return hardware;
+}
+
+// Trigger the local-model download (runs synchronously server-side).
 export async function downloadModel(modelKey = "2b") {
   const response = await request("/model/download", {
     method: "POST",
@@ -103,7 +407,9 @@ export async function downloadModel(modelKey = "2b") {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Model download failed: ${response.status}`);
   }
-  return response.json();
+  const started = await response.json();
+  invalidateAiStatus();
+  return started;
 }
 
 // Poll download progress for a specific model key.
@@ -116,12 +422,20 @@ export async function getModelStatus(modelKey = "2b") {
 }
 
 // Abort an in-flight download.
-export async function cancelModelDownload() {
-  const response = await request("/model/cancel", { method: "POST" });
+export async function cancelModelDownload(modelKey) {
+  const body = modelKey ? JSON.stringify({ model_key: modelKey }) : undefined;
+  const headers = modelKey ? { "Content-Type": "application/json" } : {};
+  const response = await request("/model/cancel", {
+    method: "POST",
+    headers,
+    body,
+  });
   if (!response.ok) {
     throw new Error(`Model cancel failed: ${response.status}`);
   }
-  return response.json();
+  const cancelled = await response.json();
+  invalidateAiStatus();
+  return cancelled;
 }
 
 // Remove a downloaded model from disk.
@@ -135,7 +449,56 @@ export async function deleteModel(modelKey = "2b") {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || `Model delete failed: ${response.status}`);
   }
-  return response.json();
+  const deleted = await response.json();
+  invalidateAiStatus();
+  return deleted;
+}
+
+// Eagerly load the active or specified local model into memory.
+export async function loadAiModel(modelKey) {
+  const response = await request("/ai/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(modelKey ? { model_key: modelKey } : {}),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.detail || data.error || `Model load failed: ${response.status}`);
+  }
+  const loaded = await response.json();
+  invalidateAiStatus();
+  return loaded;
+}
+
+// Unload active model weights from memory to free VRAM and RAM.
+export async function unloadAiModel() {
+  const response = await request("/ai/unload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.detail || data.error || `Model unload failed: ${response.status}`);
+  }
+  const unloaded = await response.json();
+  invalidateAiStatus();
+  return unloaded;
+}
+
+// Remove an obsolete previous-generation model file to reclaim disk space.
+export async function cleanupLegacyModel(modelKey = "2b") {
+  const response = await request("/model/cleanup-legacy", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model_key: modelKey }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || `Legacy cleanup failed: ${response.status}`);
+  }
+  const cleaned = await response.json();
+  invalidateAiStatus();
+  return cleaned;
 }
 
 // Open a URL in the default OS browser (Tauri) or a new tab (web fallback).
@@ -152,16 +515,53 @@ export async function openExternalUrl(url) {
 }
 
 // Run an AI transform (Rewrite, Tone, Summary, …) via the backend.
-export async function transformText({ prompt, text, modelKey, backend, signal }) {
+export async function transformText({
+  prompt,
+  text,
+  modelKey,
+  backend,
+  requestId,
+  temperature,
+  maxTokens,
+  signal,
+}) {
   const response = await request("/transform", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ prompt, text, model_key: modelKey, backend }),
+    body: JSON.stringify({
+      prompt,
+      text,
+      model_key: modelKey,
+      backend,
+      request_id: requestId || null,
+      temperature: temperature != null ? temperature : undefined,
+      max_tokens: maxTokens != null ? maxTokens : undefined,
+    }),
     signal,
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.error || `Transform failed: ${response.status}`);
+    throw new Error(
+      data.error || data.detail || `Transform failed: ${response.status}`,
+    );
   }
   return response.json();
 }
+
+// Ask the backend to close the active model request.
+export async function cancelTransform(requestId) {
+  if (!requestId) return { cancelled: false };
+  const response = await request("/transform/cancel", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id: requestId }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.error || data.detail || `Transform cancel failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+

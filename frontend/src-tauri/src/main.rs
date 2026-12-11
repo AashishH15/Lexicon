@@ -2,40 +2,101 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use serde::Serialize;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+#[cfg(target_os = "windows")]
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+#[cfg(target_os = "windows")]
+use tauri::webview::PageLoadEvent;
 use tauri::{Manager, RunEvent, WindowEvent};
+#[cfg(target_os = "windows")]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
 struct BackendState {
-    child: Mutex<Option<Child>>,
+    child: Mutex<Option<BackendProcess>>,
     last_activity: Mutex<Instant>,
     tier1_offloaded: Mutex<bool>,
     tier2_offloaded: Mutex<bool>,
     lifecycle: Mutex<()>,
+    auth_token: Mutex<String>,
 }
 
 const BACKEND_PORT: u16 = 18000;
-const TIER1_LLM_IDLE_SECS: u64 = 5 * 60;       // 5 minutes: unload LLM model weights
-const TIER2_LT_IDLE_SECS: u64 = 15 * 60;      // 15 minutes: stop LanguageTool JVM
-const TIER3_SIDECAR_IDLE_SECS: u64 = 30 * 60; // 30 minutes: shutdown sidecar
+const TIER1_LLM_IDLE_SECS: u64 = 5 * 60; // 5 minutes: unload LLM model weights
+const TIER2_LT_IDLE_SECS: u64 = 15 * 60; // 15 minutes: stop LanguageTool JVM
 const BACKEND_IDLE_POLL: Duration = Duration::from_secs(15);
+const BACKEND_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
+const PROCESS_TERMINATE_WAIT: Duration = Duration::from_secs(3);
+const PROCESS_POLL: Duration = Duration::from_millis(50);
+const AUTOSTART_ARG: &str = "--autostart";
+const NATIVE_PDF_WINDOW_LABEL: &str = "lexicon-pdf-preview";
+#[cfg(target_os = "windows")]
+const NATIVE_PDF_TIMEOUT: Duration = Duration::from_secs(900);
 
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-fn post_backend_endpoint(endpoint: &str) -> bool {
+struct PendingNativePdf {
+    result: mpsc::Sender<Result<(), String>>,
+    started: bool,
+}
+
+struct NativePdfState(Mutex<Option<PendingNativePdf>>);
+
+fn resolve_auth_token_path() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(local_app_data) = env::var("LOCALAPPDATA") {
+            return Some(PathBuf::from(local_app_data).join("Lexicon").join("auth_token"));
+        }
+        if let Ok(app_data) = env::var("APPDATA") {
+            return Some(PathBuf::from(app_data).join("Lexicon").join("auth_token"));
+        }
+        if let Ok(home) = env::var("USERPROFILE") {
+            return Some(PathBuf::from(home).join(".lexicon").join("auth_token"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(home) = env::var("HOME") {
+            return Some(PathBuf::from(home).join("Library").join("Application Support").join("Lexicon").join("auth_token"));
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
+            return Some(PathBuf::from(runtime_dir).join("lexicon").join("auth_token"));
+        }
+        if let Ok(home) = env::var("HOME") {
+            return Some(PathBuf::from(home).join(".local").join("share").join("lexicon").join("auth_token"));
+        }
+    }
+    None
+}
+
+fn read_auth_token_from_disk() -> Option<String> {
+    let path = resolve_auth_token_path()?;
+    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn post_backend_endpoint(endpoint: &str, token: Option<&str>) -> bool {
     let address: SocketAddr = match format!("127.0.0.1:{BACKEND_PORT}").parse() {
         Ok(address) => address,
         Err(_) => return false,
@@ -44,8 +105,12 @@ fn post_backend_endpoint(endpoint: &str) -> bool {
         Ok(stream) => stream,
         Err(_) => return false,
     };
+    let auth_header = match token {
+        Some(t) if !t.is_empty() => format!("Authorization: Bearer {t}\r\n"),
+        _ => String::new(),
+    };
     let request = format!(
-        "POST {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{BACKEND_PORT}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        "POST {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{BACKEND_PORT}\r\n{auth_header}Content-Length: 0\r\nConnection: close\r\n\r\n"
     );
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -56,83 +121,221 @@ fn post_backend_endpoint(endpoint: &str) -> bool {
     true
 }
 
-fn request_backend_shutdown() -> bool {
-    post_backend_endpoint("/shutdown")
+fn launched_from_autostart() -> bool {
+    env::args().any(|argument| argument == AUTOSTART_ARG)
 }
 
-fn terminate_backend_tree(child: &mut Child) {
+// Flatpak sets FLATPAK_ID for every process in the sandbox. A Flatpak build
+// cannot replace its own files or write the host autostart entry.
+fn running_in_flatpak() -> bool {
+    env::var_os("FLATPAK_ID").is_some_and(|id| !id.is_empty())
+}
+
+#[cfg(target_os = "windows")]
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn user_disabled_in_task_manager() -> bool {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = Command::new("reg");
+    cmd.args([
+        "query",
+        r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run",
+        "/v",
+        "Lexicon",
+    ]);
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if let Ok(output) = cmd.output() {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).to_uppercase();
+            // Windows records byte 0x03 when a user disables a startup entry in Task Manager.
+            if text.contains("03000000") || text.contains("REG_BINARY    03") {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(target_os = "windows"))]
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn user_disabled_in_task_manager() -> bool {
+    false
+}
+
+fn request_backend_shutdown(token: Option<&str>) -> bool {
+    post_backend_endpoint("/shutdown", token)
+}
+
+struct BackendProcess {
+    child: Child,
     #[cfg(target_os = "windows")]
-    {
-        let pid = child.id().to_string();
-        let _ = Command::new("taskkill")
-            .args(["/PID", pid.as_str(), "/T", "/F"])
-            .status();
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = child.kill();
-    }
-    let _ = child.wait();
+    job: Option<windows_job::JobHandle>,
 }
 
-fn start_backend(app_handle: &tauri::AppHandle) -> Result<Child, String> {
-    let resource_dir = app_handle
-        .path()
-        .resource_dir()
-        .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
+fn wait_for_child_exit(child: &mut Child, timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return true,
+            Ok(None) if Instant::now() >= deadline => return false,
+            Ok(None) => thread::sleep(PROCESS_POLL),
+        }
+    }
+}
 
-    // Bundled JRE (resources/jre) so LanguageTool needs no Java install.
+fn terminate_backend_tree(process: &mut BackendProcess) {
+    if !wait_for_child_exit(&mut process.child, Duration::ZERO) {
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(job) = process.job.take() {
+                job.terminate();
+                drop(job);
+            } else {
+                let _ = process.child.kill();
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = process.child.kill();
+        }
+    }
+    let _ = wait_for_child_exit(&mut process.child, PROCESS_TERMINATE_WAIT);
+}
+
+#[cfg_attr(debug_assertions, allow(dead_code))]
+fn resolve_bundled_java_home(resource_dir: &std::path::Path) -> String {
     let jre_dir = resource_dir.join("jre");
-    let java_home = if jre_dir.is_dir() {
+    let mac_home = jre_dir.join("Contents").join("Home");
+    let java_bin = if cfg!(target_os = "windows") {
+        "java.exe"
+    } else {
+        "java"
+    };
+    let standard_java = jre_dir.join("bin").join(java_bin);
+    let mac_java = mac_home.join("bin").join(java_bin);
+    // Use Contents/Home only when that bundle contains java.
+    // A directory without the binary must not replace jre/bin/java.
+    if standard_java.is_file() {
+        jre_dir.to_string_lossy().to_string()
+    } else if mac_java.is_file() {
+        mac_home.to_string_lossy().to_string()
+    } else if jre_dir.is_dir() {
         jre_dir.to_string_lossy().to_string()
     } else {
         String::new()
-    };
+    }
+}
 
-    // Onedir sidecar: resources/lexicon-backend/lexicon-backend[.exe]
-    // (the `_internal` folder sits beside it and is required at runtime).
-    // PyInstaller adds `.exe` only on Windows; the macOS bundle uses
-    // the extensionless executable name.
-    let sidecar_name = if cfg!(target_os = "windows") {
-        "lexicon-backend.exe"
-    } else {
-        "lexicon-backend"
+fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, String> {
+    #[cfg(not(debug_assertions))]
+    let java_home = {
+        let resource_dir = _app_handle
+            .path()
+            .resource_dir()
+            .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
+        resolve_bundled_java_home(&resource_dir)
     };
-    let sidecar_exe: PathBuf = resource_dir.join("lexicon-backend").join(sidecar_name);
+    #[cfg(debug_assertions)]
+    let java_home = String::new();
 
-    #[cfg(unix)]
+    #[cfg(all(unix, not(debug_assertions)))]
     {
         use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = std::fs::metadata(&sidecar_exe) {
+        let resource_dir = _app_handle
+            .path()
+            .resource_dir()
+            .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
+        let executable = resource_dir
+            .join("lexicon-backend")
+            .join(if cfg!(target_os = "windows") {
+                "lexicon-backend.exe"
+            } else {
+                "lexicon-backend"
+            });
+        if let Ok(metadata) = std::fs::metadata(&executable) {
             let mut perms = metadata.permissions();
             if perms.mode() & 0o111 == 0 {
                 perms.set_mode(0o755);
-                let _ = std::fs::set_permissions(&sidecar_exe, perms);
+                let _ = std::fs::set_permissions(&executable, perms);
+            }
+        }
+
+        let java_candidates = [
+            resource_dir.join("jre").join("bin").join("java"),
+            resource_dir.join("jre").join("lib").join("jspawnhelper"),
+            resource_dir
+                .join("jre")
+                .join("Contents")
+                .join("Home")
+                .join("bin")
+                .join("java"),
+            resource_dir
+                .join("jre")
+                .join("Contents")
+                .join("Home")
+                .join("lib")
+                .join("jspawnhelper"),
+        ];
+        for java_bin in java_candidates {
+            if let Ok(metadata) = std::fs::metadata(&java_bin) {
+                let mut perms = metadata.permissions();
+                if perms.mode() & 0o111 == 0 {
+                    perms.set_mode(0o755);
+                    std::fs::set_permissions(&java_bin, perms).map_err(|error| {
+                        format!(
+                            "failed to set Java executable permissions on {}: {error}",
+                            java_bin.display()
+                        )
+                    })?;
+                }
             }
         }
     }
 
-    let mut cmd = Command::new(&sidecar_exe);
+    #[cfg(debug_assertions)]
+    let mut cmd = {
+        let backend_script =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../backend/launcher.py");
+        if !backend_script.is_file() {
+            return Err(format!(
+                "development backend not found at {}",
+                backend_script.display()
+            ));
+        }
+        let python = env::var_os("LEXICON_PYTHON").unwrap_or_else(|| "python".into());
+        let mut command = Command::new(python);
+        command.arg(&backend_script).current_dir(
+            backend_script
+                .parent()
+                .ok_or_else(|| "development backend path has no parent".to_string())?,
+        );
+        command
+    };
+
+    #[cfg(not(debug_assertions))]
+    let mut cmd = {
+        let resource_dir = _app_handle
+            .path()
+            .resource_dir()
+            .map_err(|error| format!("failed to resolve resource dir: {error}"))?;
+        let sidecar_name = if cfg!(target_os = "windows") {
+            "lexicon-backend.exe"
+        } else {
+            "lexicon-backend"
+        };
+        let sidecar_exe: PathBuf = resource_dir.join("lexicon-backend").join(sidecar_name);
+        let command = Command::new(&sidecar_exe);
+        command
+    };
+
     // Production uses a dedicated port so a running development backend on
     // 8000 cannot steal the desktop app's requests.
     cmd.env("LEXICON_PORT", BACKEND_PORT.to_string());
     cmd.env("LEXICON_HOST", "127.0.0.1");
-    cmd.env("LEXICON_JAVA_HOME", &java_home);
     if !java_home.is_empty() {
+        cmd.env("LEXICON_JAVA_HOME", &java_home);
         cmd.env("JAVA_HOME", &java_home);
-        // language_tool_python finds Java with shutil.which("java") (PATH),
-        // not JAVA_HOME. Prepend the bundled JRE bin so Windows installs
-        // without a system Java still spawn LanguageTool.
-        let java_bin = PathBuf::from(&java_home).join("bin");
-        if java_bin.is_dir() {
-            let mut paths = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-                .collect::<Vec<_>>();
-            paths.insert(0, java_bin);
-            if let Ok(joined) = env::join_paths(paths) {
-                cmd.env("PATH", joined);
-            }
-        }
     }
+
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::null());
@@ -144,18 +347,25 @@ fn start_backend(app_handle: &tauri::AppHandle) -> Result<Child, String> {
 
     let mut child = cmd
         .spawn()
-        .map_err(|error| format!("failed to spawn backend sidecar {:?}: {error}", sidecar_exe))?;
+        .map_err(|error| format!("failed to spawn backend: {error}"))?;
 
     #[cfg(target_os = "windows")]
-    {
-        windows_job::assign_child_to_job(&child);
-    }
+    let job = windows_job::assign_child_to_job(&child);
 
     if let Err(error) = wait_for_backend(&mut child, BACKEND_PORT) {
-        terminate_backend_tree(&mut child);
+        let mut process = BackendProcess {
+            child,
+            #[cfg(target_os = "windows")]
+            job,
+        };
+        terminate_backend_tree(&mut process);
         return Err(error);
     }
-    Ok(child)
+    Ok(BackendProcess {
+        child,
+        #[cfg(target_os = "windows")]
+        job,
+    })
 }
 
 #[cfg(target_os = "windows")]
@@ -205,6 +415,7 @@ mod windows_job {
     const JOBOBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: i32 = 9;
 
     extern "system" {
+        fn CloseHandle(handle: HANDLE) -> BOOL;
         fn CreateJobObjectW(job_attributes: *mut std::ffi::c_void, name: *const u16) -> HANDLE;
         fn SetInformationJobObject(
             h_job: HANDLE,
@@ -213,29 +424,58 @@ mod windows_job {
             cb_job_object_information_length: DWORD,
         ) -> BOOL;
         fn AssignProcessToJobObject(h_job: HANDLE, h_process: HANDLE) -> BOOL;
+        fn TerminateJobObject(h_job: HANDLE, u_exit_code: u32) -> BOOL;
     }
 
-    pub fn assign_child_to_job(child: &Child) {
+    pub struct JobHandle(HANDLE);
+
+    // The handle is owned and moved only for process cleanup.
+    unsafe impl Send for JobHandle {}
+
+    impl JobHandle {
+        pub fn terminate(&self) {
+            unsafe {
+                let _ = TerminateJobObject(self.0, 1);
+            }
+        }
+    }
+
+    impl Drop for JobHandle {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+
+    pub fn assign_child_to_job(child: &Child) -> Option<JobHandle> {
         unsafe {
             let job = CreateJobObjectW(ptr::null_mut(), ptr::null());
             if job.is_null() {
-                return;
+                return None;
             }
 
             let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
             info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
 
-            let res = SetInformationJobObject(
+            if SetInformationJobObject(
                 job,
                 JOBOBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
                 &info as *const _ as *const _,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as DWORD,
-            );
-
-            if res != 0 {
-                let process_handle = child.as_raw_handle() as HANDLE;
-                AssignProcessToJobObject(job, process_handle);
+            ) == 0
+            {
+                let _ = CloseHandle(job);
+                return None;
             }
+
+            let process_handle = child.as_raw_handle() as HANDLE;
+            if AssignProcessToJobObject(job, process_handle) == 0 {
+                let _ = CloseHandle(job);
+                return None;
+            }
+
+            Some(JobHandle(job))
         }
     }
 }
@@ -246,19 +486,17 @@ fn stop_backend(app_handle: &tauri::AppHandle) {
             return;
         };
         if let Ok(mut child_lock) = state.child.lock() {
-            if let Some(mut child) = child_lock.take() {
-                if request_backend_shutdown() {
-                    let deadline = Instant::now() + Duration::from_secs(2);
-                    while Instant::now() < deadline {
-                        if let Ok(Some(_)) = child.try_wait() {
-                            break;
-                        }
-                        thread::sleep(Duration::from_millis(50));
-                    }
+            if let Some(mut process) = child_lock.take() {
+                let token = state
+                    .auth_token
+                    .lock()
+                    .ok()
+                    .map(|t| t.clone())
+                    .or_else(read_auth_token_from_disk);
+                if request_backend_shutdown(token.as_deref()) {
+                    let _ = wait_for_child_exit(&mut process.child, BACKEND_SHUTDOWN_WAIT);
                 }
-                // Always terminate the full process tree (including Java/child processes)
-                // so no orphan processes or locked DLLs remain.
-                terminate_backend_tree(&mut child);
+                terminate_backend_tree(&mut process);
             }
         }
     }
@@ -291,7 +529,10 @@ fn wait_for_backend(child: &mut Child, port: u16) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn ensure_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
+fn ensure_backend(
+    app_handle: tauri::AppHandle,
+    touch_activity: Option<bool>,
+) -> Result<(), String> {
     let state = app_handle.state::<BackendState>();
     let _lifecycle = state
         .lifecycle
@@ -304,31 +545,67 @@ fn ensure_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
 
     let mut needs_start = child.is_none();
     if let Some(process) = child.as_mut() {
-        match process.try_wait() {
+        match process.child.try_wait() {
             Ok(None) => {}
             Ok(Some(_)) | Err(_) => needs_start = true,
         }
     }
 
     if needs_start {
-        if let Some(mut old_child) = child.take() {
-            terminate_backend_tree(&mut old_child);
+        if let Some(mut old_process) = child.take() {
+            terminate_backend_tree(&mut old_process);
         }
         *child = Some(start_backend(&app_handle)?);
+
+        if let Ok(mut t1) = state.tier1_offloaded.lock() {
+            *t1 = false;
+        }
+        if let Ok(mut t2) = state.tier2_offloaded.lock() {
+            *t2 = false;
+        }
+
+        *state
+            .last_activity
+            .lock()
+            .map_err(|_| "backend activity lock is unavailable".to_string())? = Instant::now();
+    } else if touch_activity.unwrap_or(true) {
+        *state
+            .last_activity
+            .lock()
+            .map_err(|_| "backend activity lock is unavailable".to_string())? = Instant::now();
     }
 
-    if let Ok(mut t1) = state.tier1_offloaded.lock() {
-        *t1 = false;
-    }
-    if let Ok(mut t2) = state.tier2_offloaded.lock() {
-        *t2 = false;
-    }
-
-    *state
-        .last_activity
-        .lock()
-        .map_err(|_| "backend activity lock is unavailable".to_string())? = Instant::now();
     Ok(())
+}
+
+#[tauri::command]
+fn restart_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
+    stop_backend(&app_handle);
+    ensure_backend(app_handle, Some(true))
+}
+
+#[tauri::command]
+fn get_auth_token(app_handle: tauri::AppHandle) -> Result<String, String> {
+    let state = app_handle.state::<BackendState>();
+    let auth_lock = state
+        .auth_token
+        .lock()
+        .map_err(|_| "backend auth lock is unavailable".to_string())?;
+
+    if !auth_lock.is_empty() {
+        return Ok(auth_lock.clone());
+    }
+
+    drop(auth_lock);
+
+    if let Some(token) = read_auth_token_from_disk() {
+        if let Ok(mut auth_lock) = state.auth_token.lock() {
+            *auth_lock = token.clone();
+        }
+        return Ok(token);
+    }
+
+    Err("auth token is not available".to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -349,6 +626,312 @@ fn prepare_for_update(app_handle: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+
+
+fn report_native_pdf_result(app_handle: &tauri::AppHandle, result: Result<(), String>) {
+    let sender = app_handle.try_state::<NativePdfState>().and_then(|state| {
+        state
+            .0
+            .lock()
+            .ok()
+            .and_then(|pending| pending.as_ref().map(|pending| pending.result.clone()))
+    });
+
+    if let Some(sender) = sender {
+        let _ = sender.send(result);
+    }
+}
+
+fn clear_native_pdf_request(app_handle: &tauri::AppHandle) {
+    if let Some(state) = app_handle.try_state::<NativePdfState>() {
+        if let Ok(mut pending) = state.0.lock() {
+            *pending = None;
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn start_windows_pdf_print(
+    window: tauri::WebviewWindow,
+    path: PathBuf,
+    result_sender: mpsc::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2Environment6, ICoreWebView2_7,
+    };
+    use windows::core::{Interface, PCWSTR};
+
+    let start_error_sender = result_sender.clone();
+    let callback_sender = result_sender.clone();
+
+    window
+        .with_webview(move |webview| {
+            let start_result = (|| -> windows::core::Result<()> {
+                unsafe {
+                    let core: ICoreWebView2_7 = webview
+                        .controller()
+                        .CoreWebView2()
+                        .and_then(|core| core.cast())?;
+                    let environment: ICoreWebView2Environment6 = webview.environment().cast()?;
+                    let settings = environment.CreatePrintSettings()?;
+
+                    // WebView2 owns the browser date, title, URL, and page number
+                    // headers. Disable them so only document content and its CSS
+                    // are included in the generated PDF.
+                    settings.SetShouldPrintHeaderAndFooter(false)?;
+                    settings.SetHeaderTitle(PCWSTR::null())?;
+                    settings.SetFooterUri(PCWSTR::null())?;
+                    settings.SetShouldPrintBackgrounds(true)?;
+                    settings.SetMarginTop(0.0)?;
+                    settings.SetMarginBottom(0.0)?;
+                    settings.SetMarginLeft(0.0)?;
+                    settings.SetMarginRight(0.0)?;
+
+                    let wide_path: Vec<u16> = path
+                        .as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect();
+                    let callback = webview2_com::PrintToPdfCompletedHandler::create(Box::new(
+                        move |error_code, succeeded| {
+                            let result = if succeeded {
+                                Ok(())
+                            } else {
+                                Err(format!(
+                                    "WebView2 PDF export did not complete successfully: {error_code:?}"
+                                ))
+                            };
+                            let _ = callback_sender.send(result);
+                            Ok(())
+                        },
+                    ));
+
+                    core.PrintToPdf(PCWSTR::from_raw(wide_path.as_ptr()), &settings, &callback)
+                }
+            })();
+
+            if let Err(error) = start_result {
+                let _ = start_error_sender
+                    .send(Err(format!("WebView2 PDF export failed to start: {error}")));
+            }
+        })
+        .map_err(|error| format!("Could not access the PDF print webview: {error}"))
+}
+
+#[tauri::command]
+fn native_pdf_preview_ready(app_handle: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app_handle;
+        return Err("Native PDF export is only available on Windows.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let state = app_handle
+            .try_state::<NativePdfState>()
+            .ok_or_else(|| "Native PDF export state is unavailable.".to_string())?;
+
+        let pending = state
+            .0
+            .lock()
+            .map_err(|_| "Native PDF export state is unavailable.".to_string())?;
+        if pending.is_none() {
+            return Err("There is no active native PDF export.".to_string());
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn native_pdf_save(app_handle: tauri::AppHandle) -> Result<bool, String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = app_handle;
+        return Err("Native PDF export is only available on Windows.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let preview_window = app_handle
+            .get_webview_window(NATIVE_PDF_WINDOW_LABEL)
+            .ok_or_else(|| "The native PDF preview window is unavailable.".to_string())?;
+        let selected_path = app_handle
+            .dialog()
+            .file()
+            .set_title("Save PDF")
+            .set_file_name("document.pdf")
+            .add_filter("PDF document", &["pdf"])
+            .set_parent(&preview_window)
+            .blocking_save_file();
+        let Some(selected_path) = selected_path else {
+            return Ok(false);
+        };
+
+        let mut output_path = selected_path
+            .into_path()
+            .map_err(|error| format!("Could not read the selected PDF path: {error}"))?;
+        if !output_path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        {
+            output_path.set_extension("pdf");
+        }
+
+        let result_sender = {
+            let state = app_handle
+                .try_state::<NativePdfState>()
+                .ok_or_else(|| "Native PDF export state is unavailable.".to_string())?;
+            let mut pending = state
+                .0
+                .lock()
+                .map_err(|_| "Native PDF export state is unavailable.".to_string())?;
+            let pending = pending
+                .as_mut()
+                .ok_or_else(|| "There is no active native PDF export.".to_string())?;
+
+            if pending.started {
+                return Ok(true);
+            }
+            pending.started = true;
+            pending.result.clone()
+        };
+
+        if let Err(error) = start_windows_pdf_print(preview_window, output_path, result_sender) {
+            report_native_pdf_result(&app_handle, Err(error.clone()));
+        }
+
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn native_pdf_failed(app_handle: tauri::AppHandle, error: String) -> Result<(), String> {
+    report_native_pdf_result(
+        &app_handle,
+        Err(if error.trim().is_empty() {
+            "The native PDF print webview could not prepare the document.".to_string()
+        } else {
+            error
+        }),
+    );
+    Ok(())
+}
+
+#[tauri::command]
+fn native_pdf_cancel(app_handle: tauri::AppHandle) -> Result<(), String> {
+    report_native_pdf_result(&app_handle, Ok(()));
+    Ok(())
+}
+
+#[tauri::command]
+async fn native_pdf_export(app_handle: tauri::AppHandle, html: String) -> Result<(), String> {
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app_handle, html);
+        return Err("Native PDF export is only available on Windows.".to_string());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        if html.trim().is_empty() {
+            return Err("There is no document content to export.".to_string());
+        }
+
+        {
+            let state = app_handle.state::<NativePdfState>();
+            if state
+                .0
+                .lock()
+                .map_err(|_| "Native PDF export state is unavailable.".to_string())?
+                .is_some()
+            {
+                return Err("A PDF export is already in progress.".to_string());
+            }
+        }
+
+        if let Some(window) = app_handle.get_webview_window(NATIVE_PDF_WINDOW_LABEL) {
+            let _ = window.destroy();
+        }
+
+        let (result_sender, result_receiver) = mpsc::channel();
+        {
+            let state = app_handle.state::<NativePdfState>();
+            let mut pending = state
+                .0
+                .lock()
+                .map_err(|_| "Native PDF export state is unavailable.".to_string())?;
+            if pending.is_some() {
+                return Err("A PDF export is already in progress.".to_string());
+            }
+            *pending = Some(PendingNativePdf {
+                result: result_sender,
+                started: false,
+            });
+        }
+
+        let injection_script = serde_json::to_string(&html)
+            .map(|html| format!("window.__LEXICON_SET_PRINT_HTML__({html});"))
+            .map_err(|error| format!("Could not prepare the PDF document: {error}"))?;
+        let injection_script = Arc::new(injection_script);
+        let injected = Arc::new(AtomicBool::new(false));
+        let app_for_page_load = app_handle.clone();
+        let injection_for_page_load = Arc::clone(&injection_script);
+        let injected_for_page_load = Arc::clone(&injected);
+
+        let print_window = match WebviewWindowBuilder::new(
+            &app_handle,
+            NATIVE_PDF_WINDOW_LABEL,
+            WebviewUrl::App(PathBuf::from("print.html")),
+        )
+        .visible(true)
+        .on_page_load(move |window, payload| {
+            if payload.event() != PageLoadEvent::Finished
+                || injected_for_page_load.swap(true, Ordering::SeqCst)
+            {
+                return;
+            }
+
+            if let Err(error) = window.eval(injection_for_page_load.as_ref().clone()) {
+                report_native_pdf_result(
+                    &app_for_page_load,
+                    Err(format!("Could not load the PDF document: {error}")),
+                );
+            }
+        })
+        .build()
+        {
+            Ok(window) => window,
+            Err(error) => {
+                clear_native_pdf_request(&app_handle);
+                return Err(format!("Could not create the PDF print webview: {error}"));
+            }
+        };
+
+        let result = match tauri::async_runtime::spawn_blocking(move || {
+            match result_receiver.recv_timeout(NATIVE_PDF_TIMEOUT) {
+                Ok(result) => result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    Err("The PDF export timed out while preparing the document.".to_string())
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    Err("The PDF export process ended unexpectedly.".to_string())
+                }
+            }
+        })
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => Err(format!("The PDF export task failed: {error}")),
+        };
+
+        clear_native_pdf_request(&app_handle);
+        let _ = print_window.destroy();
+        result
+    }
+}
+
 // ── Release channels (stable / beta) ──────────────────────────────────
 //
 // Stable builds check the latest GitHub release's updater manifest; beta
@@ -364,9 +947,13 @@ const BETA_UPDATE_ENDPOINT: &str =
 #[serde(tag = "event", content = "data")]
 pub enum DownloadEvent {
     #[serde(rename_all = "camelCase")]
-    Started { content_length: Option<u64> },
+    Started {
+        content_length: Option<u64>,
+    },
     #[serde(rename_all = "camelCase")]
-    Progress { chunk_length: usize },
+    Progress {
+        chunk_length: usize,
+    },
     Preparing,
     Installing,
     Finished,
@@ -383,11 +970,21 @@ pub struct UpdateMetadata {
 struct PendingUpdate(Mutex<Option<Update>>);
 
 #[tauri::command]
+fn updates_managed_by_flatpak() -> bool {
+    running_in_flatpak()
+}
+
+#[tauri::command]
 async fn fetch_update(
     app: tauri::AppHandle,
     pending: tauri::State<'_, PendingUpdate>,
     beta: bool,
 ) -> Result<Option<UpdateMetadata>, String> {
+    // The Flatpak build gets new versions from a new Flatpak install.
+    // The update check must not send a network request there.
+    if running_in_flatpak() {
+        return Ok(None);
+    }
     let endpoint = if beta {
         BETA_UPDATE_ENDPOINT
     } else {
@@ -396,7 +993,7 @@ async fn fetch_update(
     let update = app
         .updater_builder()
         .endpoints(vec![
-            Url::parse(endpoint).map_err(|error| error.to_string())?,
+            Url::parse(endpoint).map_err(|error| error.to_string())?
         ])
         .map_err(|error| error.to_string())?
         .timeout(Duration::from_secs(8))
@@ -425,6 +1022,9 @@ async fn install_update(
     pending: tauri::State<'_, PendingUpdate>,
     on_event: Channel<DownloadEvent>,
 ) -> Result<(), String> {
+    if running_in_flatpak() {
+        return Err("the Flatpak build cannot install updates".to_string());
+    }
     let update = pending
         .0
         .lock()
@@ -467,10 +1067,9 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
         let Some(state) = app_handle.try_state::<BackendState>() else {
             continue;
         };
-        let Ok(child) = state.child.lock() else {
-            continue;
-        };
-        if child.is_none() {
+        // Keep the sidecar running while the tray app is active. The extension
+        // cannot invoke the Tauri command that starts the sidecar.
+        if state.child.lock().map_or(true, |child| child.is_none()) {
             continue;
         }
         let Ok(last_activity) = state.last_activity.lock() else {
@@ -478,17 +1077,17 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
         };
         let elapsed = last_activity.elapsed();
 
-        if elapsed >= Duration::from_secs(TIER3_SIDECAR_IDLE_SECS) {
-            drop(child);
-            drop(last_activity);
-            stop_backend(&app_handle);
-            continue;
-        }
+        let token = state
+            .auth_token
+            .lock()
+            .ok()
+            .map(|t| t.clone())
+            .or_else(read_auth_token_from_disk);
 
         if elapsed >= Duration::from_secs(TIER2_LT_IDLE_SECS) {
             if let Ok(mut t2) = state.tier2_offloaded.lock() {
                 if !*t2 {
-                    if post_backend_endpoint("/languagetool/unload") {
+                    if post_backend_endpoint("/languagetool/unload", token.as_deref()) {
                         *t2 = true;
                     }
                 }
@@ -498,7 +1097,7 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
         if elapsed >= Duration::from_secs(TIER1_LLM_IDLE_SECS) {
             if let Ok(mut t1) = state.tier1_offloaded.lock() {
                 if !*t1 {
-                    if post_backend_endpoint("/ai/unload") {
+                    if post_backend_endpoint("/ai/unload", token.as_deref()) {
                         *t1 = true;
                     }
                 }
@@ -509,11 +1108,16 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 fn main() {
+    let launched_from_autostart = launched_from_autostart();
+
     tauri::Builder::default()
         // Keep repeated launches from creating duplicate windows. The plugin
         // must be registered before the other plugins so the second process
         // exits before starting the backend or any other app resources.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().any(|argument| argument == AUTOSTART_ARG) {
+                return;
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.unminimize();
@@ -521,18 +1125,50 @@ fn main() {
                 let _ = window.eval("window.dispatchEvent(new Event('resize'));");
             }
         }))
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args([AUTOSTART_ARG])
+                .app_name("Lexicon")
+                .build(),
+        )
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(not(debug_assertions))]
+            {
+                // Restore startup registration on launch or update,
+                // unless the user disabled Lexicon in their OS startup manager.
+                if !running_in_flatpak() && !user_disabled_in_task_manager() {
+                    let autolaunch = app.autolaunch();
+                    if let Ok(false) = autolaunch.is_enabled() {
+                        if let Err(error) = autolaunch.enable() {
+                            eprintln!("Warning: failed to restore Lexicon startup: {error}");
+                        }
+                    }
+                }
+            }
+
+            #[cfg(debug_assertions)]
+            {
+                // In development mode, ensure development binaries are not in startup.
+                let autolaunch = app.autolaunch();
+                if let Ok(true) = autolaunch.is_enabled() {
+                    let _ = autolaunch.disable();
+                }
+            }
+
             app.manage(BackendState {
                 child: Mutex::new(None),
                 last_activity: Mutex::new(Instant::now()),
                 tier1_offloaded: Mutex::new(false),
                 tier2_offloaded: Mutex::new(false),
                 lifecycle: Mutex::new(()),
+                auth_token: Mutex::new(String::new()),
             });
             app.manage(PendingUpdate(Mutex::new(None)));
+            app.manage(NativePdfState(Mutex::new(None)));
             let handle_clone = app.handle().clone();
             thread::spawn(move || {
                 if let Some(state) = handle_clone.try_state::<BackendState>() {
@@ -544,7 +1180,9 @@ fn main() {
                             match start_backend(&handle_clone) {
                                 Ok(child) => *child_lock = Some(child),
                                 Err(error) => {
-                                    eprintln!("Warning: initial backend sidecar start failed: {error}");
+                                    eprintln!(
+                                        "Warning: initial backend sidecar start failed: {error}"
+                                    );
                                 }
                             }
                         }
@@ -601,24 +1239,45 @@ fn main() {
             }
             tray.build(app)?;
 
+            if let Some(window) = app.get_webview_window("main") {
+                if launched_from_autostart {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                }
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ensure_backend,
+            restart_backend,
+            get_auth_token,
             prepare_for_update,
+            updates_managed_by_flatpak,
             fetch_update,
-            install_update
+            install_update,
+            native_pdf_export,
+            native_pdf_preview_ready,
+            native_pdf_save,
+            native_pdf_failed,
+            native_pdf_cancel
         ])
         .build(tauri::generate_context!())
         .expect("error while building Lexicon")
         .run(|app_handle, event| match event {
             RunEvent::WindowEvent {
+                label,
                 event: WindowEvent::CloseRequested { api, .. },
                 ..
             } => {
-                api.prevent_close();
-                if let Some(window) = app_handle.get_webview_window("main") {
-                    let _ = window.hide();
+                if label == "main" {
+                    api.prevent_close();
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                } else if label == NATIVE_PDF_WINDOW_LABEL {
+                    report_native_pdf_result(&app_handle, Ok(()));
                 }
             }
             RunEvent::ExitRequested { .. } | RunEvent::Exit => {
@@ -629,4 +1288,96 @@ fn main() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_user_disabled_in_task_manager_execution() {
+        // Must execute cleanly without panic.
+        let _ = user_disabled_in_task_manager();
+    }
+
+    #[test]
+    fn test_running_in_flatpak_reads_flatpak_id() {
+        // This test is the only test that changes FLATPAK_ID.
+        // Parallel tests must not set or remove this variable.
+        let original = env::var_os("FLATPAK_ID");
+
+        env::remove_var("FLATPAK_ID");
+        assert!(!running_in_flatpak());
+
+        env::set_var("FLATPAK_ID", "");
+        assert!(!running_in_flatpak());
+
+        env::set_var("FLATPAK_ID", "io.github.AashishH15.Lexicon");
+        assert!(running_in_flatpak());
+
+        match original {
+            Some(value) => env::set_var("FLATPAK_ID", value),
+            None => env::remove_var("FLATPAK_ID"),
+        }
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_finds_macos_bundle() {
+        let root = env::temp_dir().join(format!("lexicon-jre-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mac_home = root.join("jre").join("Contents").join("Home");
+        let mac_bin = mac_home.join("bin");
+        std::fs::create_dir_all(&mac_bin).unwrap();
+        let java_bin = if cfg!(target_os = "windows") {
+            "java.exe"
+        } else {
+            "java"
+        };
+        std::fs::write(mac_bin.join(java_bin), "").unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), mac_home.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_prefers_standard_layout() {
+        let root = env::temp_dir().join(format!("lexicon-jre-std-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let jre_dir = root.join("jre");
+        let std_bin = jre_dir.join("bin");
+        let mac_bin = jre_dir.join("Contents").join("Home").join("bin");
+        std::fs::create_dir_all(&std_bin).unwrap();
+        std::fs::create_dir_all(&mac_bin).unwrap();
+        let java_bin = if cfg!(target_os = "windows") {
+            "java.exe"
+        } else {
+            "java"
+        };
+        std::fs::write(std_bin.join(java_bin), "").unwrap();
+        std::fs::write(mac_bin.join(java_bin), "").unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), jre_dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_ignores_empty_contents_home() {
+        let root = env::temp_dir().join(format!("lexicon-jre-empty-mac-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let jre_dir = root.join("jre");
+        std::fs::create_dir_all(jre_dir.join("Contents").join("Home").join("bin")).unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), jre_dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_resolve_bundled_java_home_returns_empty_when_missing() {
+        let root = env::temp_dir().join(format!("lexicon-jre-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        assert_eq!(resolve_bundled_java_home(&root), "");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

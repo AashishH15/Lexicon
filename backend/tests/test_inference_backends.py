@@ -1,0 +1,809 @@
+"""Test local inference backends."""
+
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import requests
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import ai_prefs  # noqa: E402
+import inference  # noqa: E402
+from inference import (  # noqa: E402
+    InferenceCancelled,
+    InferenceUnavailable,
+    LMStudioBackend,
+)
+
+
+class FakeResponse:
+    def __init__(self, payload=None, lines=None, status_code=200):
+        self.payload = payload
+        self.lines = lines or []
+        self.status_code = status_code
+        self.closed = False
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError(response=self)
+        return None
+
+    def json(self):
+        return self.payload
+
+    def iter_lines(self, decode_unicode=True):
+        return iter(self.lines)
+
+    def close(self):
+        self.closed = True
+
+
+def test_lmstudio_uses_native_models_endpoint(monkeypatch):
+    requests_seen = []
+
+    def fake_get(url, timeout):
+        requests_seen.append((url, timeout))
+        return FakeResponse(
+            {
+                "models": [
+                    {
+                        "type": "llm",
+                        "key": "qwen/qwen3-4b",
+                        "loaded_instances": [{"id": "qwen/qwen3-4b"}],
+                    },
+                    {
+                        "type": "embedding",
+                        "key": "nomic-embed-text",
+                        "loaded_instances": [{"id": "nomic-embed-text"}],
+                    },
+                    {
+                        "type": "llm",
+                        "key": "llama/llama-3.2-3b",
+                        "loaded_instances": [],
+                    },
+                ]
+            }
+        )
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+
+    backend = LMStudioBackend("http://localhost:1234/v1")
+
+    assert backend.available()
+    assert backend._models() == ["qwen/qwen3-4b", "llama/llama-3.2-3b"]
+    assert backend.loaded_models() == ["qwen/qwen3-4b"]
+    assert requests_seen == [
+        ("http://localhost:1234/api/v1/models", 3.0),
+        ("http://localhost:1234/api/v1/models", 3.0),
+    ]
+
+
+def test_lmstudio_falls_back_to_openai_models_endpoint(monkeypatch):
+    requests_seen = []
+
+    def fake_get(url, timeout):
+        requests_seen.append(url)
+        if url.endswith("/api/v1/models"):
+            return FakeResponse(status_code=404)
+        return FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]})
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+
+    backend = LMStudioBackend()
+
+    assert backend.available()
+    assert requests_seen == [
+        "http://localhost:1234/api/v1/models",
+        "http://localhost:1234/v1/models",
+    ]
+
+
+def test_lmstudio_allows_jit_model_without_loaded_instance(monkeypatch):
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse(
+            {
+                "models": [
+                    {
+                        "type": "llm",
+                        "key": "qwen/qwen3.5-9b",
+                        "loaded_instances": [],
+                    }
+                ]
+            }
+        ),
+    )
+
+    backend = LMStudioBackend()
+
+    assert backend._models() == ["qwen/qwen3.5-9b"]
+    assert backend.loaded_models() == []
+    assert backend.available()
+
+
+def test_lmstudio_reports_authentication_required(monkeypatch):
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse(status_code=401),
+    )
+
+    backend = LMStudioBackend()
+
+    assert backend._models() == []
+    assert backend.server_reachable()
+    assert backend.authentication_required()
+
+
+def test_lmstudio_sends_openai_chat_completion(monkeypatch):
+    requests_seen = []
+
+    def fake_get(url, timeout):
+        if url.endswith("/api/v1/models"):
+            return FakeResponse(status_code=404)
+        return FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]})
+
+    def fake_post(url, json, stream, timeout):
+        requests_seen.append((url, json, timeout))
+        return FakeResponse(
+            lines=[
+                'data: {"choices":[{"delta":{"reasoning":"skip"}}]}',
+                'data: {"choices":[{"delta":{"content":"Rewritten "}}]}',
+                'data: {"choices":[{"delta":{"content":"text"}}]}',
+                "data: [DONE]",
+            ],
+        )
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+    monkeypatch.setattr("inference.requests.post", fake_post)
+
+    result = LMStudioBackend().complete("Make it concise.", "A long sentence.")
+
+    assert result == "Rewritten text"
+    assert requests_seen[0][0] == "http://localhost:1234/v1/chat/completions"
+    assert requests_seen[0][1]["model"] == "qwen/qwen3-4b"
+    assert requests_seen[0][1]["stream"] is True
+    assert requests_seen[0][1]["enable_thinking"] is False
+    assert "reasoning_effort" not in requests_seen[0][1]
+    assert requests_seen[0][1]["messages"][1]["content"] == (
+        "Make it concise.\n\nA long sentence."
+    )
+
+
+def test_lmstudio_sends_api_token_to_probe_and_completion(monkeypatch):
+    requests_seen = []
+
+    def fake_get(url, timeout, headers):
+        requests_seen.append(("get", url, headers))
+        return FakeResponse(
+            {
+                "models": [
+                    {
+                        "type": "llm",
+                        "loaded_instances": [{"id": "qwen/qwen3-4b"}],
+                    }
+                ]
+            }
+        )
+
+    def fake_post(url, json, stream, timeout, headers):
+        requests_seen.append(("post", url, headers))
+        return FakeResponse(lines=['data: {"choices":[{"delta":{"content":"Done"}}]}'])
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+    monkeypatch.setattr("inference.requests.post", fake_post)
+
+    result = LMStudioBackend(api_key="  test-token  ").complete("Rewrite.", "Text.")
+
+    assert result == "Done"
+    assert requests_seen[0][2] == {"Authorization": "Bearer test-token"}
+    assert requests_seen[1][2] == {"Authorization": "Bearer test-token"}
+
+
+def test_lmstudio_uses_manual_preferred_model_name(monkeypatch):
+    requests_seen = []
+
+    def fake_post(url, json, stream, timeout):
+        requests_seen.append(json)
+        return FakeResponse(lines=['data: {"choices":[{"delta":{"content":"Done"}}]}'])
+
+    monkeypatch.setattr("inference.requests.post", fake_post)
+
+    result = LMStudioBackend(model="publisher/model@q4_k_m").complete(
+        "Rewrite.", "Text."
+    )
+
+    assert result == "Done"
+    assert requests_seen[0]["model"] == "publisher/model@q4_k_m"
+
+
+def test_lmstudio_rejects_reasoning_only_output(monkeypatch):
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
+    )
+    monkeypatch.setattr(
+        "inference.requests.post",
+        lambda url, json, stream, timeout: FakeResponse(
+            lines=[
+                'data: {"choices":[{"delta":{"reasoning":"still thinking"}}]}',
+                "data: [DONE]",
+            ]
+        ),
+    )
+
+    with pytest.raises(InferenceUnavailable, match="no final text"):
+        LMStudioBackend().complete("Rewrite.", "Text.")
+
+
+def test_ollama_disables_thinking_and_returns_streamed_text(monkeypatch):
+    requests_seen = []
+
+    def fake_post(url, json, stream, timeout):
+        requests_seen.append((url, json, stream, timeout))
+        return FakeResponse(
+            lines=[
+                '{"response":"Rewritten "}',
+                '{"response":"text","done":true}',
+            ]
+        )
+
+    monkeypatch.setattr("inference.requests.post", fake_post)
+
+    result = inference.OllamaBackend(model="qwen3.5").complete(
+        "Make it concise.", "A long sentence."
+    )
+
+    assert result == "Rewritten text"
+    assert requests_seen[0][1]["stream"] is True
+    assert requests_seen[0][1]["think"] is False
+
+
+def test_ollama_stream_stops_after_cancellation(monkeypatch):
+    started = threading.Event()
+    cancel_event = threading.Event()
+    response = FakeResponse()
+
+    def iter_lines(decode_unicode=True):
+        started.set()
+        while not response.closed:
+            time.sleep(0.001)
+            if not response.closed:
+                yield '{"response":"partial"}'
+
+    response.iter_lines = iter_lines
+    monkeypatch.setattr(
+        "inference.requests.post",
+        lambda url, json, stream, timeout: response,
+    )
+    errors = []
+
+    def run():
+        try:
+            inference.OllamaBackend(model="qwen3.5").complete(
+                "Rewrite.", "Text.", cancel_event=cancel_event
+            )
+        except Exception as exc:  # noqa: BLE001 - The test checks the exception type.
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert started.wait(1)
+    cancel_event.set()
+    response.close()
+    thread.join(1)
+
+    assert not thread.is_alive()
+    assert isinstance(errors[0], InferenceCancelled)
+
+
+def test_lmstudio_requires_an_available_model(monkeypatch):
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse({"data": []}),
+    )
+
+    with pytest.raises(InferenceUnavailable, match="no available LLM"):
+        LMStudioBackend().complete("Rewrite.", "Text.")
+
+
+def test_lmstudio_reports_a_reachable_server_without_a_loaded_model(monkeypatch):
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse({"data": []}),
+    )
+
+    backend = LMStudioBackend()
+
+    assert not backend.available()
+    assert backend.server_reachable()
+
+
+def test_lmstudio_model_preference_round_trips(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai_prefs, "PREFS_PATH", str(tmp_path / "ai_prefs.json"))
+
+    saved = ai_prefs.save_prefs(
+        "lmstudio",
+        "2b",
+        "",
+        "qwen/qwen3-4b",
+        "http://192.168.1.25:1234",
+        "test-token",
+    )
+
+    assert saved["backend"] == "lmstudio"
+    assert saved["lmstudio_model"] == "qwen/qwen3-4b"
+    assert saved["lmstudio_url"] == "http://192.168.1.25:1234"
+    assert saved["lmstudio_api_key"] == "test-token"
+    assert ai_prefs.load_prefs() == saved
+    public = ai_prefs.public_prefs(saved)
+    assert "lmstudio_api_key" not in public
+    assert public["lmstudio_api_key_configured"] is True
+
+
+def test_saved_lmstudio_preference_selects_lmstudio_backend(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai_prefs, "PREFS_PATH", str(tmp_path / "ai_prefs.json"))
+    ai_prefs.save_prefs(
+        "lmstudio",
+        "2b",
+        "",
+        "qwen/qwen3-4b",
+        "http://192.168.1.25:1234",
+    )
+    monkeypatch.setattr(inference, "_backend", None)
+    monkeypatch.setattr(inference, "FORCE_BACKEND", "")
+
+    monkeypatch.setattr(
+        "inference.requests.get",
+        lambda url, timeout: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
+    )
+
+    backend = inference.get_backend(force_refresh=True)
+
+    assert isinstance(backend, LMStudioBackend)
+    assert backend.base_url == "http://192.168.1.25:1234"
+
+
+def test_quality_model_preference_round_trips(tmp_path, monkeypatch):
+    monkeypatch.setattr(ai_prefs, "PREFS_PATH", str(tmp_path / "ai_prefs.json"))
+
+    saved = ai_prefs.save_prefs("bundled", "quality")
+
+    assert saved["model_key"] == "quality"
+    assert ai_prefs.load_prefs()["model_key"] == "quality"
+
+
+def test_forced_bundled_backend_uses_saved_quality_tier(monkeypatch):
+    monkeypatch.setattr(
+        inference,
+        "load_prefs",
+        lambda: {"backend": "auto", "model_key": "quality"},
+    )
+    monkeypatch.setattr(inference, "FORCE_BACKEND", "bundled")
+    monkeypatch.setattr(inference, "_backend", None)
+
+    backend = inference.get_backend(force_refresh=True)
+
+    assert isinstance(backend, inference.BundledBackend)
+    assert backend.model_key == "quality"
+
+
+def test_explicit_bundled_fallback_exposes_selected_tier(monkeypatch):
+    monkeypatch.setattr(
+        inference,
+        "load_prefs",
+        lambda: {"backend": "bundled", "model_key": "quality"},
+    )
+    monkeypatch.setattr(inference, "FORCE_BACKEND", "")
+    monkeypatch.setattr(inference, "_backend", None)
+
+    monkeypatch.setattr(
+        inference.BundledBackend,
+        "available",
+        lambda backend: backend.model_key == "2b",
+    )
+    monkeypatch.setattr(inference.OllamaBackend, "available", lambda _backend: False)
+    monkeypatch.setattr(inference.LMStudioBackend, "available", lambda _backend: False)
+
+    backend = inference.get_backend(force_refresh=True)
+
+    assert isinstance(backend, inference.BundledBackend)
+    assert backend.model_key == "2b"
+
+
+def test_bundled_generations_run_one_at_a_time():
+    backend = inference.BundledBackend(model_key="0.8b")
+    active = 0
+    peak = 0
+    guard = threading.Lock()
+
+    class FakeSession:
+        def create_chat_completion(self, **kwargs):
+            nonlocal active, peak
+            with guard:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.05)
+            with guard:
+                active -= 1
+            return {"choices": [{"message": {"content": "[]"}}]}
+
+    backend._llm = FakeSession()
+    backend._ensure_loaded = lambda: None
+    errors = []
+
+    def run_one():
+        try:
+            assert backend.complete("prompt", "text") == "[]"
+        except Exception as exc:  # noqa: BLE001 - collect thread errors
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run_one) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=30)
+
+    assert not errors
+    assert peak == 1
+
+
+def test_bundled_skips_queued_work_after_cancel():
+    backend = inference.BundledBackend(model_key="0.8b")
+    backend._ensure_loaded = lambda: None
+    event = threading.Event()
+    event.set()
+
+    with pytest.raises(InferenceCancelled):
+        backend.complete("prompt", "text", cancel_event=event)
+
+
+def test_bundled_complete_does_not_retry_if_cancelled():
+    backend = inference.BundledBackend(model_key="0.8b")
+    event = threading.Event()
+    call_count = 0
+
+    class FailingSession:
+        def create_chat_completion(self, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            event.set()
+            raise RuntimeError("generation interrupted")
+
+    backend._llm = FailingSession()
+    backend._ensure_loaded = lambda: setattr(backend, "_llm", FailingSession())
+
+    with pytest.raises(InferenceCancelled):
+        backend.complete("prompt", "text", cancel_event=event)
+
+    assert call_count == 1
+
+
+def test_bundled_complete_raises_inference_cancelled_in_retry_guard():
+    backend = inference.BundledBackend(model_key="0.8b")
+    event = threading.Event()
+
+    class FirstFailSession:
+        def create_chat_completion(self, **kwargs):
+            raise RuntimeError("first fail")
+
+    backend._llm = FirstFailSession()
+
+    def fake_reload():
+        backend._llm = FirstFailSession()
+
+    backend._ensure_loaded = fake_reload
+
+    class RetryFailSession:
+        def create_chat_completion(self, **kwargs):
+            event.set()
+            raise inference.InferenceCancelled("cancelled mid-retry")
+
+    # In retry, completion raises InferenceCancelled
+    def fake_reload_cancel():
+        backend._llm = RetryFailSession()
+
+    backend._ensure_loaded = fake_reload_cancel
+
+    with pytest.raises(InferenceCancelled) as exc_info:
+        backend.complete("prompt", "text", cancel_event=event)
+
+    assert type(exc_info.value) is inference.InferenceCancelled
+
+
+def test_bundled_complete_direct_cancellation_not_wrapped_in_unavailable():
+    backend = inference.BundledBackend(model_key="0.8b")
+    event = threading.Event()
+
+    class DirectCancelSession:
+        def create_chat_completion(self, **kwargs):
+            raise inference.InferenceCancelled("cancelled during first call")
+
+    backend._llm = DirectCancelSession()
+    backend._ensure_loaded = lambda: None
+
+    with pytest.raises(InferenceCancelled) as exc_info:
+        backend.complete("prompt", "text", cancel_event=event)
+
+    assert type(exc_info.value) is inference.InferenceCancelled
+    assert backend._llm is None
+
+
+def test_bundled_complete_streaming_cancellation_aborts_early():
+    backend = inference.BundledBackend(model_key="0.8b")
+    event = threading.Event()
+    yielded_count = 0
+
+    class StreamingSession:
+        def create_chat_completion(self, **kwargs):
+            assert kwargs.get("stream") is True
+
+            def token_generator():
+                nonlocal yielded_count
+                for i in range(10):
+                    yielded_count += 1
+                    if i == 2:
+                        event.set()
+                    yield {"choices": [{"delta": {"content": f"token_{i} "}}]}
+
+            return token_generator()
+
+    backend._llm = StreamingSession()
+    backend._ensure_loaded = lambda: None
+
+    with pytest.raises(InferenceCancelled) as exc_info:
+        backend.complete("prompt", "text", cancel_event=event)
+
+    assert type(exc_info.value) is inference.InferenceCancelled
+    assert yielded_count < 10
+    assert backend._llm is None
+
+
+def test_unload_active_backend_acquires_generation_lock(monkeypatch):
+    unloaded = False
+
+    class DummyBackend:
+        def unload(self):
+            nonlocal unloaded
+            unloaded = True
+
+    monkeypatch.setattr(inference, "_backend", DummyBackend())
+
+    started = threading.Event()
+
+    def try_unload():
+        started.set()
+        inference.unload_active_backend()
+
+    with inference._BUNDLED_GENERATION_LOCK:
+        thread = threading.Thread(target=try_unload)
+        thread.start()
+        assert started.wait(timeout=2)
+        # Give thread time to attempt acquisition
+        time.sleep(0.05)
+        # Unload must not have completed while lock is held
+        assert unloaded is False
+        assert inference._backend is not None
+
+    thread.join(timeout=5)
+    assert unloaded is True
+    assert inference._backend is None
+
+
+def test_bundled_complete_assembles_streaming_tokens_byte_for_byte():
+    backend = inference.BundledBackend(model_key="2b")
+    expected = '[{"source": "She don\'t know", "replacement": "She doesn\'t know"}]'
+    slices = [
+        '[{"source": ',
+        '"She ',
+        "don't ",
+        'know", ',
+        '"replacement": ',
+        '"She doesn\'t ',
+        'know"}]',
+    ]
+
+    class MockStreamingSession:
+        def create_chat_completion(self, **kwargs):
+            def token_gen():
+                for s in slices:
+                    yield {"choices": [{"delta": {"content": s}}]}
+            return token_gen()
+
+    backend._llm = MockStreamingSession()
+    backend._ensure_loaded = lambda: None
+    result = backend.complete("prompt", "text")
+    assert result == expected
+
+
+def test_bundled_complete_streaming_multibyte_utf8_integrity():
+    backend = inference.BundledBackend(model_key="2b")
+    expected = "“Café au lait” — résumé for 🌟 and 日本語"
+    slices = [
+        "“Caf",
+        "é au ",
+        "lait” ",
+        "— rés",
+        "umé for ",
+        "🌟 and ",
+        "日",
+        "本",
+        "語",
+    ]
+
+    class MockUtf8Session:
+        def create_chat_completion(self, **kwargs):
+            def token_gen():
+                for s in slices:
+                    yield {"choices": [{"delta": {"content": s}}]}
+            return token_gen()
+
+    backend._llm = MockUtf8Session()
+    backend._ensure_loaded = lambda: None
+    result = backend.complete("prompt", "text")
+    assert result == expected
+
+
+def test_bundled_complete_streaming_empty_and_null_chunk_tolerance():
+    backend = inference.BundledBackend(model_key="2b")
+    chunks = [
+        {"choices": []},
+        {"choices": [{"delta": {}}]},
+        {"choices": [{"delta": {"content": None}}]},
+        {"choices": [{"delta": {"content": ""}}]},
+        {"choices": [{"delta": {"content": "valid"}}, {"delta": {"content": "ignored"}}]},
+        {"choices": [{"delta": {"content": " result"}}]},
+        {"choices": []},
+    ]
+
+    class MockFringeSession:
+        def create_chat_completion(self, **kwargs):
+            def token_gen():
+                yield from chunks
+            return token_gen()
+
+    backend._llm = MockFringeSession()
+    backend._ensure_loaded = lambda: None
+    result = backend.complete("prompt", "text")
+    assert result == "valid result"
+
+
+def test_get_loaded_bundled_model_info(monkeypatch):
+    """Verify get_loaded_bundled_model_info returns residency status."""
+    inference.unload_active_backend()
+    info = inference.get_loaded_bundled_model_info()
+    assert info["loaded"] is False
+    assert info["model_key"] is None
+
+    # Simulate loaded cache
+    monkeypatch.setitem(inference._CACHED_BUNDLED_LLM, "llm", object())
+    monkeypatch.setitem(inference._CACHED_BUNDLED_LLM, "key", "quality")
+    monkeypatch.setitem(inference._CACHED_BUNDLED_LLM, "device", "gpu")
+
+    loaded_info = inference.get_loaded_bundled_model_info()
+    assert loaded_info["loaded"] is True
+    assert loaded_info["model_key"] == "quality"
+    assert loaded_info["device"] == "gpu"
+    inference.unload_active_backend()
+
+
+def test_ai_preference_set_unloads_on_model_change(monkeypatch, tmp_path):
+    """Changing model_key in preference must immediately trigger backend unload."""
+
+    from main import AiPreferenceRequest, ai_preference_set
+
+    unloaded = False
+
+    def fake_unload():
+        nonlocal unloaded
+        unloaded = True
+
+    monkeypatch.setattr("main.unload_active_backend", fake_unload)
+    monkeypatch.setattr(
+        "main.load_prefs",
+        lambda: {"backend": "bundled", "model_key": "quality", "device": "gpu"},
+    )
+    monkeypatch.setattr(
+        "main.save_prefs",
+        lambda *a, **kw: {"backend": "bundled", "model_key": "2b", "device": "gpu"},
+    )
+    monkeypatch.setattr("main.get_backend", lambda force_refresh=True: None)
+
+    req = AiPreferenceRequest(backend="bundled", model_key="2b")
+    ai_preference_set(req)
+    assert unloaded is True
+
+
+def test_ai_load_and_unload_endpoints(monkeypatch):
+    """Verify /ai/load and /ai/unload endpoints report loaded residency."""
+    from fastapi.testclient import TestClient
+
+    from main import app
+
+    client = TestClient(app)
+    client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+
+    with monkeypatch.context() as m:
+        m.setattr(
+            "main.load_bundled_model",
+            lambda key=None: {
+                "loaded": True,
+                "model_key": key or "2b",
+                "device": "gpu",
+                "limit_vram": True,
+            },
+        )
+        resp = client.post("/ai/load", json={"model_key": "2b"})
+        assert resp.status_code == 200
+        assert resp.json()["loaded"] is True
+        assert resp.json()["model_key"] == "2b"
+
+    with monkeypatch.context() as m:
+        unloaded_called = False
+        def mock_unload():
+            nonlocal unloaded_called
+            unloaded_called = True
+        m.setattr("main.unload_active_backend", mock_unload)
+        resp = client.post("/ai/unload")
+        assert resp.status_code == 200
+        assert resp.json()["unloaded"] == "llm"
+        assert unloaded_called is True
+
+
+def test_idle_timeout_unloads_active_bundled_model(monkeypatch):
+    """Verify that idle check unloads model only after timeout expires."""
+    import time
+
+    import inference
+
+    unloaded = False
+
+    def fake_unload():
+        nonlocal unloaded
+        unloaded = True
+
+    monkeypatch.setattr(inference, "unload_active_backend", fake_unload)
+
+    # When no model is loaded, idle check does not unload.
+    inference._CACHED_BUNDLED_LLM["llm"] = None
+    inference._LAST_AI_ACTIVITY_TIME = time.time() - 400.0
+    assert inference.check_and_unload_idle_backend(idle_threshold=300.0) is False
+    assert unloaded is False
+
+    # When model is loaded and activity is recent, idle check does not unload.
+    inference._CACHED_BUNDLED_LLM["llm"] = object()
+    inference._LAST_AI_ACTIVITY_TIME = time.time() - 50.0
+    assert inference.check_and_unload_idle_backend(idle_threshold=300.0) is False
+    assert unloaded is False
+
+    # When model is loaded and timeout has expired, idle check unloads model.
+    inference._LAST_AI_ACTIVITY_TIME = time.time() - 350.0
+    assert inference.check_and_unload_idle_backend(idle_threshold=300.0) is True
+    assert unloaded is True
+
+    # Cleanup state
+    inference._CACHED_BUNDLED_LLM["llm"] = None
+    inference._LAST_AI_ACTIVITY_TIME = 0.0
+
+
+def test_strip_think_removes_paired_blocks_and_keeps_unclosed_text():
+    assert inference.strip_think("Hello <think>secret</think> world") == "Hello world"
+    assert inference.strip_think("<think>only</think>") == ""
+    assert inference.strip_think("no tags") == "no tags"
+    assert inference.strip_think("<think>unclosed") == "<think>unclosed"
+    assert inference.strip_think("<think>a<think>b</think>c") == "c"
+    assert inference.strip_think("<think>one</think>\n\nVisible") == "Visible"
+
+
+def test_strip_think_is_linear_on_repeated_open_tags():
+    payload = "<think>" * 20000
+    started = time.perf_counter()
+    result = inference.strip_think(payload)
+    elapsed = time.perf_counter() - started
+    assert result == payload
+    assert elapsed < 0.25
+

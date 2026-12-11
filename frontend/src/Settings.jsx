@@ -13,6 +13,7 @@ import {
   BookBookmark,
   ClockCounterClockwise,
   Trash,
+  TrashSimple,
   MagnifyingGlass,
   Plus,
   Copy,
@@ -27,15 +28,39 @@ import {
   CaretDown,
   ArrowSquareOut,
   CircleNotch,
+  HardDrives,
+  ArrowRight,
 } from "@phosphor-icons/react";
 import Toggle from "./Toggle.jsx";
 import LanguageDropdown from "./LanguageDropdown.jsx";
 import ModelManager from "./ModelManager.jsx";
-import CustomToolsSettings from "./CustomToolsSettings.jsx";
+import HardwareTab from "./HardwareTab.jsx";
+import CustomToolsSettings, {
+  BuiltinPromptEditor,
+} from "./CustomToolsSettings.jsx";
+import {
+  CONTINUE_IDLE_DEFAULT_SECONDS,
+  CONTINUE_IDLE_MAX_SECONDS,
+  CONTINUE_IDLE_MIN_SECONDS,
+  CONTINUE_TEMPERATURE_DEFAULT,
+  CONTINUE_TEMPERATURE_PRESETS,
+  CONTINUE_TEMPERATURES,
+} from "./useContinue.js";
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
 import { setAiPreference, openExternalUrl } from "./api.js";
+import {
+  SHORTCUT_DEFINITIONS,
+  formatShortcutTokens,
+  shortcutFromKeyboardEvent,
+  isModifierKey,
+  findShortcutConflict,
+  validateShortcutForDefinition,
+  getDefaultShortcutBindings,
+  shortcutBindingsAreDefault,
+  shortcutsEqual,
+} from "./shortcuts.js";
 
 const githubWeights = new Map([
   [
@@ -121,54 +146,32 @@ export const SETTINGS_DEFAULTS = {
   readingMode: "off",
 };
 
-const isMac =
-  typeof navigator !== "undefined" &&
-  /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-const mod = isMac ? "⌘" : "Ctrl";
-
-const SHORTCUTS = [
-  { action: "Open command menu", keys: ["type /"] },
-  { action: "Trigger Proofread", keys: [mod, "Enter"] },
-  { action: "Accept Suggestion", keys: ["Ctrl", "Alt", "A"] },
-  { action: "Dismiss Suggestion", keys: ["Ctrl", "Alt", "D"] },
-  { action: "Toggle Settings", keys: [mod, ","] },
-  { action: "Close Settings", keys: ["Esc"] },
-  { action: "Inline math", keys: ["type $your latex$"] },
-  { action: "Block math", keys: ["type $$$your latex$$$"] },
-  { action: "Bold", keys: [mod, "B"] },
-  { action: "Italic", keys: [mod, "I"] },
-  { action: "Underline", keys: [mod, "U"] },
-  { action: "Strikethrough", keys: [mod, "Shift", "S"] },
-  { action: "Highlight", keys: [mod, "Shift", "H"] },
-  { action: "Inline code", keys: [mod, "E"] },
-  { action: "Align left", keys: [mod, "Shift", "L"] },
-  { action: "Align center", keys: [mod, "Shift", "E"] },
-  { action: "Align right", keys: [mod, "Shift", "R"] },
-  { action: "Align justify", keys: [mod, "Shift", "J"] },
-  { action: "Heading 1", keys: [mod, "Alt", "1"] },
-  { action: "Heading 2", keys: [mod, "Alt", "2"] },
-  { action: "Heading 3", keys: [mod, "Alt", "3"] },
-  { action: "Heading 4", keys: [mod, "Alt", "4"] },
-  { action: "Heading 5", keys: [mod, "Alt", "5"] },
-  { action: "Heading 6", keys: [mod, "Alt", "6"] },
-  { action: "Undo", keys: [mod, "Z"] },
-  { action: "Redo", keys: [mod, "Shift", "Z"] },
-  { action: "Indent list item", keys: ["Tab"] },
-  { action: "Outdent list item", keys: ["Shift", "Tab"] },
-];
-
 const TABS = [
   { id: "general", label: "General", icon: Sliders },
   { id: "appearance", label: "Appearance", icon: Palette },
+  { id: "ai", label: "Lex's Engine", icon: Cpu },
   { id: "dictionary", label: "Your Dictionary", icon: BookBookmark },
   { id: "history", label: "History & Drafts", icon: ClockCounterClockwise },
-  { id: "ai", label: "Lex's Engine", icon: Cpu },
   { id: "actions", label: "Custom Actions", icon: Lightning },
+  { id: "continue", label: "Continue", icon: ArrowRight },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
   { id: "about", label: "About & Feedback", icon: Info },
+  { id: "hardware", label: "Hardware", icon: HardDrives },
+];
+
+const CONTINUE_LENGTH_OPTIONS = [
+  { value: "auto", label: "Auto" },
+  { value: "sentence", label: "Sentence" },
+  { value: "paragraph", label: "Paragraph" },
 ];
 
 const SEARCH_INDEX = [
+  {
+    label: "Hardware & GPU",
+    tab: "hardware",
+    settingKey: "hardware-section",
+    keywords: ["hardware", "gpu", "cpu", "vram", "ram", "cuda", "graphics", "offload", "processor", "tier"],
+  },
   {
     label: "Font Size",
     tab: "general",
@@ -248,6 +251,26 @@ const SEARCH_INDEX = [
     keywords: ["custom", "action", "actions", "tool", "prompt", "rewrite"],
   },
   {
+    label: "Continue",
+    tab: "continue",
+    settingKey: "continue-section",
+    keywords: [
+      "continue",
+      "ghost",
+      "writing",
+      "length",
+      "auto",
+      "sentence",
+      "paragraph",
+      "tone",
+      "temperature",
+      "precise",
+      "balanced",
+      "bold",
+      "creativity",
+    ],
+  },
+  {
     label: "Beta Releases",
     tab: "about",
     settingKey: "beta-releases",
@@ -288,6 +311,19 @@ const SEARCH_INDEX = [
       "website",
       "links",
       "privacy",
+    ],
+  },
+  {
+    label: "Browser Extensions",
+    tab: "about",
+    settingKey: "browser-extensions",
+    keywords: [
+      "browser",
+      "extension",
+      "extensions",
+      "chrome",
+      "firefox",
+      "web",
     ],
   },
   {
@@ -430,6 +466,13 @@ function snippet(text, max = 120) {
   return s.length > max ? s.slice(0, max) + "…" : s;
 }
 
+function shortcutKeysForDefinition(definition, bindings) {
+  if (definition.displayKeys) return definition.displayKeys;
+  return formatShortcutTokens(
+    bindings?.[definition.id] || definition.defaultShortcut,
+  );
+}
+
 export default function Settings({
   open,
   language,
@@ -452,12 +495,17 @@ export default function Settings({
   onPaperTextureChange,
   readingMode,
   onReadingModeChange,
+  shortcuts = getDefaultShortcutBindings(),
+  onShortcutChange,
+  onResetShortcut,
+  onResetAllShortcuts,
   onResetDefaults,
   onCheckForUpdates,
   updateState,
   onClose,
   focusSettingKey = null,
   onFocusSettingConsumed,
+  initialAiStatus = null,
   userDictionary,
   onAddWord,
   onRemoveWord,
@@ -472,12 +520,34 @@ export default function Settings({
   onToggleTransformLock,
   onClearDrafts,
   onClearTransforms,
+  continueLength = "auto",
+  onContinueLengthChange,
+  continueAuto = false,
+  onContinueAutoChange,
+  continueIdleSeconds = CONTINUE_IDLE_DEFAULT_SECONDS,
+  onContinueIdleSecondsChange,
+  continueTemperature = CONTINUE_TEMPERATURE_DEFAULT,
+  onContinueTemperatureChange,
+  activeModelDownload = null,
+  onActiveTabChange = null,
+  onStartModelDownload = null,
+  onCancelModelDownload = null,
 }) {
   const [activeTab, setActiveTab] = useState("general");
+
+  useEffect(() => {
+    onActiveTabChange?.(activeTab);
+  }, [activeTab, onActiveTabChange]);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchFocused, setSearchFocused] = useState(false);
+  const [editingShortcuts, setEditingShortcuts] = useState(false);
+  const [resetMenuOpen, setResetMenuOpen] = useState(false);
+  const [recordingShortcutId, setRecordingShortcutId] = useState(null);
+  const [shortcutErrors, setShortcutErrors] = useState({});
   const panelRef = useRef(null);
   const searchRef = useRef(null);
+  const resetMenuRef = useRef(null);
+
 
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
@@ -485,9 +555,14 @@ export default function Settings({
     focusMode === SETTINGS_DEFAULTS.focusMode &&
     lineSpacing === SETTINGS_DEFAULTS.lineSpacing &&
     proseScanEnabled === SETTINGS_DEFAULTS.proseScanEnabled &&
+    continueLength === "auto" &&
+    continueAuto === false &&
+    continueIdleSeconds === CONTINUE_IDLE_DEFAULT_SECONDS &&
+    continueTemperature === CONTINUE_TEMPERATURE_DEFAULT &&
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
-    readingMode === SETTINGS_DEFAULTS.readingMode;
+    readingMode === SETTINGS_DEFAULTS.readingMode &&
+    shortcutBindingsAreDefault(shortcuts);
 
   const updateBusy = ["checking", "installing"].includes(updateState?.status);
   const updateButtonLabel =
@@ -497,11 +572,109 @@ export default function Settings({
         ? "Installing…"
         : "Check for updates";
 
+  const customizedShortcutDefinitions = SHORTCUT_DEFINITIONS.filter(
+    (definition) =>
+      definition.customizable &&
+      !shortcutsEqual(shortcuts?.[definition.id], definition.defaultShortcut),
+  );
+  const hasCustomizedShortcuts = customizedShortcutDefinitions.length > 0;
+
   useEffect(() => {
     const el = panelRef.current;
     if (!el) return;
     el.scrollTop = 0;
   }, [activeTab]);
+
+  useEffect(() => {
+    if (open) return;
+    setEditingShortcuts(false);
+    setResetMenuOpen(false);
+    setRecordingShortcutId(null);
+    setShortcutErrors({});
+  }, [open]);
+
+  useEffect(() => {
+    if (activeTab === "shortcuts") return;
+    setResetMenuOpen(false);
+    setRecordingShortcutId(null);
+    setShortcutErrors({});
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!resetMenuOpen) return;
+    const handlePointerDown = (event) => {
+      if (!resetMenuRef.current?.contains(event.target)) {
+        setResetMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () =>
+      document.removeEventListener("pointerdown", handlePointerDown);
+  }, [resetMenuOpen]);
+
+  function beginShortcutRecording(actionId) {
+    if (!editingShortcuts) return;
+    setRecordingShortcutId(actionId);
+    setShortcutErrors((current) => ({ ...current, [actionId]: "" }));
+  }
+
+  function cancelShortcutRecording(actionId) {
+    setRecordingShortcutId((current) =>
+      current === actionId ? null : current,
+    );
+    setShortcutErrors((current) => ({ ...current, [actionId]: "" }));
+  }
+
+  function toggleShortcutEditing() {
+    if (editingShortcuts) {
+      setEditingShortcuts(false);
+      setRecordingShortcutId(null);
+      setShortcutErrors({});
+      return;
+    }
+    setEditingShortcuts(true);
+  }
+
+  function handleShortcutKeyDown(event, definition) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (event.key === "Escape") {
+      cancelShortcutRecording(definition.id);
+      return;
+    }
+
+    if (isModifierKey(event.key)) {
+      return;
+    }
+
+    const candidate = shortcutFromKeyboardEvent(event);
+    const result = validateShortcutForDefinition(definition, candidate);
+    if (!result.valid) {
+      setShortcutErrors((current) => ({
+        ...current,
+        [definition.id]: result.error,
+      }));
+      return;
+    }
+
+    const conflict = findShortcutConflict(
+      shortcuts,
+      definition.id,
+      result.shortcut,
+    );
+    if (conflict) {
+      setShortcutErrors((current) => ({
+        ...current,
+        [definition.id]: `That shortcut is already assigned to ${conflict.action}. Choose a different combination.`,
+      }));
+      return;
+    }
+
+    onShortcutChange?.(definition.id, result.shortcut);
+    setRecordingShortcutId(null);
+    setShortcutErrors((current) => ({ ...current, [definition.id]: "" }));
+  }
 
   // ── Dictionary tab local state ──────────────────────────────────────
   const [dictNewWord, setDictNewWord] = useState("");
@@ -649,11 +822,17 @@ export default function Settings({
     if (!q) return [];
 
     // Build shortcut search items dynamically
-    const shortcutItems = SHORTCUTS.map((s) => ({
-      label: s.action,
+    const shortcutItems = SHORTCUT_DEFINITIONS.map((definition) => ({
+      label: definition.action,
       tab: "shortcuts",
-      settingKey: `shortcut-${s.action.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
-      keywords: [s.action.toLowerCase(), ...s.keys.map((k) => k.toLowerCase())],
+      settingKey: `shortcut-${definition.id}`,
+      keywords: [
+        definition.action.toLowerCase(),
+        ...(definition.keywords || []),
+        ...shortcutKeysForDefinition(definition, shortcuts).map((key) =>
+          key.toLowerCase(),
+        ),
+      ],
     }));
 
     const allItems = [
@@ -739,13 +918,20 @@ export default function Settings({
     return () => clearTimeout(timer);
   }, [highlightedKey, activeTab]);
 
-  function getHighlightClass(key) {
+  function getHighlightClass(
+    key,
+    { includeSpacing = true, includeRounded = true, includeBackground = true } = {}
+  ) {
     const isHighlighted = highlightedKey === key;
     return (
-      "px-3 py-2 rounded-lg -mx-3 transition-all duration-1000 " +
+      (includeSpacing ? "px-3 py-2 -mx-3 " : "") +
+      (includeRounded ? "rounded-lg " : "") +
+      "transition-all duration-1000 " +
       (isHighlighted
         ? "bg-[rgba(31,108,159,0.22)] ring-2 ring-[rgba(31,108,159,0.5)] shadow-sm"
-        : "bg-transparent ring-0 ring-transparent")
+        : includeBackground
+          ? "bg-transparent ring-0 ring-transparent"
+          : "ring-0 ring-transparent")
     );
   }
 
@@ -760,7 +946,7 @@ export default function Settings({
       onClick={onClose}
     >
       <div
-        className="flex h-[646px] max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-hairline bg-white lex-card-enter"
+        className="lex-settings-dialog flex h-[646px] max-h-[85vh] w-full max-w-[720px] flex-col overflow-hidden rounded-xl border border-hairline bg-white lex-card-enter"
         onClick={(event) => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -872,7 +1058,7 @@ export default function Settings({
 
             <div
               data-setting-key="reset-defaults"
-              className={`mt-auto border-t border-hairline px-2 py-3 ${getHighlightClass("reset-defaults")}`}
+              className={`mt-auto border-t border-hairline px-2 py-3 ${getHighlightClass("reset-defaults", { includeSpacing: false, includeRounded: false })}`}
             >
               <button
                 type="button"
@@ -887,12 +1073,12 @@ export default function Settings({
           </nav>
 
           {/* Right pane */}
-          <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {/* Active Panel */}
             <div
               ref={panelRef}
               className={
-                "lex-scroll min-h-0 flex-1 pt-6 px-8 pb-8 " +
+                "lex-scroll min-h-0 min-w-0 flex-1 pt-6 px-8 pb-8 " +
                 (activeTab === "actions"
                   ? "flex flex-col overflow-hidden"
                   : "overflow-y-auto")
@@ -970,9 +1156,9 @@ export default function Settings({
                         Scan Prose &amp; Style
                       </p>
                       <p className="mt-1 font-sans text-xs text-muted">
-                        Detects passive voice, wordy phrases, and repetitive
-                        sentence openers. Turn off to avoid subjective style
-                        flags in clean copy.
+                        Detects passive voice, wordy phrases, filler and
+                        hedging language, and repetitive sentence openers. Turn
+                        off to avoid subjective style flags in clean copy.
                       </p>
                     </div>
                     <div className="pt-0.5">
@@ -1089,6 +1275,8 @@ export default function Settings({
                       className="mt-3 w-full rounded border border-hairline bg-canvas px-3 py-2 font-sans text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-muted"
                     />
                   </div>
+
+
                 </div>
               )}
 
@@ -1263,9 +1451,17 @@ export default function Settings({
                   data-setting-key="dictionary-section"
                   className={`space-y-5 ${getHighlightClass("dictionary-section")}`}
                 >
-                  <h2 className="font-serif text-xl font-bold text-ink">
-                    Your Dictionary
-                  </h2>
+                  <div className="flex items-baseline justify-between gap-3">
+                    <h2 className="font-serif text-xl font-bold text-ink">
+                      Your Dictionary
+                    </h2>
+                    {userDictionary.length > 0 && (
+                      <span className="font-sans text-xs text-muted">
+                        {userDictionary.length} word
+                        {userDictionary.length === 1 ? "" : "s"}
+                      </span>
+                    )}
+                  </div>
 
                   <div>
                     <p className="font-sans text-xs text-muted">
@@ -1358,7 +1554,7 @@ export default function Settings({
                                   aria-label={`Remove ${word} from dictionary`}
                                   className="shrink-0 rounded p-1 text-muted transition-colors hover:text-red-600"
                                 >
-                                  <Trash size={15} weight="bold" />
+                                  <TrashSimple size={15} weight="bold" />
                                 </button>
                               </li>
                             ))}
@@ -1499,7 +1695,7 @@ export default function Settings({
                         className="flex items-center gap-1 rounded px-2 py-1.5 font-sans text-xs text-muted transition-colors hover:text-red-600"
                         aria-label="Clear history"
                       >
-                        <Trash size={13} weight="bold" />
+                        <TrashSimple size={13} weight="bold" />
                         Clear
                       </button>
                     )}
@@ -1781,18 +1977,27 @@ export default function Settings({
                     Lex's Model
                   </p>
                   <p className="mt-1 font-sans text-xs text-muted">
-                    Runs entirely on your device. Download a local AI model or
-                    use your own Ollama server. Your selection is saved and used
-                    until changed.
+                    Runs locally by default. Download a local AI model or use
+                    your own Ollama or LM Studio server; a network URL you
+                    configure may receive the text and prompt sent to it. Your
+                    selection is saved and used until changed.
                   </p>
                   <div className="mt-3">
                     <ModelManager
                       mode="settings"
+                      initialStatus={initialAiStatus}
+                      activeDownload={activeModelDownload}
+                      onStartDownload={onStartModelDownload}
+                      onCancelDownload={onCancelModelDownload}
                       onPreferenceChange={(pref) => {
-                        setAiPreference(
+                        return setAiPreference(
                           pref.backend,
                           pref.model_key,
-                          pref.ollama_model || ""
+                          pref.ollama_model || "",
+                          pref.lmstudio_model || "",
+                          pref.lmstudio_url || "",
+                          pref.lmstudio_api_key ?? null,
+                          pref.device ?? null
                         ).catch(() => { });
                       }}
                       onConfigured={() =>
@@ -1818,49 +2023,280 @@ export default function Settings({
                 </div>
               )}
 
+              {/* ── Continue ── */}
+              {activeTab === "continue" && (
+                <div
+                  data-setting-key="continue-section"
+                  className={`space-y-5 ${getHighlightClass("continue-section")}`}
+                >
+                  <h2 className="font-serif text-xl font-bold text-ink">
+                    Continue
+                  </h2>
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Suggestion Length
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Target length for inline suggestions. Auto adapts to your
+                      surrounding prose.
+                    </p>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
+                        style={{
+                          width: `${100 / CONTINUE_LENGTH_OPTIONS.length}%`,
+                          transform: `translateX(${Math.max(0, CONTINUE_LENGTH_OPTIONS.findIndex((option) => option.value === continueLength)) * 100}%)`,
+                        }}
+                      />
+                      {CONTINUE_LENGTH_OPTIONS.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => onContinueLengthChange(option.value)}
+                          className={
+                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                            (continueLength === option.value
+                              ? "text-ink"
+                              : "bg-transparent text-muted hover:text-ink")
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Suggestion Tone
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Creativity level for Continue and Expand.
+                      <br />
+                      Precise stays close to the draft, Bold takes bigger swings.
+                    </p>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
+                        style={{
+                          width: `${100 / CONTINUE_TEMPERATURE_PRESETS.length}%`,
+                          transform: `translateX(${Math.max(0, CONTINUE_TEMPERATURE_PRESETS.indexOf(continueTemperature)) * 100}%)`,
+                        }}
+                      />
+                      {CONTINUE_TEMPERATURE_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => onContinueTemperatureChange(preset)}
+                          aria-label={`Set Continue tone to ${preset}`}
+                          className={
+                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                            (continueTemperature === preset
+                              ? "text-ink"
+                              : "bg-transparent text-muted hover:text-ink")
+                          }
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                        Auto Continue
+                      </p>
+                      <p className="mt-1 font-sans text-xs text-muted">
+                        Automatically offer suggestions after a pause in typing.
+                      </p>
+                    </div>
+                    <div className="pt-0.5">
+                      <Toggle
+                        checked={continueAuto}
+                        onChange={onContinueAutoChange}
+                        label="Toggle automatic Continue suggestions"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Auto Continue Delay
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      How long to pause before generating an automatic suggestion.
+                    </p>
+                    <div className="mt-3 flex items-center gap-3">
+                      <input
+                        type="range"
+                        min={CONTINUE_IDLE_MIN_SECONDS}
+                        max={CONTINUE_IDLE_MAX_SECONDS}
+                        step={1}
+                        value={continueIdleSeconds}
+                        onChange={(event) =>
+                          onContinueIdleSecondsChange(
+                            Number(event.target.value),
+                          )
+                        }
+                        aria-label="Auto Continue delay in seconds"
+                        className="flex-1"
+                        style={{ accentColor: "#1f6c9f" }}
+                      />
+                      <span className="w-10 text-right font-mono text-xs text-ink">
+                        {continueIdleSeconds}s
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Base Prompts
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      These instructions control how the AI writes text. You can
+                      edit them to add your personalized rules for character voice, genre, or setting.
+                    </p>
+                    <div className="mt-3 space-y-2">
+                      <BuiltinPromptEditor name="Continue" />
+                      <BuiltinPromptEditor name="Expand" />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* ── Shortcuts ── */}
               {activeTab === "shortcuts" && (
                 <div>
-                  <h2 className="font-serif text-xl font-bold text-ink">
-                    Shortcuts
-                  </h2>
-                  <p className="mt-3 font-sans text-xs text-muted">
-                    All available commands and their key bindings.
-                  </p>
-                  <div className="mt-5">
-                    {SHORTCUTS.map((shortcut) => {
-                      const key = `shortcut-${shortcut.action.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-                      return (
-                        <div
-                          key={shortcut.action}
-                          data-setting-key={key}
-                          className={
-                            "flex items-center justify-between border-b border-hairline py-2.5 last:border-b-0 " +
-                            getHighlightClass(key)
-                          }
+                  <div className="flex items-center justify-between gap-4">
+                    <h2 className="font-serif text-xl font-bold text-ink">
+                      Shortcuts
+                    </h2>
+                    <div className="flex items-center gap-2">
+                      <div ref={resetMenuRef} className="relative">
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={resetMenuOpen}
+                          disabled={!hasCustomizedShortcuts}
+                          onClick={() => setResetMenuOpen((current) => !current)}
+                          className="flex items-center gap-1.5 rounded border border-hairline px-2.5 py-1.5 font-sans text-[10px] font-medium text-muted transition-colors hover:border-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          <span className="font-mono text-xs text-ink">
-                            {shortcut.action}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            {shortcut.keys.map((keyStr, i) => (
-                              <span
-                                key={keyStr}
-                                className="flex items-center gap-1"
+                          <ArrowCounterClockwise size={12} weight="bold" />
+                          Reset
+                        </button>
+                        {resetMenuOpen && hasCustomizedShortcuts && (
+                          <div
+                            role="menu"
+                            aria-label="Reset shortcuts"
+                            className="absolute right-0 top-full z-30 mt-1 min-w-[230px] overflow-hidden rounded-lg border border-hairline bg-white py-1 shadow-lg"
+                          >
+                            <p className="px-3 py-1.5 font-mono text-[9px] uppercase tracking-widest text-muted">
+                              Reset customized command
+                            </p>
+                            {customizedShortcutDefinitions.map((definition) => (
+                              <button
+                                key={definition.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onResetShortcut?.(definition.id);
+                                  setResetMenuOpen(false);
+                                }}
+                                className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left font-sans text-xs text-ink transition-colors hover:bg-hairline/50"
                               >
-                                {i > 0 && (
-                                  <span className="text-[10px] text-muted">
-                                    +
-                                  </span>
-                                )}
-                                <kbd className="lex-kbd">{keyStr}</kbd>
-                              </span>
+                                <span className="truncate">
+                                  {definition.action}
+                                </span>
+                                <ShortcutKeys
+                                  keys={shortcutKeysForDefinition(
+                                    definition,
+                                    shortcuts,
+                                  )}
+                                />
+                              </button>
                             ))}
-                          </span>
-                        </div>
-                      );
-                    })}
+                            <div className="mt-1 border-t border-hairline pt-1">
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  onResetAllShortcuts?.();
+                                  setResetMenuOpen(false);
+                                }}
+                                className="flex w-full items-center gap-2 px-3 py-2 text-left font-sans text-xs font-medium text-pale-red-text transition-colors hover:bg-pale-red/30"
+                              >
+                                <ArrowCounterClockwise
+                                  size={12}
+                                  weight="bold"
+                                />
+                                Reset all shortcuts
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        aria-pressed={editingShortcuts}
+                        onClick={toggleShortcutEditing}
+                        className="rounded border border-hairline px-2.5 py-1.5 font-sans text-[10px] font-medium text-muted transition-colors hover:border-muted hover:text-ink"
+                      >
+                        {editingShortcuts ? "Done" : "Edit shortcuts"}
+                      </button>
+                    </div>
                   </div>
+                  <p className="mt-3 font-sans text-xs text-muted">
+                    Customize Lexicon and editor commands. Type / and math
+                    triggers stay fixed; Escape always closes Settings.
+                  </p>
+                  {editingShortcuts && (
+                    <p className="mt-2 font-sans text-[11px] text-pale-blue-text">
+                      Click a shortcut to record a replacement. Press
+                      Escape to cancel.
+                    </p>
+                  )}
+                  <ShortcutSection
+                    title="Lexicon shortcuts"
+                    definitions={SHORTCUT_DEFINITIONS.filter(
+                      (definition) =>
+                        definition.customizable && definition.scope === "app",
+                    )}
+                    shortcuts={shortcuts}
+                    editing={editingShortcuts}
+                    recordingShortcutId={recordingShortcutId}
+                    shortcutErrors={shortcutErrors}
+                    onBeginRecording={beginShortcutRecording}
+                    onCancelRecording={cancelShortcutRecording}
+                    onShortcutKeyDown={handleShortcutKeyDown}
+                    getHighlightClass={getHighlightClass}
+                  />
+                  <ShortcutSection
+                    title="Editor shortcuts"
+                    definitions={SHORTCUT_DEFINITIONS.filter(
+                      (definition) =>
+                        definition.customizable &&
+                        definition.scope === "editor",
+                    )}
+                    shortcuts={shortcuts}
+                    editing={editingShortcuts}
+                    recordingShortcutId={recordingShortcutId}
+                    shortcutErrors={shortcutErrors}
+                    onBeginRecording={beginShortcutRecording}
+                    onCancelRecording={cancelShortcutRecording}
+                    onShortcutKeyDown={handleShortcutKeyDown}
+                    getHighlightClass={getHighlightClass}
+                  />
+                  <ShortcutSection
+                    title="Fixed triggers"
+                    definitions={SHORTCUT_DEFINITIONS.filter(
+                      (definition) => !definition.customizable,
+                    )}
+                    shortcuts={shortcuts}
+                    editing={false}
+                    recordingShortcutId={recordingShortcutId}
+                    shortcutErrors={shortcutErrors}
+                    onBeginRecording={beginShortcutRecording}
+                    onCancelRecording={cancelShortcutRecording}
+                    onShortcutKeyDown={handleShortcutKeyDown}
+                    getHighlightClass={getHighlightClass}
+                  />
                 </div>
               )}
 
@@ -1911,7 +2347,7 @@ export default function Settings({
                       data-setting-key="beta-releases"
                       className={`mt-4 flex items-start justify-between gap-4 border-t border-hairline pt-3.5 ${getHighlightClass("beta-releases")}`}
                     >
-                      <div>
+                      <div className="min-w-0">
                         <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
                           Beta Releases
                         </p>
@@ -1936,7 +2372,7 @@ export default function Settings({
                       className={`mt-4 border-t border-hairline pt-3.5 ${getHighlightClass("rollback-version")}`}
                     >
                       <div className="flex items-start justify-between gap-4">
-                        <div>
+                        <div className="min-w-0">
                           <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
                             Previous Releases & Rollback
                           </p>
@@ -2044,6 +2480,34 @@ export default function Settings({
                     </div>
                   </div>
 
+                  <div
+                    data-setting-key="browser-extensions"
+                    className={`rounded-lg border border-hairline bg-canvas px-4 py-3.5 ${getHighlightClass("browser-extensions", { includeSpacing: false, includeRounded: false, includeBackground: false })}`}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Browser extensions
+                    </p>
+                    <p className="mt-1 font-sans text-xs leading-relaxed text-muted">
+                      Use Lexicon in Chrome or Firefox with the browser
+                      extension. The Lexicon window does not need to stay open,
+                      but the app must keep running in the background.
+                      Official store links will be added when v0.11.0 is the
+                      latest stable release.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openExternalUrl(
+                          "https://github.com/AashishH15/Lexicon/releases",
+                        )
+                      }
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
+                    >
+                      View extension releases
+                      <ArrowSquareOut size={14} className="text-muted" />
+                    </button>
+                  </div>
+
                   <div className="rounded-lg border border-hairline bg-canvas px-4 py-3.5">
                     <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
                       Links
@@ -2105,16 +2569,30 @@ export default function Settings({
                       />
                       <div>
                         <p className="font-sans text-sm font-semibold text-ink">
-                          Offline by design
+                          Local by default
                         </p>
                         <p className="mt-0.5 font-sans text-xs leading-relaxed text-muted">
-                          Your words stay entirely on this machine. Every
-                          proofread, rewrite, and draft is processed locally.
-                          Nothing is uploaded to any cloud server.
+                          Your writing stays on your device when using
+                          Lexicon&apos;s built-in proofreading and local AI
+                          features. The browser extension sends page text to
+                          the Lexicon app on this computer; a configured
+                          external AI or proofreading server may then receive
+                          relevant text. Network access may also be used for
+                          model updates.
                         </p>
                       </div>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {/* ── Hardware ── */}
+              {activeTab === "hardware" && (
+                <div
+                  data-setting-key="hardware-section"
+                  className={getHighlightClass("hardware-section")}
+                >
+                  <HardwareTab />
                 </div>
               )}
             </div>
@@ -2122,5 +2600,116 @@ export default function Settings({
         </div>
       </div>
     </div>
+  );
+}
+
+function ShortcutSection({
+  title,
+  definitions,
+  shortcuts,
+  editing,
+  recordingShortcutId,
+  shortcutErrors,
+  onBeginRecording,
+  onCancelRecording,
+  onShortcutKeyDown,
+  getHighlightClass,
+}) {
+  return (
+    <section className="mt-6">
+      <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+        {title}
+      </p>
+      <div className="mt-1.5">
+        {definitions.map((definition) => {
+          const key = `shortcut-${definition.id}`;
+          const keys = shortcutKeysForDefinition(definition, shortcuts);
+          const isRecording = recordingShortcutId === definition.id;
+          const error = shortcutErrors[definition.id];
+          const canEdit = editing && definition.customizable;
+          return (
+            <div
+              key={definition.id}
+              data-setting-key={key}
+              className={
+                "border-b border-hairline py-2.5 last:border-b-0 " +
+                getHighlightClass(key)
+              }
+            >
+              <div className="flex items-center justify-between gap-4">
+                <span className="min-w-0 font-mono text-xs text-ink">
+                  {definition.action}
+                </span>
+                {canEdit ? (
+                  <button
+                    type="button"
+                    aria-pressed={isRecording}
+                    aria-label={
+                      isRecording
+                        ? `Recording ${definition.action} shortcut. Press Escape to cancel.`
+                        : `Edit ${definition.action} shortcut`
+                    }
+                    onClick={() =>
+                      isRecording
+                        ? onCancelRecording(definition.id)
+                        : onBeginRecording(definition.id)
+                    }
+                    onKeyDown={(event) =>
+                      isRecording && onShortcutKeyDown(event, definition)
+                    }
+                    className={
+                      "flex shrink-0 items-center rounded-md border px-1.5 py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink " +
+                      (isRecording
+                        ? "border-pale-blue-text bg-pale-blue/20 text-pale-blue-text"
+                        : "border-transparent hover:border-hairline hover:bg-canvas")
+                    }
+                  >
+                    {isRecording ? (
+                      <span className="px-1 font-sans text-[10px] font-medium">
+                        Press keys…
+                      </span>
+                    ) : (
+                      <ShortcutKeys keys={keys} />
+                    )}
+                  </button>
+                ) : (
+                  <ShortcutKeys keys={keys} />
+                )}
+              </div>
+              {isRecording && !error && (
+                <p className="mt-1.5 font-sans text-[10px] text-muted">
+                  Press a combination with Ctrl/⌘, Alt, or Shift.
+                </p>
+              )}
+              {error && (
+                <p
+                  role="alert"
+                  className="mt-1.5 font-sans text-[10px] text-pale-red-text"
+                >
+                  {error}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function ShortcutKeys({ keys }) {
+  return (
+    <span className="flex items-center gap-1">
+      {keys.map((keyStr, i) => (
+        <span key={`${keyStr}-${i}`} className="flex items-center gap-1">
+          {i > 0 && (
+            <span className="text-[10px] text-muted" aria-hidden="true">
+              +
+            </span>
+          )}
+          <kbd className="lex-kbd">{keyStr}</kbd>
+        </span>
+      ))}
+    </span>
   );
 }

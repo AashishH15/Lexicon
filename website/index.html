@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Lexicon | Free Writing App &amp; Offline Grammarly Alternative</title>
   <meta name="description"
-    content="Lexicon is a free, open-source Grammarly alternative and a private writing app for Windows, macOS &amp; Linux with offline grammar checking, local AI rewrites, and clean PDF export. 100% offline, no accounts." />
+    content="Lexicon is a free, open-source Grammarly alternative and local-first writing app for Windows, macOS &amp; Linux with offline grammar checking, local AI rewrites, and clean PDF export. No accounts." />
 
   <!-- Google Search Console Verification & AI Standards -->
   <meta name="google-site-verification" content="-OHF7u4k-Cd8tiNiIITCXMtra5o5-KYaTj-MP08zVUc" />
@@ -19,19 +19,19 @@
   <meta property="og:url" content="https://lexicon-writer.pages.dev/" />
   <meta property="og:title" content="Lexicon | Free Writing App &amp; Offline Grammarly Alternative" />
   <meta property="og:description"
-    content="A free, open-source Grammarly alternative that's a private writing app with built-in offline grammar checking, local AI rewrites, and clean PDF export." />
+    content="A free, open-source Grammarly alternative that's a local-first writing app with built-in offline grammar checking, local AI rewrites, and clean PDF export." />
   <meta property="og:image" content="https://lexicon-writer.pages.dev/assets/og-banner.png" />
   <meta property="og:image:width" content="1200" />
-  <meta property="og:image:height" content="628" />
-  <meta property="og:image:alt" content="Lexicon - Free open source writing app for private offline writing" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Lexicon - Free open source writing app for local-first writing" />
 
   <!-- Twitter Meta Cards -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Lexicon | Free Writing App &amp; Offline Grammarly Alternative" />
   <meta name="twitter:description"
-    content="A free, open-source Grammarly alternative that's a private writing app with offline grammar checking, local AI rewrites, and clean PDF export." />
+    content="A free, open-source Grammarly alternative that's a local-first writing app with offline grammar checking, local AI rewrites, and clean PDF export." />
   <meta name="twitter:image" content="https://lexicon-writer.pages.dev/assets/og-banner.png" />
-  <meta name="twitter:image:alt" content="Lexicon - Free open source writing app for private offline writing" />
+  <meta name="twitter:image:alt" content="Lexicon - Free open source writing app for local-first writing" />
 
   <!-- Favicon: Non-transparent logo for dark/light tab visibility -->
   <link rel="icon" type="image/png" href="assets/lexicon-logo-windows.png" />
@@ -67,12 +67,7 @@
       "price": "0",
       "priceCurrency": "USD"
     },
-    "aggregateRating": {
-      "@type": "AggregateRating",
-      "ratingValue": "5.0",
-      "ratingCount": "10"
-    },
-    "description": "Free open source Grammarly alternative and writing app for Windows, macOS, and Linux with a distraction-free rich-text editor, inline offline grammar checking, on-device AI rewrites, LaTeX math, and clean PDF export.",
+    "description": "Free open source Grammarly alternative and local-first writing app for Windows, macOS, and Linux with a distraction-free rich-text editor, inline offline grammar checking, local AI rewrites, LaTeX math, and clean PDF export.",
     "license": "https://opensource.org/licenses/MIT",
     "downloadUrl": "https://github.com/AashishH15/Lexicon/releases/latest",
     "url": "https://lexicon-writer.pages.dev/"
@@ -104,7 +99,7 @@
         "name": "Does Lexicon upload my writing to the cloud?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Proofreading and Lex rewrites run on your machine. Drafts stay local, and Lexicon does not ship your prose to remote servers or collect tracking data."
+          "text": "Not to a Lexicon-operated cloud service. Built-in proofreading and downloaded local or local-server AI can run on your machine. If you configure a remote LM Studio, Ollama, or proofreading endpoint, the text sent to that endpoint is processed under its terms. Lexicon has no accounts or first-party writing analytics."
         }
       },
       {
@@ -112,7 +107,7 @@
         "name": "Do I need a Lex model just to proofread?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Grammar and style checks work without a model. Download Light (~0.8 GB) or Standard (~1.4 GB) from Settings only when you want Lex rewrites, or connect your own Ollama server."
+          "text": "No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard (~3.0 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio server. A configured network server may receive the text and prompt sent to it. For how the local tiers compare on grammar and fluency tasks, see the benchmark results at https://lexicon-writer.pages.dev/benchmark.html."
         }
       },
       {
@@ -120,7 +115,7 @@
         "name": "Can I proofread without an internet connection?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. An embedded engine handles spelling, grammar, punctuation, and style on your CPU as you type, so the editor keeps working offline."
+          "text": "Yes. The packaged LanguageTool engine handles spelling, grammar, punctuation, and style locally when you run a check, so proofreading can work offline. A configured remote LanguageTool-compatible endpoint is an exception."
         }
       },
       {
@@ -128,7 +123,7 @@
         "name": "Is there a browser extension?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. A beta browser extension for Chrome and Firefox proofreads text fields on any website, powered by the desktop app's local engine. It is a beta: Google Docs is not supported yet, the Firefox package is unsigned, and the desktop app must be running."
+          "text": "Yes. A beta browser extension for Chrome and Firefox proofreads multiple visible text fields, including supported frames, through the desktop app on pages where optional access is granted. It also offers Tone and rewrite actions from field badges. Google Docs is not supported yet, Firefox 142 or later is required, the Firefox package is unsigned, and the desktop app must be running."
         }
       },
       {
@@ -144,7 +139,31 @@
         "name": "Why use Lexicon instead of a cloud grammar checker?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Most cloud checkers bill monthly and process your documents on their servers. Lexicon is a free desktop writing app with offline grammar and on-device Lex tools, so your prose never leaves your computer."
+          "text": "Most cloud checkers bill monthly and process your documents on their servers. Lexicon is a free local-first desktop writing app with offline grammar and local AI options. Updates, model downloads, and any server you configure are separate network paths."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can Lexicon translate my writing into English?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Express in English takes a short thought in Chinese, French, German, Hindi, Spanish, or dozens of other languages (or plain English) and phrases it as natural English in six tones, starting with Auto, which keeps the source register. It runs on the Standard or Quality local model, or your Ollama or LM Studio server. Replace swaps it in with one undo."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Do I need a GPU to use Lexicon AI?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon detects CUDA, DirectML, ROCm, Vulkan, or Apple Metal hardware, offloads model layers to fit your video memory, and the Hardware tab in Settings shows your device and memory use. As a rough guide, Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I change Lexicon's keyboard shortcuts?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. The Shortcuts panel in Settings lets you remap proofread, suggestion, formatting, and focus commands, and warns about conflicts. In the browser extension, Alt+Shift+L proofreads the focused field."
         }
       }
     ]
@@ -158,8 +177,7 @@
   <nav class="navbar" id="navbar">
     <div class="container nav-container">
       <a href="#" class="brand">
-        <img src="assets/lexicon-logo-small.png" alt="Lexicon logo" width="28" height="28" />
-        <span>Lexicon</span>
+        <img src="assets/lexicon-logo-type.svg" alt="Lexicon" class="brand-logo-type" />
       </a>
 
       <ul class="nav-links" id="nav-links">
@@ -212,17 +230,16 @@
       <div class="container">
         <div class="hero-badge-wrapper">
           <span class="badge-pill badge-blue">
-            <span>Free &amp; Open Source &bull; 100% Offline &bull; No Accounts</span>
+            <span>Free &amp; Open Source &bull; Local by Default &bull; No Accounts</span>
           </span>
         </div>
 
         <h1 class="hero-title">
-          The calm, private writing app that proofreads as you type.
+          The calm, private writing app for clearer drafts.
         </h1>
 
         <p class="hero-subtitle">
-          A distraction-free desktop editor with offline grammar, on-device Lex rewrites, and clean PDF export.
-          Your words never leave your machine, and there's nothing to subscribe to.
+          A distraction-free desktop editor with local proofreading on demand, local-first Lex rewrites. No account or subscription is required.
         </p>
 
         <!-- Dynamic Download Box -->
@@ -327,7 +344,7 @@
           <div class="ai-wow-demo" id="ai-wow-demo">
           <div class="proofread-live-bar">
             <span><span class="proofread-live-dot"></span><span class="proofread-live-label" id="ai-wow-label">Proofread &amp; Lex's Engine</span></span>
-            <span class="proofread-live-metrics" id="ai-wow-status-badge">100% Offline &middot; On-device</span>
+            <span class="proofread-live-metrics" id="ai-wow-status-badge">Local by default &middot; On-device</span>
           </div>
           <div class="ai-wow-body">
             <!-- Typing Editor Canvas Line -->
@@ -380,8 +397,8 @@
 
         <div class="trust-strip" aria-label="Product highlights">
           <div class="trust-strip-item">
-            <span class="trust-strip-value">100%</span>
-            <span class="trust-strip-label">Offline</span>
+            <span class="trust-strip-value">Local</span>
+            <span class="trust-strip-label">By default</span>
           </div>
           <div class="trust-strip-item">
             <span class="trust-strip-value">45+</span>
@@ -417,10 +434,10 @@
               <span class="badge-pill badge-green">02 &middot; Proofread</span>
               <span class="bento-meta">Grammar &amp; Prose</span>
             </div>
-            <h3 class="bento-title">Grammar, style &amp; readability as you type</h3>
+            <h3 class="bento-title">Grammar, style &amp; readability when you check</h3>
             <p class="bento-desc">
-              Inline squiggles for spelling, grammar, and style with 1-click Apply. Clarity, readability, and
-              tone update live. Every check runs on your CPU, never uploaded.
+              Run inline checks for spelling, grammar, and style with 1-click Apply. Clarity, readability, and tone
+              update with the check. Built-in checks run on your CPU with zero configuration; completely private and offline by default.
             </p>
           </div>
 
@@ -430,11 +447,124 @@
               <span class="badge-pill badge-green">03 &middot; Polish</span>
               <span class="bento-meta">Lex's Engine</span>
             </div>
-            <h3 class="bento-title">On-device Lex rewrites &amp; tone shifts</h3>
+            <h3 class="bento-title">Local-first Lex rewrites &amp; tone shifts</h3>
             <p class="bento-desc">
-              Highlight a passage and ask Lex to rewrite, tighten, summarize, or shift tone.
-              Professional, Academic, Friendly, and more. Runs entirely on your device.
+              Highlight any passage and ask Lex to rewrite, tighten, summarize, or shift tone:
+              Professional, Academic, Friendly, Casual, Formal, or Concise. Powered by local GGUF models or your own Ollama and LM Studio servers.
             </p>
+          </div>
+
+          <!-- Deep Proofread Hybrid Architecture Card -->
+          <div class="hybrid-proofread-card">
+            <div class="hybrid-header">
+              <div>
+                <h3 class="bento-title" style="margin-top: 6px;">Deep Proofread: Deterministic Rules Meet Local AI Clarity</h3>
+              </div>
+              <span class="bento-meta">Dual-Layer Architecture</span>
+            </div>
+            <p class="bento-desc">
+              Deep Proofread pairs LanguageTool's deterministic grammar rules with Lex's local LLM clarity.
+              Mechanical errors and clarity improvements appear side by side, each with a one-click action.
+            </p>
+            <div class="hybrid-body-grid">
+              <div class="hybrid-tier-box">
+                <div class="hybrid-tier-header">
+                  <span class="hybrid-tier-title">Deterministic Engine (LanguageTool)</span>
+                </div>
+                <p class="hybrid-tier-desc">Deterministic grammatical and spelling checks running locally on CPU. Catches mechanical errors with zero false certainty.</p>
+                <div class="hybrid-sample-box">
+                  The team submitted there proposal ahead of schedule.
+                  <div style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">Grammar &middot; there &rarr; their</div>
+                </div>
+              </div>
+
+              <div class="hybrid-tier-box">
+                <div class="hybrid-tier-header">
+                  <span class="hybrid-tier-title">Neural Clarity Engine (Local LLM)</span>
+                </div>
+                <p class="hybrid-tier-desc">Chunked local model analysis that tightens wordy phrasing and improves flow while strictly honoring semantic polarity.</p>
+                <div class="hybrid-sample-box">
+                  We conducted the audit in order to determine the root cause.
+                  <div style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">Clarity &middot; to determine</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Express in English Live Showcase -->
+          <div class="express-live-zone">
+            <div class="express-demo-card" id="express-demo-card">
+              <div class="proofread-live-bar">
+                <span>
+                  <span class="proofread-live-dot"></span>
+                  <span class="proofread-live-label">Express in English &middot; Multilingual Transcreation</span>
+                </span>
+                <span class="proofread-live-metrics" id="express-metrics">6 Tones &middot; Auto-Register Matching</span>
+              </div>
+
+              <div class="express-card-top">
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                  <div>
+                    <h3 class="bento-title" style="margin-top: 6px;">From thought in any language to natural English</h3>
+                  </div>
+                  <span class="bento-meta">Desktop &amp; Browser Extension</span>
+                </div>
+                <p class="bento-desc" style="margin-top: 8px;">
+                  Write a thought in Chinese, French, German, Hindi, Spanish, and dozens more, or refine plain English. Lexicon translates and phrases it into natural English across six distinct voices. <strong>Auto</strong> preserves the exact register of your source text without forcing style shifts.
+                </p>
+
+                <!-- Language Selector -->
+                <div class="express-lang-selector">
+                  <span class="express-lang-label">Try an input:</span>
+                  <button type="button" class="express-lang-btn active" data-lang="chinese">Chinese</button>
+                  <button type="button" class="express-lang-btn" data-lang="french">French</button>
+                  <button type="button" class="express-lang-btn" data-lang="german">German</button>
+                  <button type="button" class="express-lang-btn" data-lang="hindi">Hindi</button>
+                  <button type="button" class="express-lang-btn" data-lang="spanish">Spanish</button>
+                </div>
+
+                <!-- Tone Tabs (6 Tones, Auto First) -->
+                <div class="express-tone-grid">
+                  <button type="button" class="express-tone-btn active" data-tone="auto">
+                    <span>Auto</span>
+                  </button>
+                  <button type="button" class="express-tone-btn" data-tone="professional">
+                    <span>Professional</span>
+                  </button>
+                  <button type="button" class="express-tone-btn" data-tone="casual">
+                    <span>Casual</span>
+                  </button>
+                  <button type="button" class="express-tone-btn" data-tone="friendly">
+                    <span>Friendly</span>
+                  </button>
+                  <button type="button" class="express-tone-btn" data-tone="formal">
+                    <span>Formal</span>
+                  </button>
+                  <button type="button" class="express-tone-btn" data-tone="concise">
+                    <span>Concise</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Transcreation Body -->
+              <div class="express-body-container">
+                <div class="express-source-pane">
+                  <div class="express-pane-header">
+                    <span style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Source Thought</span>
+                    <span class="badge-pill badge-blue" id="express-lang-badge">CHINESE -&gt; ENGLISH</span>
+                  </div>
+                  <p class="express-source-text" id="express-source-text">"我对玛丽亚在2024年取得的成绩感到非常满意。"</p>
+                </div>
+
+                <div class="express-result-pane">
+                  <div class="express-pane-header">
+                    <span style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Transcreated English</span>
+                    <span class="express-tone-hint" id="express-tone-hint">Faithful to the original source register</span>
+                  </div>
+                  <p class="express-output-box" id="express-output-box">I am very pleased with the results Maria achieved in 2024.</p>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- Slash commands demo -->
@@ -480,18 +610,19 @@
             <h3 class="bento-title">A dictionary that learns from you</h3>
             <p class="bento-desc">
               Save brand names, domain terminology, and unique jargon so proofreading never flags them again.
+              The desktop app and extension share the list on your device.
             </p>
           </div>
 
-          <!-- Step 6: Private -->
-          <div class="bento-card">
+          <!-- Step 6: Shortcuts -->
+          <div class="bento-card shortcuts-card">
             <div class="bento-card-header">
-              <span class="badge-pill badge-green">06 &middot; Private</span>
-              <span class="bento-meta">Local Storage</span>
+              <span class="badge-pill badge-blue">06 &middot; Shortcuts</span>
+              <span class="bento-meta">Shortcuts Studio</span>
             </div>
-            <h3 class="bento-title">Local profile, models kept intact</h3>
+            <h3 class="bento-title">Fully customizable keyboard shortcuts</h3>
             <p class="bento-desc">
-              Local auto-save keeps drafts safe. Updates preserve your Lex models, settings, and personal dictionary.
+              Remap document proofreading, suggestion navigation, quick actions, and distraction-free focus mode with real-time conflict detection.
             </p>
           </div>
 
@@ -504,7 +635,7 @@
             <div class="export-live-card" id="export-demo-card">
               <div class="proofread-live-bar">
                 <span><span class="proofread-live-dot"></span><span class="proofread-live-label">Export &amp; Theme Studio</span></span>
-                <span class="proofread-live-metrics" id="export-metrics-text">PDF (Vector) &middot; 300 DPI</span>
+                <span class="proofread-live-metrics" id="export-metrics-text">PDF export &middot; Selectable text layer</span>
               </div>
               <div class="export-live-body">
                 <div class="export-preview-header">
@@ -512,7 +643,7 @@
                   <span class="export-status" id="export-status-badge">Ready for 1-click export</span>
                 </div>
                 <div class="export-chip-group">
-                  <button type="button" class="export-chip active" data-format="pdf">PDF (Vector)</button>
+                  <button type="button" class="export-chip active" data-format="pdf">PDF export</button>
                   <button type="button" class="export-chip" data-format="epub">EPUB 3</button>
                   <button type="button" class="export-chip" data-format="docx">DOCX (Tracked)</button>
                   <button type="button" class="export-chip" data-format="html">HTML (Styled)</button>
@@ -568,10 +699,11 @@
       <div class="container">
         <div class="section-header">
           <div class="section-tag">The Browser Extension <span class="badge-pill badge-blue">Beta</span></div>
-          <h2 class="section-title">Proofread anywhere you type on the web.</h2>
+          <h2 class="section-title">Proofread across supported web fields.</h2>
           <p class="section-subtitle">
-            Lexicon for Chrome &amp; Firefox checks emails, forum posts, and text fields on any
-            website. Powered by the same local engine already running in your desktop app.
+            Lexicon for Chrome &amp; Firefox checks supported visible editable fields, including supported frames, on
+            pages where you grant access. Checks run automatically by default until you pause or disable Lexicon for
+            that site. It uses the same local-first desktop app and can forward text to a server you configure.
           </p>
         </div>
 
@@ -582,7 +714,7 @@
                 <span class="proofread-live-dot"></span>
                 <span class="proofread-live-label">Browser Extension</span>
               </span>
-              <span class="proofread-live-metrics" id="extension-metrics">Connected &middot; Local engine</span>
+              <span class="proofread-live-metrics" id="extension-metrics">Connected &middot; Local-first engine</span>
             </div>
 
             <div class="extension-live-body">
@@ -662,10 +794,11 @@
                 d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
             </svg>
             <span>Get for Firefox</span>
-            <span class="extension-dl-tag">.zip &middot; temporary add-on</span>
+            <span class="extension-dl-tag">.xpi &middot; temporary add-on</span>
           </a>
           <p class="extension-dl-note">
-            Beta build. Pairs with the desktop app (v0.11.0-beta.1+). It does not work with stable
+            Beta build. Pairs with the desktop app (v0.11.0-beta.1+). It requests optional HTTP/HTTPS page access;
+            when granted, it can inspect supported visible editable fields in frames. It does not work with stable
             v0.10.3, and the desktop app must be running.
           </p>
           <p class="extension-dl-note">
@@ -674,26 +807,30 @@
           </p>
         </div>
 
-        <div class="extension-grid">
+        <div class="extension-grid extension-grid-6">
           <div class="extension-card">
-            <h4>Proofread any text field</h4>
-            <p>Emails, tweets, forum posts, blog editors. Squiggles appear wherever you type, on any
-              website the extension is enabled for.</p>
+            <h4>Real-time in-page squiggles</h4>
+            <p>Spelling and grammar issues are highlighted directly in text fields, textareas, and rich editors as you write, with zero cloud dependency.</p>
           </div>
           <div class="extension-card">
-            <h4>Your prose stays local</h4>
-            <p>The extension talks only to Lexicon on your own machine. Nothing you type is uploaded or
-              stored anywhere else.</p>
+            <h4>Express in English, anywhere</h4>
+            <p>Highlight text in any web field and phrase it as natural English across six tones, starting with Auto to keep your source register intact.</p>
           </div>
           <div class="extension-card">
-            <h4>One-click fixes</h4>
-            <p>Suggestion chips pop up over the flagged word with an <strong>Apply Fix</strong> button. No
-              copying text back and forth.</p>
+            <h4>One-click inline fixes</h4>
+            <p>Interactive suggestion chips float over flagged words with an <strong>Apply Fix</strong> button. No copying text back and forth.</p>
           </div>
           <div class="extension-card">
-            <h4>Alt + Shift + L</h4>
-            <p>Press the shortcut in any page to proofread the focused text field, or use the popup to run a
-              manual check.</p>
+            <h4>Shared personal dictionary</h4>
+            <p>Custom brand names, technical jargon, and domain vocabulary sync bidirectionally between your browser and desktop app via local loopback.</p>
+          </div>
+          <div class="extension-card">
+            <h4>In-browser tone shifts &amp; rewrites</h4>
+            <p>Highlight any passage in an email, post, or forum reply to shift tone (Casual, Professional, Friendly, Formal, Concise) in place.</p>
+          </div>
+          <div class="extension-card">
+            <h4>Deep Shadow DOM &amp; rich editors</h4>
+            <p>Accurately traverses complex web editors and nested shadow roots without trapping keyboard focus, with instant offline status alerts.</p>
           </div>
         </div>
 
@@ -755,9 +892,10 @@
               <div class="faq-answer-inner">
                 <ul>
                   <li><strong>Google Docs is not supported</strong> yet.</li>
-                  <li>The Firefox package is unsigned. Temporary install only.</li>
+                  <li>The Firefox package is unsigned and requires Firefox 142 or later. Temporary install only.</li>
                   <li>The desktop app must be running (it can stay in the system tray).</li>
-                  <li>The status badge can show green even when the app is not running.</li>
+                  <li>Packaged desktop builds enable operating-system startup by default and may check for updates in the background.</li>
+                  <li>The status badge turns gray when the desktop app is unavailable.</li>
                   <li>Beta builds may be unstable. Report issues on <a href="https://discord.gg/nDCedWH3SV"
                       target="_blank" rel="noopener">Discord</a>.</li>
                 </ul>
@@ -823,8 +961,9 @@
               <div class="appearance-page-wrap" id="appearance-page-wrap">
                 <div class="appearance-page" id="appearance-page">
                   <h3 class="appearance-page-title" id="appearance-title">A quiet desk for your thoughts.</h3>
-                  <p class="appearance-page-par" id="appearance-par-1">Lexicon proofreads as you type and rewrites with your
-                    own local Lex model. Every check runs on your machine, so your prose never leaves your computer.</p>
+                  <p class="appearance-page-par" id="appearance-par-1">Lexicon proofreads when enabled and can rewrite with
+                    a downloaded local model on supported builds. Built-in proofreading and local models run on your
+                    machine; configured remote servers are an explicit exception.</p>
                   <p class="appearance-page-par" id="appearance-par-2">Pick a typeface pairing, warm up the paper, or switch to
                     Bionic or OpenDyslexic. The page follows you instantly.</p>
                 </div>
@@ -845,19 +984,19 @@
           <p class="manifesto-text">
             Writing is personal. Cloud writing tools turned document editors into monthly subscriptions, background
             telemetry, and remote server queues. We built Lexicon because we wanted a quiet, distraction-free desk on
-            our own machine, where prose is polished offline, data stays private, and software never asks for a login.
+            our own machine, where prose is polished locally by default, data stays private by default, and software never asks for a login.
           </p>
           <p class="manifesto-aside">
-            Built for people who write things they wouldn&rsquo;t want sitting on someone else&rsquo;s server.
+            Built for people who prefer not to send drafts to someone else&rsquo;s server; configured endpoints remain your choice.
           </p>
           <div class="manifesto-trust-grid">
             <div class="manifesto-trust-item">
-              <h4>Zero Telemetry</h4>
-              <p>No tracking scripts, no analytics — your writing never leaves your machine.</p>
+              <h4>Zero First-Party Telemetry</h4>
+              <p>No tracking scripts or in-app analytics. Built-in writing processing stays local; configured processing servers are opt-in. Updates and model downloads may use the network.</p>
             </div>
             <div class="manifesto-trust-item">
-              <h4>Open Source (MIT)</h4>
-              <p>100% free and open code. Inspect every line of code on GitHub anytime.</p>
+              <h4>Lexicon Code (MIT)</h4>
+              <p>Lexicon-authored code is MIT-licensed. Bundled dependencies and model weights have separate licenses.</p>
             </div>
             <div class="manifesto-trust-item">
               <h4>No Subscription</h4>
@@ -875,7 +1014,8 @@
           <div class="section-tag">Privacy by Design</div>
           <h2 class="section-title">Your prose belongs to you</h2>
           <p class="section-subtitle">
-            No cloud servers, no tracking, no subscription fees. Lexicon runs 100% locally on your hardware.
+            No Lexicon cloud storage, no first-party tracking, and no subscription fees. Lexicon runs locally by default,
+            with network exceptions for downloads, updates, and servers you configure.
           </p>
         </div>
 
@@ -883,35 +1023,37 @@
           <div class="privacy-card">
             <div class="privacy-card-header">
               <h3>Local Profile Storage</h3>
-              <span class="badge-pill badge-green">100% PRIVATE</span>
+              <span class="badge-pill badge-green">LOCAL BY DEFAULT</span>
             </div>
             <p>
-              Your drafts, personal dictionaries, custom settings, and writing analytics are stored in your local user
-              profile. No cloud sync, mandatory account creation, or background telemetry.
+              Your drafts, personal dictionaries, custom settings, and local writing metrics are stored in your local user
+              profile. No Lexicon cloud sync, mandatory account creation, or first-party background telemetry.
             </p>
           </div>
 
           <div class="privacy-card">
             <div class="privacy-card-header">
               <h3>Embedded LanguageTool Engine</h3>
-              <p style="margin: 0; font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);">ON
-                DEVICE</p>
+              <p style="margin: 0; font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);">LOCAL
+                BY DEFAULT</p>
             </div>
             <p>
-              Grammar, spelling, and style rule passes run deterministically on your local CPU via an embedded runtime.
-              Your prose is never uploaded to remote cloud APIs for proofreading.
+              Grammar, spelling, and style rule passes run deterministically on your local CPU via the embedded runtime
+              in packaged builds. A source or development user can configure a remote LanguageTool-compatible endpoint.
             </p>
           </div>
 
           <div class="privacy-card">
             <div class="privacy-card-header">
-              <h3>Offline LLM Inference</h3>
+              <h3>Local-First LLM Inference</h3>
               <span class="badge-pill badge-blue">LEX'S ENGINE</span>
             </div>
             <p>
-              Lex, Lexicon's writing assistant, executes GGUF models (<strong>Light</strong> 0.8 GB or
-              <strong>Standard</strong> 1.4 GB) directly on your device via native sidecar processes or your existing
-              Ollama server.
+              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> ~1.15 GB,
+              <strong>Standard</strong> ~3.0 GB, or <strong>Quality</strong> ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
+              network URL you configure may receive transform text and prompts; Windows x86 and ARM64 builds do not
+              include the native GGUF engine.
+              See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on grammar and fluency.
             </p>
           </div>
 
@@ -922,11 +1064,60 @@
                 STANDARDS</p>
             </div>
             <p>
-              Import and export documents seamlessly in `.md`, `.txt`, `.html`, or `.pdf`. Delete downloaded AI models
-              or
-              clear local data at any time with a single click.
+              Import `.docx`, `.md`, `.txt`, and `.html` documents. Export to PDF, EPUB, styled HTML, or DOCX.
+              Remove downloaded models in Settings and manage drafts, history, and dictionary entries in the app.
+              A full local-data wipe may still require browser or operating-system controls; locked history and the
+              current document are not removed by the history controls.
             </p>
           </div>
+        </div>
+
+        <!-- Hardware Acceleration & GPU Telemetry -->
+        <div style="margin-top: 24px;">
+          <div class="hardware-card" style="width: 100%;">
+            <div class="bento-card-header">
+              <span class="badge-pill badge-green">GPU Acceleration</span>
+              <span class="bento-meta">Hardware Telemetry Tab</span>
+            </div>
+            <h3 class="bento-title">Native GPU acceleration with dynamic VRAM layer offloading</h3>
+            <p class="bento-desc">
+              Lexicon automatically detects NVIDIA CUDA, Apple Metal, Windows DirectML, AMD ROCm, and Vulkan on launch.
+              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering 5-10x generation speedups while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU.
+            </p>
+            <div class="hardware-chip-row">
+              <span class="hw-tag active">CUDA (NVIDIA)</span>
+              <span class="hw-tag active">Apple Metal (M-Series)</span>
+              <span class="hw-tag active">DirectML (Windows)</span>
+              <span class="hw-tag">ROCm (AMD)</span>
+              <span class="hw-tag">Vulkan</span>
+              <span class="hw-tag">Multi-Thread CPU</span>
+            </div>
+            <div class="vram-meter-box">
+              <div class="vram-meter-header">
+                <span>Dynamic VRAM Layer Offload</span>
+                <span>Active Compute Device: GPU Accelerated</span>
+              </div>
+              <div class="vram-track">
+                <div class="vram-fill"></div>
+              </div>
+              <div class="vram-meter-header" style="color: var(--text-muted); font-size: 0.72rem;">
+                <span>Layer Offload: Auto (Context Fit)</span>
+                <span>VRAM Headroom: Protected</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Local AI Model Ecosystem Showcase -->
+        <div class="ecosystem-section-wrap">
+          <div style="text-align: center; max-width: 620px; margin: 0 auto 24px;">
+            <span class="badge-pill badge-blue">Zero Vendor Lock-In</span>
+            <h3 style="font-size: 1.45rem; margin-top: 8px;">Run bundled local models, Ollama, or LM Studio</h3>
+            <p style="color: var(--text-secondary); font-size: 0.95rem; margin-top: 6px;">
+              Choose the setup that fits your machine. Switch between native bundled GGUF tiers or connect to your own existing local LLM server.
+            </p>
+          </div>
+
         </div>
 
         <!-- High GEO Impact Feature Matrix Comparison Table -->
@@ -935,9 +1126,9 @@
             style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 16px;">
             <div>
               <h3 style="font-size: 1.35rem;">Why Writers Choose a Free Open Source Grammarly Alternative</h3>
-              <p style="color: var(--text-secondary); font-size: 0.95rem;">Why 100% offline processing protects your
-                privacy,
-                budget, and intellectual property.</p>
+              <p style="color: var(--text-secondary); font-size: 0.95rem;">Why local-by-default processing protects
+                your privacy, budget, and intellectual property.
+                For measured quality, see the <a href="benchmark.html">GEC &amp; fluency benchmark</a>.</p>
             </div>
           </div>
 
@@ -953,13 +1144,13 @@
               <tbody>
                 <tr>
                   <td>Privacy &amp; Cloud Storage</td>
-                  <td>100% Offline / Zero Cloud</td>
+                  <td>Local by default / No Lexicon cloud storage</td>
                   <td>Drafts sent to third-party servers</td>
                 </tr>
                 <tr>
                   <td>Pricing</td>
-                  <td>100% Free &amp; Open-Source (MIT)</td>
-                  <td>$12 &ndash; $30 / month subscription</td>
+                  <td>Free; Lexicon-authored code is MIT-licensed</td>
+                  <td>$12-$30 / month subscription</td>
                 </tr>
                 <tr>
                   <td>Grammar Engine</td>
@@ -968,12 +1159,12 @@
                 </tr>
                 <tr>
                   <td>AI Processing</td>
-                  <td>On-Device (<kbd>llama.cpp</kbd> / Ollama)</td>
+                  <td>Downloaded local or configured server (<kbd>llama.cpp</kbd> / Ollama / LM Studio)</td>
                   <td>External cloud models</td>
                 </tr>
                 <tr>
                   <td>Internet &amp; Account Needed</td>
-                  <td>None (Works 100% Offline, No Account)</td>
+                  <td>No account; network optional for updates, downloads, or configured servers</td>
                   <td>Requires active internet &amp; account login</td>
                 </tr>
               </tbody>
@@ -1036,8 +1227,10 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                No. Proofreading and Lex rewrites run on your machine. Drafts stay local, and Lexicon does not ship your
-                prose to remote servers or collect tracking data.
+                Not to a Lexicon-operated cloud service. Built-in proofreading
+                and local AI can run on your machine; a remote endpoint you
+                configure may receive the text sent to it. Lexicon has no
+                accounts or first-party writing analytics.
               </p>
               </div>
             </div>
@@ -1053,8 +1246,11 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                No. Grammar and style checks work without a model. Download Light (~0.8 GB) or Standard (~1.4 GB) from
-                Settings only when you want Lex rewrites, or connect your own Ollama server.
+                No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard
+                (~3.0 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio
+                server. A configured network server may receive the text and prompt sent to it.
+                For how the local tiers compare on grammar and fluency tasks, see the
+                <a href="benchmark.html">benchmark results</a>.
               </p>
               </div>
             </div>
@@ -1070,8 +1266,9 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. An embedded engine handles spelling, grammar, punctuation, and style on your CPU as you type, so
-                the editor keeps working offline.
+                Yes. The packaged LanguageTool engine handles spelling, grammar, punctuation, and style locally when
+                you run a check, so proofreading can work offline. A configured remote LanguageTool-compatible endpoint
+                is an exception.
               </p>
               </div>
             </div>
@@ -1087,9 +1284,12 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. A beta browser extension for Chrome and Firefox proofreads text fields on any website,
-                powered by the desktop app's local engine. It is a beta: Google Docs is not supported yet,
-                the Firefox package is unsigned (temporary install only), and the desktop app must be running.
+                Yes. A beta browser extension for Chrome and Firefox proofreads
+                multiple visible text fields, including supported frames, through
+                the desktop app. It also offers Tone and rewrite actions from
+                field badges. Google Docs is not supported yet, the Firefox
+                package is unsigned (temporary install only), and the desktop
+                app must be running.
                 See the <a href="#extension">Extension section</a> for downloads and install steps.
               </p>
               </div>
@@ -1127,7 +1327,65 @@
               <div class="faq-answer-inner">
                 <p>
                 Most cloud checkers bill monthly and process your documents on their servers. Lexicon is a free desktop
-                writing app with offline grammar and on-device Lex tools, so your prose never leaves your computer.
+                writing app with offline grammar and local AI options. Updates,
+                model downloads, and any server you configure are separate
+                network paths.
+              </p>
+              </div>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>
+              <span>Can Lexicon translate my writing into English?</span>
+              <span class="faq-icon" aria-hidden="true">
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <div class="faq-answer-inner">
+                <p>
+                Yes. Express in English takes a short thought in Chinese, French, German, Hindi, Spanish, or dozens of other
+                languages (or plain English) and phrases it as natural English in six tones, starting with Auto, which keeps
+                the source register. It runs on the Standard or Quality local model, or your Ollama or LM Studio server.
+                Replace swaps it in with one undo.
+              </p>
+              </div>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>
+              <span>Do I need a GPU to use Lexicon AI?</span>
+              <span class="faq-icon" aria-hidden="true">
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <div class="faq-answer-inner">
+                <p>
+                No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon
+                detects CUDA, DirectML, ROCm, Vulkan, or Apple Metal hardware, offloads model layers to fit your
+                video memory, and the Hardware tab in Settings shows your device and memory use. As a rough guide,
+                Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB.
+              </p>
+              </div>
+            </div>
+          </details>
+          <details class="faq-item">
+            <summary>
+              <span>Can I change Lexicon's keyboard shortcuts?</span>
+              <span class="faq-icon" aria-hidden="true">
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <div class="faq-answer-inner">
+                <p>
+                Yes. The Shortcuts panel in Settings lets you remap proofread, suggestion, formatting, and focus
+                commands, and warns about conflicts. In the browser extension, Alt+Shift+L proofreads the
+                focused field.
               </p>
               </div>
             </div>
@@ -1169,8 +1427,8 @@
             <div class="setup-step-box">
               <span class="step-number">3. START WRITING</span>
               <h4>Begin Drafting</h4>
-              <p>Open Lexicon, choose your optional model, and start typing. Grammar fixes and suggestion cards appear
-                automatically!</p>
+              <p>Open Lexicon, choose your optional model, enable Proofread, and run a check to review grammar fixes
+                and suggestion cards.</p>
             </div>
           </div>
         </div>
@@ -1201,7 +1459,7 @@
                 <p>
                   <strong>Antivirus (Defender, AVG, etc.):</strong> some tools may quarantine the installer or flag
                   &ldquo;malicious code&rdquo; as a false positive on unsigned NSIS installers. Confirm the file came from the official
-                  Releases page (check asset name / checksums), then restore or allow it in your AV quarantine settings.
+                  Releases page and that the asset name matches the selected build, then restore or allow it in your AV quarantine settings.
                 </p>
               </div>
             </div>
@@ -1288,11 +1546,14 @@
       </div>
       <div>
         <div class="footer-links">
+          <a href="benchmark.html">Benchmark</a>
           <a href="privacy.html">Privacy</a>
           <a href="terms.html">Terms</a>
           <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a>
           <a href="https://github.com/AashishH15/Lexicon" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/AashishH15/Lexicon/blob/master/LICENSE" target="_blank" rel="noopener">LICENSE</a>
+          <a href="https://github.com/AashishH15/Lexicon/blob/master/THIRD_PARTY_NOTICES.md" target="_blank"
+            rel="noopener">Third-party notices</a>
         </div>
         <div class="footer-socials">
           <a class="footer-icon-btn" href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener" aria-label="Discord">

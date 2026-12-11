@@ -1,13 +1,15 @@
 import { useEffect, useState, useRef } from "react";
-import { X, Printer, DownloadSimple, PaintBrush, MagicWand, CircleNotch, Stop } from "@phosphor-icons/react";
+import { X, Printer, DownloadSimple, PaintBrush, MagicWand, Stop } from "@phosphor-icons/react";
 import {
   EXPORT_THEMES,
   getThemeById,
-  applyPrintTheme,
   buildExportHtml,
+  printExportHtml,
 } from "./exportThemes.js";
 import { downloadBlob } from "./download.js";
-import { transformText } from "./api.js";
+import { cancelTransform, transformText } from "./api.js";
+import LexStatus from "./LexStatus.jsx";
+import { LEX_STATUS } from "./lexStatus.js";
 
 const AI_PRESET_PROMPTS = [
   { label: "Navy Headings", prompt: "Make headings dark navy blue with a subtle bottom border." },
@@ -23,8 +25,17 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
   const [aiPrompt, setAiPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiError, setAiError] = useState("");
+  const [exportError, setExportError] = useState("");
   const [generationTime, setGenerationTime] = useState(0);
   const abortRef = useRef(null);
+  const requestIdRef = useRef(null);
+
+  function newRequestId() {
+    if (globalThis.crypto?.randomUUID) {
+      return globalThis.crypto.randomUUID();
+    }
+    return `style-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
 
   useEffect(() => {
     let interval;
@@ -52,6 +63,11 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
   }, [onClose, aiGenerating]);
 
   const handleCancelAiGenerateCss = () => {
+    const requestId = requestIdRef.current;
+    requestIdRef.current = null;
+    if (requestId) {
+      cancelTransform(requestId).catch(() => {});
+    }
     if (abortRef.current) {
       abortRef.current.abort();
       abortRef.current = null;
@@ -74,18 +90,18 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
   async function handleExport() {
     if (!editor || busy) return;
     setBusy(true);
+    setExportError("");
     try {
       if (isPdf) {
-        if (css) {
-          applyPrintTheme(css);
-        } else {
-          window.print();
-        }
+        const html = await buildExportHtml(editor.getHTML(), css);
+        await printExportHtml(html);
       } else {
         const html = await buildExportHtml(editor.getHTML(), css);
         downloadBlob(html, "document.html", "text/html");
         onClose?.();
       }
+    } catch (error) {
+      setExportError(error?.message || "Could not export the document.");
     } finally {
       setBusy(false);
     }
@@ -98,16 +114,21 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
     setAiError("");
 
     const controller = new AbortController();
+    const requestId = newRequestId();
     abortRef.current = controller;
+    requestIdRef.current = requestId;
 
     try {
       const systemInstruction =
         "You are Lex, a document styling engine. Generate ONLY clean, valid CSS rules for rich text documents inside a .ProseMirror container based on the user's styling request. Target selectors such as .ProseMirror, .ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror p, .ProseMirror blockquote, .ProseMirror table, .ProseMirror pre. Output ONLY raw CSS lines. Do NOT include markdown code blocks, explanation text, or triple backticks.";
 
+      // Near-greedy decoding prevents syntax errors in generated CSS rules.
       const res = await transformText({
         prompt: systemInstruction,
         text: targetPrompt.trim(),
+        requestId,
         signal: controller.signal,
+        temperature: 0.1,
       });
 
       let generated = (res?.text || "").trim();
@@ -121,12 +142,17 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
       if (generated) {
         setCustomCss((prev) => (prev ? `${prev}\n\n/* Lex Style: ${targetPrompt} */\n${generated}` : generated));
         if (!userPromptOverride) setAiPrompt("");
+      } else {
+        setAiError("The model returned no CSS. Try again with thinking disabled.");
       }
     } catch (err) {
       if (err?.name === "AbortError") return;
       setAiError(err?.message || "Could not generate CSS. Ensure Lex's engine is running or type custom CSS below.");
     } finally {
-      abortRef.current = null;
+      if (requestIdRef.current === requestId) {
+        requestIdRef.current = null;
+        abortRef.current = null;
+      }
       setAiGenerating(false);
     }
   }
@@ -198,12 +224,23 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
           {isPdf && (
             <div className="mt-4 rounded-xl border border-amber-200/80 bg-amber-50/70 p-3 text-xs leading-relaxed text-amber-900">
               <span className="block font-semibold text-amber-950 mb-0.5">
-                💡 Tip for Selectable PDF Text:
+                💡 Tip for selectable PDF text:
               </span>
               <span className="block text-amber-900/90">
-                In the print window, choose <strong>&ldquo;Save as PDF&rdquo;</strong> (or the <strong>PDF ▾</strong> menu on Mac). This ensures your exported document has 100% highlightable, vector-sharp text.
+                On Windows, Lexicon opens a PDF preview first. Click{" "}
+                <strong>Save PDF</strong> to use its built-in renderer with
+                browser-generated headers and footers disabled. On macOS and
+                Linux, use the system print preview and turn off{" "}
+                <strong>Headers and footers</strong> before saving. Text stays
+                selectable when the chosen PDF destination preserves text;
+                rasterizing printers cannot preserve selection.
               </span>
             </div>
+          )}
+          {exportError && (
+            <p className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 font-sans text-xs leading-relaxed text-red-800">
+              {exportError}
+            </p>
           )}
 
           {/* Lex Style Assistant */}
@@ -213,7 +250,7 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
                 <PaintBrush size={13} weight="bold" className="text-ink" />
                 Ask Lex to Style Your Document
               </span>
-              <span className="font-sans text-[10px] text-muted">Offline Engine</span>
+              <span className="font-sans text-[10px] text-muted">Local-first engine</span>
             </div>
             <p className="mt-1 font-sans text-xs text-muted">
               Describe how you want your document formatted:
@@ -258,11 +295,15 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
             {aiGenerating && (
               <div className="mt-2.5 rounded-lg border border-hairline bg-white/90 p-2.5 shadow-[0_2px_8px_rgba(0,0,0,0.03)]">
                 <div className="flex items-center justify-between font-mono text-[11px] text-ink">
-                  <span className="flex items-center gap-1.5 font-medium">
-                    <CircleNotch size={13} weight="bold" className="animate-spin text-ink" />
-                    {getAiStatusText(generationTime)}
+                  <LexStatus
+                    status={LEX_STATUS.CHECKING}
+                    message={getAiStatusText(generationTime)}
+                    showCount={false}
+                    className="min-w-0"
+                  />
+                  <span className="ml-2 shrink-0 font-mono text-[10px] text-muted">
+                    {generationTime}s
                   </span>
-                  <span className="font-mono text-[10px] text-muted">{generationTime}s</span>
                 </div>
                 <div className="mt-2 h-1.5 w-full rounded-full bg-hairline/40 lex-progress-slide-bar" />
               </div>
@@ -287,9 +328,15 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
             </div>
 
             {aiError && (
-              <p className="mt-2 font-sans text-[11px] text-amber-800">
-                {aiError}
-              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <LexStatus
+                  status={LEX_STATUS.ERROR}
+                  message={aiError}
+                  showLabel={false}
+                  showCount={false}
+                />
+                <p className="font-sans text-[11px] text-amber-800">{aiError}</p>
+              </div>
             )}
           </div>
 

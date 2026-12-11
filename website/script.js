@@ -69,7 +69,7 @@
  arch = 'arm64';
  } else if (/Win64|x86_64|x64|WOW64/i.test(ua)) {
  arch = 'x64';
- } else if (/Win32/i.test(ua) && !/Win64|WOW64/i.test(ua) && !isWin) {
+  } else if (/Win32/i.test(ua) && !/Win64|WOW64/i.test(ua)) {
  arch = 'x86';
  }
  }
@@ -213,7 +213,7 @@
   const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
   const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
   const chromeExtensionAsset = extensionAssets.find(a => /^lexicon-chrome-.*\.zip$/i.test(a.name));
-  // Prefer a signed/temp .xpi when present; current beta ships lexicon-firefox-extension.zip.
+  // Prefer a signed/temp .xpi when present; the Firefox build produces an .xpi.
   const firefoxExtensionAsset =
   extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
   extensionAssets.find(a => /^lexicon-firefox-.*\.zip$/i.test(a.name));
@@ -240,14 +240,7 @@
  if (releaseVersionText) {
  releaseVersionText.textContent = 'Latest release on GitHub';
  }
- if (downloadCountBadge && downloadCountText) {
- downloadCountText.textContent = '1.3k+ downloads';
- downloadCountBadge.style.visibility = 'visible';
- }
- const trustDownloads = document.getElementById('trust-downloads');
- if (trustDownloads) {
- trustDownloads.textContent = '1.3k+';
- }
+  // Leave the live download count hidden when GitHub is unavailable.
  const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
  const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
  if (chromeExtensionBtn) chromeExtensionBtn.href = FALLBACK_EXTENSION_RELEASES_PAGE;
@@ -274,10 +267,8 @@
  }
  } catch (err) {
  console.warn('Could not fetch GitHub repository stars automatically:', err);
- starsCountText.textContent = '160+';
- starsContainer.style.display = 'inline-flex';
- const trustStars = document.getElementById('trust-stars');
- if (trustStars) trustStars.textContent = '160+';
+  // Leave the live star count hidden when GitHub is unavailable.
+  starsContainer.style.display = 'none';
  }
  }
 
@@ -596,13 +587,13 @@
       executive: {
         tag: 'Executive Summary Brief',
         title: 'Q3 Product Strategy & Privacy Compliance Report',
-        text: 'Key Takeaways: 100% on-device AI rewrites achieved zero compliance risk while reducing cloud API infrastructure costs by $14,000/mo.',
+        text: 'Key Takeaways: Local-first AI rewrites can support a privacy review without requiring a cloud writing service.',
         class: 'theme-executive'
       }
     };
 
     const formatsData = {
-      pdf: 'PDF (Vector) · 300 DPI',
+      pdf: 'PDF export · Selectable text layer',
       epub: 'EPUB 3 · Reflowable eBook',
       docx: 'DOCX · Tracked Changes Redlines',
       html: 'HTML · Self-Contained Web Document'
@@ -774,7 +765,7 @@
 
     const SAMPLE = {
       title: 'A quiet desk for your thoughts.',
-      par1: 'Lexicon proofreads as you type and rewrites with your own local Lex model. Every check runs on your machine, so your prose never leaves your computer.',
+      par1: 'Lexicon proofreads when enabled and can rewrite with a downloaded local model on supported builds. Built-in proofreading and local models run on your machine; configured remote servers are an explicit exception.',
       par2: 'Pick a typeface pairing, warm up the paper, or switch to Bionic or OpenDyslexic. The page follows you instantly.'
     };
 
@@ -960,7 +951,7 @@
       email: {
         url: 'mail.example.com/compose',
         meta: 'To: sam@example.com \u00B7 Subject: Quick follow-up',
-        metric: 'Email field \u00B7 Local engine',
+        metric: 'Email field \u00B7 Local-first engine',
         text: 'Hi Sam, thanks for the note. I already receive the report yesterday.',
         err: 'receive',
         fix: 'received',
@@ -970,7 +961,7 @@
         url: 'social.example.com/compose',
         metaPrefix: 'New post',
         charLimit: 240,
-        metric: 'Social post \u00B7 Local engine',
+        metric: 'Social post \u00B7 Local-first engine',
         text: 'Shipping the calm writing app today. Its finally offline-first.',
         err: 'Its',
         fix: "It's",
@@ -979,7 +970,7 @@
       forum: {
         url: 'forum.example.com/new-topic',
         meta: 'New topic \u00B7 Writing Tools',
-        metric: 'Forum editor \u00B7 Local engine',
+        metric: 'Forum editor \u00B7 Local-first engine',
         text: 'Has anyone tried a quik private grammar checker that stays local?',
         err: 'quik',
         fix: 'quick',
@@ -1298,14 +1289,14 @@
         if (!inView) return;
         autoIndex = (autoIndex + 1) % toolKeys.length;
         applyTool(toolKeys[autoIndex], false);
-        if (statusBadge) statusBadge.textContent = 'Offline Engine \u00B7 Try a tool';
+        if (statusBadge) statusBadge.textContent = 'Local-first engine \u00B7 Try a tool';
       }, 3800);
     }
 
     function enterInteractiveMode() {
       interactive = true;
       applyTool('concise', false);
-      if (statusBadge) statusBadge.textContent = 'Offline Engine \u00B7 Try a tool';
+      if (statusBadge) statusBadge.textContent = 'Local-first engine \u00B7 Try a tool';
       startAutoCycle();
     }
 
@@ -1330,7 +1321,7 @@
       typeTextEl.innerHTML = '';
       typeTextEl.style.color = '';
       if (caret) caret.style.display = '';
-      if (statusBadge) statusBadge.textContent = '100% Offline \u00B7 On-device';
+      if (statusBadge) statusBadge.textContent = 'Local by default \u00B7 On-device';
 
       await waitForView();
       if (token !== introToken) return;
@@ -1369,7 +1360,7 @@
       await sleepMs(900);
       if (token !== introToken) return;
 
-      if (statusBadge) statusBadge.textContent = 'Lex Ready \u00B7 Offline Engine';
+      if (statusBadge) statusBadge.textContent = 'Lex Ready \u00B7 Local-first engine';
       setHighlightedSource('The algorithm works efficiently.');
       await sleepMs(600);
       if (token !== introToken) return;
@@ -1710,6 +1701,258 @@
     row.insertBefore(secondary, note || null);
   }
 
+  function initExpressDemo() {
+    const card = document.getElementById('express-demo-card');
+    if (!card) return;
+
+    const langBtns = Array.prototype.slice.call(card.querySelectorAll('.express-lang-btn'));
+    const toneBtns = Array.prototype.slice.call(card.querySelectorAll('.express-tone-btn'));
+    const sourceTextEl = document.getElementById('express-source-text');
+    const badgeEl = document.getElementById('express-lang-badge');
+    const outputBoxEl = document.getElementById('express-output-box');
+    const toneHintEl = document.getElementById('express-tone-hint');
+
+    if (!sourceTextEl || !badgeEl || !outputBoxEl || !toneHintEl) return;
+
+    const data = {
+      chinese: {
+        badge: 'CHINESE -> ENGLISH',
+        source: '我对玛丽亚在2024年取得的成绩感到非常满意。',
+        tones: {
+          auto: {
+            text: 'I am very pleased with the results Maria achieved in 2024.',
+            hint: 'Faithful to the original source register'
+          },
+          professional: {
+            text: 'I am highly impressed with Maria\'s performance metrics and deliverables for 2024.',
+            hint: 'Polished, authoritative, and business-ready'
+          },
+          casual: {
+            text: 'So thrilled with Maria\'s results this year!',
+            hint: 'Relaxed, conversational, and direct'
+          },
+          friendly: {
+            text: 'Really happy to see Maria\'s wonderful achievements in 2024!',
+            hint: 'Warm, approachable, and encouraging'
+          },
+          formal: {
+            text: 'I express my highest satisfaction regarding the outcomes attained by Maria in 2024.',
+            hint: 'Dignified, precise, and reserved'
+          },
+          concise: {
+            text: 'Very pleased with Maria\'s 2024 results.',
+            hint: 'Direct, brief, and punchy'
+          }
+        }
+      },
+      french: {
+        badge: 'FRENCH -> ENGLISH',
+        source: 'Je suis très satisfait des résultats obtenus par Marie en 2024.',
+        tones: {
+          auto: {
+            text: 'I am very satisfied with the results Marie achieved in 2024.',
+            hint: 'Faithful to the original source register'
+          },
+          professional: {
+            text: 'I am highly pleased with Marie\'s performance and accomplishments throughout 2024.',
+            hint: 'Polished, authoritative, and business-ready'
+          },
+          casual: {
+            text: 'Super happy with Marie\'s results this year!',
+            hint: 'Relaxed, conversational, and direct'
+          },
+          friendly: {
+            text: 'Really thrilled with Marie\'s wonderful results in 2024!',
+            hint: 'Warm, approachable, and encouraging'
+          },
+          formal: {
+            text: 'I convey my utmost satisfaction regarding the results attained by Marie in 2024.',
+            hint: 'Dignified, precise, and reserved'
+          },
+          concise: {
+            text: 'Very pleased with Marie\'s 2024 results.',
+            hint: 'Direct, brief, and punchy'
+          }
+        }
+      },
+      german: {
+        badge: 'GERMAN -> ENGLISH',
+        source: 'Ich bin sehr zufrieden mit Marias Ergebnissen im Jahr 2024.',
+        tones: {
+          auto: {
+            text: 'I am very pleased with Maria\'s results in 2024.',
+            hint: 'Faithful to the original source register'
+          },
+          professional: {
+            text: 'I am highly pleased with Maria\'s performance metrics and achievements in 2024.',
+            hint: 'Polished, authoritative, and business-ready'
+          },
+          casual: {
+            text: 'Super happy with Maria\'s results this year!',
+            hint: 'Relaxed, conversational, and direct'
+          },
+          friendly: {
+            text: 'Really thrilled with Maria\'s wonderful results in 2024!',
+            hint: 'Warm, approachable, and encouraging'
+          },
+          formal: {
+            text: 'I convey my utmost satisfaction regarding the results attained by Maria in 2024.',
+            hint: 'Dignified, precise, and reserved'
+          },
+          concise: {
+            text: 'Very pleased with Maria\'s 2024 results.',
+            hint: 'Direct, brief, and punchy'
+          }
+        }
+      },
+      hindi: {
+        badge: 'HINDI -> ENGLISH',
+        source: 'मैं 2024 में मारिया के परिणामों से बहुत खुश हूँ।',
+        tones: {
+          auto: {
+            text: 'I am very happy with Maria\'s results in 2024.',
+            hint: 'Faithful to the original source register'
+          },
+          professional: {
+            text: 'I am extremely pleased with Maria\'s performance outcomes in 2024.',
+            hint: 'Polished, authoritative, and business-ready'
+          },
+          casual: {
+            text: 'So happy about Maria\'s 2024 results!',
+            hint: 'Relaxed, conversational, and direct'
+          },
+          friendly: {
+            text: 'Really thrilled with Maria\'s wonderful results in 2024!',
+            hint: 'Warm, approachable, and encouraging'
+          },
+          formal: {
+            text: 'I convey my complete satisfaction with the results achieved by Maria in 2024.',
+            hint: 'Dignified, precise, and reserved'
+          },
+          concise: {
+            text: 'Very pleased with Maria\'s 2024 results.',
+            hint: 'Direct, brief, and punchy'
+          }
+        }
+      },
+      spanish: {
+        badge: 'SPANISH -> ENGLISH',
+        source: 'Estoy muy contento con los resultados de Maria en 2024.',
+        tones: {
+          auto: {
+            text: 'I am very pleased with Maria\'s results in 2024.',
+            hint: 'Faithful to the original source register'
+          },
+          professional: {
+            text: 'I am highly satisfied with Maria\'s performance metrics for 2024.',
+            hint: 'Polished, authoritative, and business-ready'
+          },
+          casual: {
+            text: 'I\'m super happy with Maria\'s results in 2024!',
+            hint: 'Relaxed, conversational, and direct'
+          },
+          friendly: {
+            text: 'I\'m really glad to see Maria\'s great results in 2024.',
+            hint: 'Warm, approachable, and encouraging'
+          },
+          formal: {
+            text: 'I express utmost satisfaction regarding the results of Maria in 2024.',
+            hint: 'Dignified, precise, and reserved'
+          },
+          concise: {
+            text: 'Very pleased with Maria\'s 2024 results.',
+            hint: 'Direct, brief, and punchy'
+          }
+        }
+      }
+    };
+
+    let currentLang = 'chinese';
+    let currentTone = 'auto';
+
+    // Auto-cycle: walk every tone of one language, then move to the next.
+    // Orders derive from the data so new languages or tones join freely.
+    // Manual picks and hover pause the cycle; reduced motion disables it.
+    const LANG_ORDER = Object.keys(data);
+    const TONE_ORDER = Object.keys(data.chinese.tones);
+    const CYCLE_MS = 2200;
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let cycleTimer = null;
+    let userTookOver = false;
+
+    function stepCycle() {
+      const toneIndex = TONE_ORDER.indexOf(currentTone);
+      if (toneIndex >= 0 && toneIndex < TONE_ORDER.length - 1) {
+        currentTone = TONE_ORDER[toneIndex + 1];
+      } else {
+        const langIndex = LANG_ORDER.indexOf(currentLang);
+        currentLang = LANG_ORDER[(langIndex + 1) % LANG_ORDER.length];
+        currentTone = TONE_ORDER[0];
+      }
+      render();
+    }
+
+    function startCycle() {
+      if (reduceMotion || userTookOver || cycleTimer) return;
+      cycleTimer = setInterval(stepCycle, CYCLE_MS);
+    }
+
+    function stopCycle() {
+      if (cycleTimer) {
+        clearInterval(cycleTimer);
+        cycleTimer = null;
+      }
+    }
+
+    function render() {
+      const langData = data[currentLang] || data.chinese;
+      const toneData = langData.tones[currentTone] || langData.tones.auto;
+
+      badgeEl.textContent = langData.badge;
+      sourceTextEl.textContent = langData.source;
+      outputBoxEl.textContent = toneData.text;
+      toneHintEl.textContent = toneData.hint;
+
+      langBtns.forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-lang') === currentLang);
+      });
+
+      toneBtns.forEach(function (btn) {
+        btn.classList.toggle('active', btn.getAttribute('data-tone') === currentTone);
+      });
+    }
+
+    langBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const lang = btn.getAttribute('data-lang');
+        if (lang && data[lang]) {
+          userTookOver = true;
+          stopCycle();
+          currentLang = lang;
+          render();
+        }
+      });
+    });
+
+    toneBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const tone = btn.getAttribute('data-tone');
+        if (tone) {
+          userTookOver = true;
+          stopCycle();
+          currentTone = tone;
+          render();
+        }
+      });
+    });
+
+    card.addEventListener('mouseenter', stopCycle);
+    card.addEventListener('mouseleave', startCycle);
+
+    render();
+    startCycle();
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     initSmoothScroll();
     initReleaseInfo();
@@ -1723,6 +1966,7 @@
     initHeroVisibility();
     initTypingDemo();
     initEditorDemo();
+    initExpressDemo();
     initExportStudioDemo();
     initAppearanceDemo();
     initExtensionDemo();

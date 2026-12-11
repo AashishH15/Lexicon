@@ -22,16 +22,23 @@
   <nav class="navbar navbar-scrolled" id="navbar">
     <div class="container nav-container">
       <a href="index.html" class="brand">
-        <img src="assets/lexicon-logo-small.png" alt="Lexicon logo" width="28" height="28" />
-        <span>Lexicon</span>
+        <img src="assets/lexicon-logo-type.svg" alt="Lexicon" class="brand-logo-type" />
       </a>
-      <ul class="nav-links">
+      <ul class="nav-links" id="nav-links">
         <li><a href="index.html">Home</a></li>
         <li><a href="privacy.html">Privacy</a></li>
-        <li><a href="terms.html">Terms</a></li>
         <li><a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a></li>
         <li><a href="https://github.com/AashishH15/Lexicon" target="_blank" rel="noopener">GitHub</a></li>
       </ul>
+      <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav-links"
+        aria-label="Open menu">
+        <svg class="nav-toggle-icon nav-toggle-icon-list" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+          <path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"></path>
+        </svg>
+        <svg class="nav-toggle-icon nav-toggle-icon-x" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+          <path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path>
+        </svg>
+      </button>
     </div>
   </nav>
 
@@ -39,7 +46,7 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Terms of Service</h1>
-      <p class="legal-meta">Last updated: August 12, 2026</p>
+      <p class="legal-meta">Last updated: September 8, 2026</p>
 
       <p>
         These Terms govern your use of the Lexicon desktop application, related
@@ -67,7 +74,8 @@
       <h2>2. What Lexicon is</h2>
       <p>
         Lexicon is a local-first writing assistant that helps with drafting,
-        proofreading, optional on-device AI transforms, and export. Features may
+        proofreading, optional AI transforms using a downloaded local model on
+        supported builds or a server you configure, and export. Features may
         change over time. Some UI elements may be experimental or incomplete;
         release notes describe what is live versus stubbed.
       </p>
@@ -75,21 +83,51 @@
       <h2>3. Browser extension beta</h2>
       <p>
         Lexicon may provide a beta browser extension for Chrome and Firefox.
-        When enabled on a supported page, the extension can read text from
-        supported page fields, send it to the Lexicon desktop application
-        running on the same device, and display proofreading results or
-        suggestions in the page. The desktop app must be running for this
-        integration to work. The extension is distributed through GitHub
-        Releases as a Chrome load-unpacked package and an unsigned, temporary
-        Firefox add-on.
+        After optional page access is granted, the extension's content scripts
+        match supported URLs and frames and, by default, automatically detect
+        visible editable fields, read their text, send it to the Lexicon
+        desktop application running on the same device, and display
+        proofreading results or suggestions in the page. It also supports Tone
+        and rewrite actions from a field badge. The desktop app must be
+        running for this integration to work. The Published GitHub release
+        artifacts provide a Chrome load-unpacked package and an unsigned,
+        temporary Firefox add-on when available.
       </p>
       <p>
         The extension is experimental and may be unstable or unavailable on
-        particular sites. Google Docs is not currently supported. You are
-        responsible for reviewing browser permissions, installing packages only
-        from the official Lexicon release page, and deciding where to enable the
-        extension. Your use of a website with the extension remains subject to
-        that website’s terms and privacy policy.
+        particular sites. Google Docs is not currently supported, and Firefox
+        142 or later is required. You are responsible for reviewing the
+        optional HTTP/HTTPS host permissions, installing packages only from the
+        official Lexicon release page, and deciding where to enable the
+        extension. The extension provides controls to pause proofreading
+        globally or disable Lexicon on a specific website. Pausing does not
+        prevent a manually requested Tone/rewrite action; disabling a website
+        prevents extension processing there. Your use of a website with the
+        extension remains subject to that website’s terms and privacy policy.
+      </p>
+      <p>
+        The extension also lets you add or remove words from a personal
+        dictionary shared with the desktop app through the same-device Lexicon
+        sidecar. The sidecar stores the canonical list in local application
+        data; the extension keeps a browser-local cache and queues changes when
+        the desktop app is unavailable. Dictionary words are used as ignore
+        values for later proofreading checks and are not sent to a
+        Lexicon-operated cloud service.
+      </p>
+      <p>
+        Extension page text is sent to the desktop app over a local connection,
+        not to a Lexicon-operated cloud service. If you configure the desktop
+        app to use a remote AI or proofreading endpoint, the relevant text and
+        prompt may then be sent to that endpoint under its terms.
+      </p>
+      <p>
+        The desktop integration uses an unauthenticated HTTP API on loopback.
+        It is intended as a same-device trust boundary, not as an encrypted
+        or authenticated service for untrusted local software. Other software
+        running on the device may be able to connect to the API. Advanced
+        configurations can also change backend destinations or expose the
+        standalone API beyond loopback; you are responsible for securing those
+        configurations and using HTTPS where credentials or writing are sent.
       </p>
 
       <h2>4. Your content</h2>
@@ -98,7 +136,15 @@
         import into Lexicon. These Terms do not transfer ownership of your
         writing to me, including text you choose to proofread through the
         browser extension. You are responsible for having the rights to any
-        content you use with Lexicon.
+        content you use with Lexicon and for reviewing any rights or
+        restrictions that may apply to AI-generated output or to a
+        third-party endpoint.
+      </p>
+      <p>
+        Local documents, histories, prompts, preferences, and model files are
+        stored using ordinary application storage without an application-level
+        encryption or backup guarantee. You are responsible for protecting
+        your device, OS account, backups, and any files you export.
       </p>
 
       <h2>5. Open-source license</h2>
@@ -132,12 +178,39 @@
         originality, citation quality, or fitness for exams, job applications,
         publications, or legal filings.
       </p>
+      <p>
+        AI output may be generated by a downloaded local model on supported
+        builds, a local Ollama or LM Studio server, or another endpoint that
+        you configure. Windows x86 and ARM64 builds do not include the native
+        local GGUF engine. A custom network or remote endpoint may receive the
+        text and prompt supplied to it. You are responsible for reviewing
+        output, confirming that your use complies with the endpoint’s terms,
+        and avoiding confidential material in any endpoint you do not control.
+      </p>
+      <p>
+        If you save an LM Studio API token, Lexicon sends it to the configured
+        LM Studio server as request authentication. You are responsible for
+        choosing a trustworthy server and protecting access to your local
+        application data.
+      </p>
+      <p>
+        Remote requests may use more than one HTTP request for a
+        whole-document transform, and cancelling a request cannot retract data
+        that an endpoint already received. Custom HTTP URLs may transmit
+        writing or bearer credentials without transport encryption.
+      </p>
 
       <h2>8. Updates</h2>
       <p>
         Packaged builds may automatically check for updates. Installing an
         available update is optional and occurs only if you choose to install.
         Enabling beta updates only changes which update channel is checked.
+        Packaged builds enable operating-system startup by default and can run
+        in the system tray while the main editor window is hidden. This can
+        allow an update check to occur in the background. The current build
+        has no in-app startup toggle; after initial setup, an
+        operating-system startup disable is respected. You can stop using or
+        uninstall Lexicon through the normal operating-system controls.
       </p>
 
       <h2>9. Disclaimer of warranties</h2>
@@ -185,46 +258,88 @@
       <p>
         Lexicon may interact with or bundle third-party technology (for example
         LanguageTool, local model downloads via Hugging Face, optional Ollama,
+        LM Studio, user-configured AI or LanguageTool-compatible endpoints,
         GitHub for releases/updates and browser-extension distribution, browser
         extension APIs, websites where the extension is enabled, Discord for
         community support, and libraries listed in the project README).
-        Optional downloaded model weights are subject to their own licenses.
-        Those services and components are subject to their own terms and
-        licenses. I am not responsible for third-party outages, policy changes,
-        permissions, or content on third-party sites.
+        Source installation may also contact Maven Central, PyPI, and npm.
+        Optional downloaded model weights and bundled third-party components
+        are subject to their own licenses. Those services and components are
+        subject to their own terms and privacy policies. I am not responsible
+        for third-party outages, policy changes, permissions, retention
+        practices, or content on third-party sites.
       </p>
 
-      <h2>13. Community support</h2>
+      <h2 id="benchmarks">13. Benchmarks and comparative claims</h2>
+      <p>
+        The Lexicon website may publish benchmark scores, latency figures, and
+        comparisons involving Lexicon and third-party writing or grammar tools
+        (for example Grammarly or QuillBot). Those materials are independent
+        evaluations I prepare for informational and comparative research
+        purposes. They are not advertisements claiming absolute superiority in
+        every use case. They are not sponsored by, affiliated with, endorsed by,
+        or certified by any compared vendor. Third-party names and marks belong
+        to their owners and appear only to identify the tools tested (nominative
+        fair use).
+      </p>
+      <p>
+        Unless a page expressly says otherwise, third-party figures refer to
+        publicly available Free interfaces tested at a stated time, not paid
+        Pro, Business, Enterprise, or other premium products. Free results are
+        not claims about paid products. Benchmarks may be inaccurate,
+        incomplete, or outdated. Results depend on methodology, corpora,
+        scoring rules, product versions, feature entitlements, how suggestions
+        were accepted or dismissed, and network or device conditions. Latency
+        probes for cloud tools may use limited samples and may not match
+        Lexicon’s local instrumentation. Published figures are not a warranty
+        or guarantee of accuracy, completeness, superiority, or real-world
+        performance, and should not be the sole basis for purchasing or other
+        decisions. Methodology notes and disclaimers on the
+        <a href="benchmark.html#benchmark-disclaimer">Benchmark</a> page also
+        apply.
+      </p>
+
+      <h2>14. Community support</h2>
       <p>
         Bug reports and feature requests should be submitted through the Lexicon
         Discord. GitHub is primarily for source code, releases, and pull
         requests; Issues may still be used and addressed, but Discord is preferred
         for product feedback.
       </p>
+      <p>
+        You may also contact me by email. Messages sent through Discord, GitHub,
+        or email are handled by those providers under their own terms and
+        privacy policies. Do not include confidential material unless you are
+        comfortable sharing it with the relevant provider.
+      </p>
 
-      <h2>14. Privacy</h2>
+      <h2>15. Privacy</h2>
       <p>
         Local-first data handling is described in the
         <a href="privacy.html">Privacy Policy</a>.
       </p>
 
-      <h2>15. Payments</h2>
+      <h2>16. Payments</h2>
       <p>
         Lexicon does not currently require payment. If paid offerings are
         introduced later, additional terms may apply and this section will be
         updated.
       </p>
 
-      <h2>16. Termination</h2>
+      <h2>17. Termination</h2>
       <p>
         You may stop using Lexicon at any time by uninstalling it, removing the
-        browser extension, and ceasing use of the website. On Windows, the
-        installer may offer an option to delete application data during
-        uninstall. I may stop distributing builds, change features, or
+        browser extension, clearing its browser-local data if desired, and
+        ceasing use of the website. On Windows, the installer may offer an
+        option to delete application data during uninstall; you may also need
+        to remove the current document, histories, dictionary, dismissed
+        suggestions, custom tools, local models, preferences, tokens, and
+        WebView data separately. Resetting defaults does not perform that full
+        deletion. I may stop distributing builds, change features, or
         discontinue hosting materials at any time.
       </p>
 
-      <h2>17. Governing law</h2>
+      <h2>18. Governing law</h2>
       <p>
         These Terms are governed by the laws of the State of Ohio, United
         States, without regard to conflict-of-law rules. Courts located in Ohio
@@ -233,14 +348,14 @@
         needed to protect intellectual property or prevent misuse.
       </p>
 
-      <h2>18. Changes</h2>
+      <h2>19. Changes</h2>
       <p>
         I may update these Terms by posting a revised version with a new “Last
         updated” date. Continued use after changes constitutes acceptance of
         the revised Terms.
       </p>
 
-      <h2>19. Contact</h2>
+      <h2>20. Contact</h2>
       <p>
         Questions about these Terms:
         <a href="mailto:hello.lexiconwriter@gmail.com">hello.lexiconwriter@gmail.com</a>.
@@ -262,19 +377,37 @@
     <div class="container footer-container">
       <div>
         <span>Lexicon &bull; Local-First Writing Assistant</span>
-        <div class="footer-byline">Built by Aashish</div>
+        <div class="footer-byline">Built by Aashish Harishchandre</div>
       </div>
       <div>
         <div class="footer-links">
+          <a href="benchmark.html">Benchmark</a>
           <a href="privacy.html">Privacy</a>
           <a href="terms.html">Terms</a>
           <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a>
           <a href="https://github.com/AashishH15/Lexicon" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/AashishH15/Lexicon/blob/master/LICENSE" target="_blank" rel="noopener">LICENSE</a>
+          <a href="https://github.com/AashishH15/Lexicon/blob/master/THIRD_PARTY_NOTICES.md" target="_blank"
+            rel="noopener">Third-party notices</a>
+        </div>
+        <div class="footer-socials">
+          <a class="footer-icon-btn" href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener" aria-label="Discord">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M216.32,50.62A197.89,197.89,0,0,0,167,35.31a8,8,0,0,0-8.47,4.09A139.73,139.73,0,0,0,152,52.41a182.26,182.26,0,0,0-48,0A138.86,138.86,0,0,0,97.43,39.4,8,8,0,0,0,89,35.31,197.89,197.89,0,0,0,39.68,50.62a8,8,0,0,0-3.66,3.31C10.63,91.89,3.77,132.16,7.24,171.87a8.21,8.21,0,0,0,3.32,5.88,198.74,198.74,0,0,0,59.86,30.34,8,8,0,0,0,8.76-2.77,142.14,142.14,0,0,0,12.24-20,8,8,0,0,0-4.34-11.13,130.82,130.82,0,0,1-18.7-8.91,8,8,0,0,1,8.38-13.62A141.44,141.44,0,0,0,128,162a141.44,141.44,0,0,0,51.25-10.22,8,8,0,0,1,8.38,13.62,130.82,130.82,0,0,1-18.7,8.91,8,8,0,0,0-4.34,11.13,142.14,142.14,0,0,0,12.24,20,8,8,0,0,0,8.76,2.77,198.74,198.74,0,0,0,59.86-30.34,8.21,8.21,0,0,0,3.32-5.88c4.12-46.12-6.73-86.08-28.78-117.94A8,8,0,0,0,216.32,50.62ZM90.24,144A18,18,0,1,1,108,126,18.06,18.06,0,0,1,90.24,144Zm75.52,0A18,18,0,1,1,183.76,126,18.06,18.06,0,0,1,165.76,144Z"/></svg>
+          </a>
+          <a class="footer-icon-btn" href="https://www.linkedin.com/in/aashish-harishchandre/" target="_blank" rel="noopener" aria-label="LinkedIn">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg>
+          </a>
+          <a class="footer-icon-btn" href="https://github.com/AashishH15" target="_blank" rel="noopener" aria-label="GitHub">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z"/></svg>
+          </a>
+          <a class="footer-icon-btn" href="https://aashishharishchandre.netlify.app/" target="_blank" rel="noopener" aria-label="Website">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm88,104a87.61,87.61,0,0,1-3.33,24H174.16a157.44,157.44,0,0,0,0-48h38.51A87.61,87.61,0,0,1,216,128ZM102,168H154a115.11,115.11,0,0,1-26,45A115.27,115.27,0,0,1,102,168Zm-3.9-16a140.84,140.84,0,0,1,0-48h59.88a140.84,140.84,0,0,1,0,48ZM40,128a87.61,87.61,0,0,1,3.33-24H81.84a157.44,157.44,0,0,0,0,48H43.33A87.61,87.61,0,0,1,40,128ZM154,88H102a115.11,115.11,0,0,1,26-45A115.27,115.27,0,0,1,154,88Zm52.33,0H170.71a135.28,135.28,0,0,0-22.3-45.6A88.29,88.29,0,0,1,206.37,88ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4ZM49.63,168H85.29a135.28,135.28,0,0,0,22.3,45.6A88.29,88.29,0,0,1,49.63,168Zm98.78,45.6a135.28,135.28,0,0,0,22.3-45.6h35.66A88.29,88.29,0,0,1,148.41,213.6Z"/></svg>
+          </a>
         </div>
       </div>
     </div>
   </footer>
+  <script src="nav.js"></script>
 </body>
 
 </html>

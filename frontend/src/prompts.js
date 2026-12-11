@@ -3,6 +3,7 @@
 // short, concrete, and explicit about output format — small models drift
 // toward adding preamble/commentary and blur vague adjectives together
 // unless told exactly what to do and not do.
+import { getLanguageLabel, languageFamily } from "./languageSupport.js";
 
 const OUTPUT_RULES =
   " Output only the result and nothing else. No preamble, no headings, no explanation, and do not wrap it in quotation marks.";
@@ -81,9 +82,26 @@ const STRUCTURE_BASE = {
     "after the table.",
 };
 
+export const CONTINUE_TOOL_NAME = "Continue";
+export const EXPAND_TOOL_NAME = "Expand";
+
+const CONTINUE_EXPAND_BASE = {
+  Continue:
+    "Continue the draft below with the next 1 to 3 sentences in the same " +
+    "voice and style. Begin with words that do not appear at the end of the " +
+    "draft. Do not repeat any of the input text. Output only the " +
+    "new sentences and nothing else. No preamble, no explanation, no quotation marks.",
+  Expand:
+    "Expand the text below with more detail and one concrete example or " +
+    "reason. Preserve its meaning, facts, and names. Keep the same voice. " +
+    "Output only the expanded text and nothing else. No preamble, no explanation, " +
+    "no quotation marks.",
+};
+
 export const DEFAULT_INSTRUCTIONS = {
   ...SINGLE_SHOT_BASE,
   ...STRUCTURE_BASE,
+  ...CONTINUE_EXPAND_BASE,
 };
 
 for (const [tone, descriptor] of Object.entries(TONE_DESCRIPTORS)) {
@@ -91,6 +109,8 @@ for (const [tone, descriptor] of Object.entries(TONE_DESCRIPTORS)) {
 }
 
 export const AI_TOOL_NAMES = [
+  CONTINUE_TOOL_NAME,
+  EXPAND_TOOL_NAME,
   "Rewrite",
   "Concise",
   ...Object.keys(TONE_DESCRIPTORS),
@@ -99,6 +119,55 @@ export const AI_TOOL_NAMES = [
   "List",
   "Table",
 ];
+
+// Tools whose output revises the source in place. Results render in
+// the side-by-side diff popover. Summary-class tools generate new
+// text instead and keep their result cards.
+export const REWRITE_CLASS_TOOLS = [
+  "Rewrite",
+  "Concise",
+  ...Object.keys(TONE_DESCRIPTORS),
+  EXPAND_TOOL_NAME,
+];
+
+// Greedy decoding stops broken syntax in tables.
+// Low temperatures protect facts in summaries and formal tones.
+// Higher temperatures give freedom for creative tones.
+export const TOOL_TEMPERATURES = Object.freeze({
+  Table: 0.0,
+  Concise: 0.2,
+  Summary: 0.2,
+  "Key Points": 0.2,
+  List: 0.2,
+  Professional: 0.3,
+  Academic: 0.3,
+  Formal: 0.3,
+  Rewrite: 0.5,
+  Casual: 0.6,
+  Friendly: 0.6,
+  Playful: 0.6,
+  Empathetic: 0.6,
+  Persuasive: 0.6,
+  Humorous: 0.6,
+});
+
+export const EXPRESS_TONE_TEMPERATURES = Object.freeze({
+  auto: 0.3,
+  concise: 0.2,
+  professional: 0.3,
+  formal: 0.3,
+  casual: 0.6,
+  friendly: 0.6,
+});
+
+export const DEFAULT_TOOL_TEMPERATURE = 0.4;
+
+export function getToolTemperature(name, options = {}) {
+  if (options && typeof options.customTemperature === "number") {
+    return options.customTemperature;
+  }
+  return TOOL_TEMPERATURES[name] ?? DEFAULT_TOOL_TEMPERATURE;
+}
 
 const OVERRIDES_STORAGE_KEY = "lexicon:prompt_overrides";
 const CUSTOM_TOOLS_STORAGE_KEY = "lexicon:custom_tools";
@@ -190,19 +259,89 @@ export const ACTIVE_VOICE_PROMPT =
   "Rewrite the following sentence in the active voice. Make the subject perform the action directly. " +
   "Output only the rewritten sentence and nothing else. No preamble, no quotation marks.";
 
-export function promptForTool(name) {
+export const PROSE_CLARITY_PROMPT =
+  "Rewrite the following sentence to be clearer, more direct, and more concise. Remove unnecessary filler and hedging, " +
+  "but preserve the original meaning and any uncertainty that is factually important. Output only the rewritten sentence " +
+  "and nothing else. No preamble, no quotation marks.";
+
+// Express prompt: fixed instruction for one-call transcreation.
+// The backend sends the user text after this prompt, so keep this static.
+// Use short sentences. Use simple words. Avoid em dashes in this text.
+// Input text stays out of the prompt. The call sends it in the text field.
+export const EXPRESS_TONE_KEYS = [
+  "auto",
+  "professional",
+  "casual",
+  "friendly",
+  "formal",
+  "concise",
+];
+
+export const EXPRESS_JSON_TEMPLATE =
+  '{\n' +
+  '  "detectedLanguage": "...",\n' +
+  '  "tones": {\n' +
+  '    "auto": "...",\n' +
+  '    "professional": "...",\n' +
+  '    "casual": "...",\n' +
+  '    "friendly": "...",\n' +
+  '    "formal": "...",\n' +
+  '    "concise": "..."\n' +
+  "  }\n" +
+  "}";
+
+export function getExpressPrompt(text) {
+  void text;
+  return (
+    "You are a phrasing specialist for English. " +
+    "Express the input thought in natural, idiomatic English. " +
+    "Do not translate word for word. Do not stay literal. " +
+    "Detect the source language and report it as detectedLanguage. " +
+    "Do not ask the user to pick a source language. " +
+    "If the input is already English, refine the wording for each tone and treat the task as a style set. " +
+    "Keep names, numbers, and intent. Do not add facts. Do not invent details. " +
+    "Keep each version short and fit for one short paragraph. " +
+    "Make the tones clearly different. " +
+    "For auto, translate faithfully and match the source register and intent without added flair. " +
+    "Use natural contractions in casual. " +
+    "Keep professional polished and safe for the workplace. " +
+    "Keep friendly warm and kind. " +
+    "Keep formal correct and reserved. " +
+    "Make concise clearly shorter than the other versions. " +
+    "Do not use em dashes or en dashes. Use commas or periods instead. " +
+    "Return ONLY one JSON object and nothing else. " +
+    "Use this exact shape with these exact keys:\n" +
+    EXPRESS_JSON_TEMPLATE +
+    "\nNo preamble. No postscript. No explanation. No markdown. No code fence."
+  );
+}
+
+// Small models translate non-English drafts unless the target language
+// is named outright. Mirror the Deep Proofread keep-language appendix.
+function keepLanguageAppendix(language) {
+  const code = String(language || "").trim();
+  if (!code || languageFamily(code) === "en") {
+    return "";
+  }
+  return (
+    ` Keep the text in ${getLanguageLabel(code)}.` +
+    " Do not translate it into English or any other language."
+  );
+}
+
+export function promptForTool(name, language = "") {
   // Check custom tools first
   const customTools = getCustomTools();
   const customTool = customTools.find((t) => t.name === name || t.id === name);
   if (customTool) {
-    return customTool.prompt.trim() + OUTPUT_RULES;
+    return customTool.prompt.trim() + OUTPUT_RULES + keepLanguageAppendix(language);
   }
 
   // Check built-in prompt overrides
   if (DEFAULT_INSTRUCTIONS[name]) {
     const overrides = getPromptOverrides();
     const base = overrides[name] || DEFAULT_INSTRUCTIONS[name];
-    return base.trim() + OUTPUT_RULES;
+    return base.trim() + OUTPUT_RULES + keepLanguageAppendix(language);
   }
 
   return null;

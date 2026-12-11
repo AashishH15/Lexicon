@@ -1,12 +1,13 @@
 <p align="center">
-  <img src="media/lexicon-logo-windows.png" alt="Lexicon logo" width="150" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="media/lexicon-logo-type-readme-dark.png" />
+    <img src="media/lexicon-logo-type.png" alt="Lexicon" width="320" />
+  </picture>
 </p>
-
-<h1 align="center">Lexicon</h1>
 
 <p align="center">
   <strong>A local-first writing assistant for clearer drafts.</strong><br />
-  Proofread, rewrite, format, and export your work while keeping your words on your machine.
+  Proofread, rewrite, format, and export your work with local processing by default.
 </p>
 
 <p align="center">
@@ -35,9 +36,9 @@
 </p>
 
 Lexicon is a distraction-free rich-text editor with inline proofreading,
-local AI writing tools, and a review panel for suggestions. It is designed to
-feel calm, private, and useful without requiring an account or a cloud writing
-service.
+local-first AI writing tools, and a review panel for suggestions. It is designed
+to feel calm, private, and useful without requiring an account or a Lexicon
+cloud writing service.
 
 ## Download
 
@@ -68,8 +69,8 @@ installers from this repository’s
 reputation heuristics on new or unsigned indie installers, not a confirmed
 infection. If Defender or another AV blocks the file, restore/allow it from
 quarantine after you have confirmed the download came from the GitHub Releases
-URL above. If you are unsure, compare the release asset name and checksums on
-the release page before allowing.
+URL above. If you are unsure, compare the release asset name with the build
+you intended to download before allowing it.
 
 ### macOS
 
@@ -94,6 +95,20 @@ If Gatekeeper blocks Lexicon:
 ### Linux
 
 - **DEB (`.deb`)** - Debian, Ubuntu, Linux Mint, Pop!_OS, etc.
+- **Flatpak (`.flatpak`)** - Fedora, Arch, openSUSE, and other x86_64
+  distributions with [Flatpak](https://flatpak.org/setup/) installed
+
+To install the Flatpak build, download the `.flatpak` file and run:
+
+```bash
+flatpak install --user Lexicon_<version>_x86_64.flatpak
+```
+
+On first install, Flatpak downloads the GNOME runtime that Lexicon uses from
+Flathub, and adds the Flathub remote if it is missing. The Flatpak build keeps models and the user
+dictionary in `~/.local/share/Lexicon`, the same folder as the `.deb` build.
+The Flatpak build is not on Flathub, does not update itself, and does not
+register Lexicon to start at login.
 
 ## First launch
 
@@ -106,14 +121,25 @@ If Gatekeeper blocks Lexicon:
    separate LanguageTool engine and does not require the AI model.
 
 The editor and proofreading tools work without downloading an AI model. The AI
-tools can also use an existing local Ollama server when one is available.
+tools can also use an existing Ollama or LM Studio server when one is
+available. The default LM Studio server uses `http://localhost:1234`. If LM
+Studio serves on the local network or another host, enter the address displayed
+in LM Studio under Settings → Lex's Engine → Advanced; text and prompts sent
+there are handled by that server. LM Studio must also have a model loaded
+before Lexicon can use the server.
 
 ## Updates
 
 Lexicon checks for new releases when it starts and provides **Check for
 updates** in Settings. Updates install over the app while keeping downloaded
 models and other app data in the user profile, so models do not need to be
-downloaded again after an update.
+downloaded again after an update. Packaged builds enable operating-system
+startup by default and may run in the system tray while checking for updates.
+After initial setup, an operating-system startup disable is respected.
+
+The Linux Flatpak build does not check for updates. To update it, download the
+newest `.flatpak` file from the releases page and install it with the same
+`flatpak install --user` command. The installed app and its data stay in place.
 
 ## What Lexicon includes
 
@@ -137,7 +163,7 @@ downloaded again after an update.
 
 ### Local AI tools
 
-With a downloaded bundled model, Lexicon provides:
+With a downloaded local model on supported builds, Lexicon provides:
 
 - Rewrite and Concise
 - Friendly, Professional, Academic, Formal, Casual, Playful, Empathetic,
@@ -145,35 +171,79 @@ With a downloaded bundled model, Lexicon provides:
 - Summary, Key Points, List, and Table transforms
 - Whole-document transforms with chunk progress for longer drafts
 
-AI transforms run locally through the bundled llama.cpp backend. Ollama is an
-optional alternative for users who already run it on their machine.
+On supported builds, local AI transforms run through the included llama.cpp
+backend. Ollama and LM Studio are optional alternatives; a network server you
+configure may receive the text and prompt sent for a transform.
 
 ### Import and export
 
-- Import `.txt`, `.md`, `.markdown`, `.html`, and `.htm` files
-- Export HTML, plain text, Markdown, or PDF
+- Import `.docx`, `.txt`, `.md`, `.markdown`, `.html`, and `.htm` files
+- Export HTML, plain text, Markdown, PDF, EPUB, or DOCX
 - PDF export produces a clean manuscript-style document with app chrome and
-  proofreading marks removed
+  proofreading marks removed. On Windows, Lexicon opens a preview before
+  saving through WebView2's native PDF renderer, with browser-generated
+  headers and footers disabled. On macOS and Linux, turn off "Headers and
+  footers" in the system print preview. A rasterizing PDF printer cannot
+  preserve text selection.
 
 ## Privacy and local data
 
 Lexicon is local-first:
 
-- Your writing is not sent to any servers.
-- Nothing leaves your computer: no account, no cloud, no datacenter, no water.
+- Your writing is processed locally by default and is not sent to a Lexicon
+  cloud service.
+- Updates, model downloads, and any Ollama, LM Studio, or LanguageTool endpoint
+  that you configure are separate network paths. Those endpoints may receive
+  the text and prompt sent to them.
 - Documents are auto-saved locally in the app's browser storage.
-- Your Local Assistant (Lex) runs entirely on your device for opt-in rewriting, tone adjustments, and summaries.
+- A downloaded local model can run the Local Assistant (Lex) on your device
+  for opt-in rewriting, tone adjustments, and summaries on supported builds.
+  A configured external AI server may process those requests instead.
 - Downloaded models remain in your platform's Lexicon app-data directory.
-- The initial model download connects to Hugging Face only to retrieve the
-  selected model file.
-- Ollama, when selected, is a local server you run yourself.
+- A user-triggered model download connects to Hugging Face or its CDN only to
+  retrieve the selected model file.
+- Ollama and LM Studio availability/model checks contact the configured server.
+- LM Studio's API token, when used, is stored locally in `ai_prefs.json` and
+  sent to the configured LM Studio server for authentication.
+- Local app storage is not an encrypted backup. Protect your OS account and
+  review which folders your backup or synchronization tools include.
+- The desktop sidecar API uses an unauthenticated loopback HTTP connection
+  (`127.0.0.1:18000` in packaged builds and `127.0.0.1:8000` in development).
+  Other software on the same device may be able to connect to it; do not run
+  untrusted local software.
+- Remote images in documents may be fetched when displayed or reopened.
+  User-triggered clipboard copies and DOCX/EPUB exports can also expose content
+  or metadata to the OS, file recipients, or other providers.
 
 ## Developer setup
 
 The packaged desktop app is the recommended experience for regular users. To
-run the project from source, you need Python 3, Node.js with npm, and Java for
-the LanguageTool development backend. The packaged application includes its
-own Java runtime.
+run the project from source, you need Python 3, Node.js with npm, and Java 17
+or later. The packaged application includes its own Java runtime.
+
+The development backend starts the official LanguageTool 6.8 HTTP server on
+the loopback interface. The first run of either quick-start script downloads
+the official standalone artifact from Maven Central, verifies its SHA-256
+checksum, and extracts it to:
+
+```text
+backend/lt/LanguageTool-6.8/languagetool-server.jar
+```
+
+You can also install the engine manually from the project root:
+
+```bash
+python backend/install_languagetool.py
+```
+
+The engine is built from the
+[LanguageTool 6.8 source](https://github.com/languagetool-org/languagetool/tree/v6.8)
+and its standalone distribution includes LanguageTool's notices and license.
+Lexicon communicates with the Java HTTP server directly; it does not use or
+install a Python LanguageTool wrapper.
+
+If the engine is stored elsewhere, set `LEXICON_LT_DIR` to the directory that
+contains `languagetool-server.jar` before starting the backend.
 
 ### Quick start
 
@@ -226,16 +296,63 @@ npm run dev
 The development frontend runs at <http://localhost:5173> and the backend API
 runs at <http://localhost:8000>.
 
+### PDF export verification
+
+The automated frontend tests verify the semantic print document and its
+cleanup lifecycle. A Windows WebView2 smoke check is also required because the
+native renderer creates the final PDF text layer:
+
+1. Add normal text, a heading, a link, an image, and a word with a proofreading
+   suggestion.
+2. Export a PDF with a print theme and custom CSS. Confirm that the Lexicon
+   PDF preview opens and that the document is visible and selectable.
+3. Click **Save PDF**, choose a save location, then reopen the PDF and confirm
+   that body text, the flagged word, and the link can be selected and copied,
+   and that the Lexicon preview toolbar is absent.
+4. Repeat once without a theme after a themed export. Confirm that the first
+   theme does not carry over.
+5. Confirm that the PDF does not contain the browser date, document title,
+   source URL, or automatic page-number footer. Header and footer content
+   supplied by the selected document CSS may remain.
+
+Third-party PDF printers may rasterize pages. If they do, text selection is
+controlled by that printer and cannot be guaranteed by Lexicon.
+
+### LanguageTool verification
+
+After the backend starts, send a proofreading request:
+
+```bash
+curl -X POST http://127.0.0.1:8000/grammar/check \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Their going to there house.","language":"en-US"}'
+```
+
+The response must contain `matches` with offsets, messages, replacement
+values, and rule IDs. Repeat the request after testing a multiline sentence,
+an emoji before an error, another language, and a word in the ignored-word
+list. To verify unload and restart, run:
+
+```bash
+curl -X POST http://127.0.0.1:8000/languagetool/unload
+```
+
+Then send another proofreading request. The backend must start one new
+LanguageTool server and return the same response shape. A missing Java runtime
+or engine returns HTTP 503 with an actionable error instead of HTTP 500.
+
 ## Platform and release status
 
-The release workflow builds desktop installers for Windows (x86, x64, ARM64), macOS (Intel and Apple Silicon), and Linux (x64 `.deb` and `.AppImage`). Builds are triggered from version tags and attached to GitHub Releases.
+The release workflow builds desktop installers for Windows (x86, x64, ARM64),
+macOS (Intel and Apple Silicon), and Linux x64 (`.deb` and `.flatpak`). Builds are triggered
+from version tags and attached to published GitHub release artifacts.
 
 ## Technology
 
 - React, Vite, Tailwind CSS, and TipTap
 - FastAPI and Uvicorn
 - LanguageTool for rule-based proofreading
-- llama.cpp and quantized GGUF models for bundled local AI
+- llama.cpp and downloaded quantized GGUF models for local AI on supported builds
 - Tauri for the cross-platform desktop shell
 
 ## Acknowledgements
@@ -255,7 +372,11 @@ Lexicon is built with:
   [Uvicorn](https://www.uvicorn.org/)
 - [Hugging Face Hub](https://huggingface.co/) and [requests](https://requests.readthedocs.io/) for model downloads and inference
 
+Original Logo and Lex character design by [Nic Kraneis](https://parzival-design.com/).
+
 See [LICENSE](LICENSE) for licensing information.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party
+software, LanguageTool, bundled JRE, and dependency notices.
 
 ## Built by
 

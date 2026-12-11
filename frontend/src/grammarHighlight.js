@@ -20,6 +20,13 @@ export function buildTextWithMap(doc) {
       }
       return true;
     }
+    if (node.type.name === "hardBreak") {
+      if (text.length > 0 && !text.endsWith("\n")) {
+        map[text.length] = pos;
+        text += "\n";
+      }
+      return false;
+    }
     // Put a newline between block boundaries so words from separate
     // paragraphs don't get glued together and flagged as errors.
     if (node.isBlock && text.length > 0 && !text.endsWith("\n")) {
@@ -32,8 +39,15 @@ export function buildTextWithMap(doc) {
   return { text, map };
 }
 
-export function getCategoryClass(category) {
+export function getCategoryClass(category, engine = "") {
   const cat = (category || "").toString().toLowerCase();
+  if (
+    engine === "ai" ||
+    cat.includes("clarity") ||
+    cat.includes("deep proofread")
+  ) {
+    return "lex-error-ai";
+  }
   if (cat.includes("spell") || cat.includes("typo")) {
     return "lex-error-spelling";
   }
@@ -56,7 +70,7 @@ function decorationsFromMatches(doc, matches, map, activeId) {
     }
     const to = (lastCharPos ?? from) + 1;
     const isActive = activeId != null && match.id === activeId;
-    const catClass = getCategoryClass(match.category);
+    const catClass = getCategoryClass(match.category, match.engine);
     decorations.push(
       Decoration.inline(
         from,
@@ -123,6 +137,105 @@ export function findErrorRange(editor, id) {
   return { from: found.from, to: found.to };
 }
 
+export function getSuggestionRange(editor, id, match = null) {
+  const range = findErrorRange(editor, id);
+  if (!range || match?.action !== "remove") {
+    return range;
+  }
+
+  const doc = editor.state.doc;
+  let before = "";
+  if (range.from > 1) {
+    before = doc.textBetween(range.from - 2, range.from, "\n", "\n");
+  } else if (range.from > 0) {
+    before = doc.textBetween(range.from - 1, range.from, "\n", "\n");
+  }
+  const after =
+    range.to < doc.content.size
+      ? doc.textBetween(
+          range.to,
+          Math.min(doc.content.size, range.to + 32),
+          "\n",
+          "\n",
+        )
+      : "";
+
+  let from = range.from;
+  let to = range.to;
+  const punctuationSuffix = after.match(/^[,;:][ \t]*/);
+  const whitespaceSuffix = after.match(/^[ \t]+/);
+  const punctuationPrefix = before.match(/[,;:][ \t]$/);
+
+  if (punctuationSuffix) {
+    to += punctuationSuffix[0].length;
+  } else if (whitespaceSuffix) {
+    to += whitespaceSuffix[0].length;
+  } else if (
+    punctuationPrefix &&
+    (after === "" || /^[.!?]/.test(after))
+  ) {
+    from -= punctuationPrefix[0].length;
+  } else if (/[ \t]$/.test(before)) {
+    from -= 1;
+  }
+
+  return { from, to };
+}
+
+export function getSuggestionReplacement(editor, range, replacement, match = null) {
+  if (match?.action !== "remove") {
+    return replacement;
+  }
+
+  const doc = editor.state.doc;
+  const beforeText = doc.textBetween(0, range.from, "\n", "\n");
+  const before = beforeText.trimEnd();
+  const next = doc.textBetween(
+    range.to,
+    Math.min(doc.content.size, range.to + 1),
+    "\n",
+    "\n",
+  );
+  const startsSentence =
+    !before ||
+    /[.!?]$/.test(before) ||
+    /\n[ \t]*$/.test(beforeText);
+
+  if (startsSentence && /^[a-z]$/.test(next)) {
+    return next.toUpperCase();
+  }
+  return "";
+}
+
+export function getSuggestionEdit(editor, id, replacement, match = null) {
+  const range = getSuggestionRange(editor, id, match);
+  if (!range) {
+    return null;
+  }
+
+  const appliedReplacement = getSuggestionReplacement(
+    editor,
+    range,
+    replacement,
+    match,
+  );
+  const editRange =
+    match?.action === "remove" && appliedReplacement
+      ? { ...range, to: range.to + 1 }
+      : range;
+
+  return { ...editRange, replacement: appliedReplacement };
+}
+
+export function shouldReplaceSentence(match) {
+  return (
+    match?.action !== "remove" &&
+    match?.sentenceOffset != null &&
+    match?.sentenceLength != null &&
+    (!Array.isArray(match.replacements) || match.replacements.length === 0)
+  );
+}
+
 export function dismissError(editor, id) {
   const tr = editor.state.tr.setMeta(grammarPluginKey, { removeId: id });
   editor.view.dispatch(tr);
@@ -132,7 +245,7 @@ export function dismissError(editor, id) {
 // see where in the document the suggestion applies. The flash is applied as a
 // ProseMirror decoration rather than a raw DOM class, because ProseMirror owns
 // the decoration spans and would otherwise repaint over a manual class.
-export function focusError(editor, id, category) {
+export function focusError(editor, id, category, engine = "") {
   const range = findErrorRange(editor, id);
   if (!range) {
     return;
@@ -143,7 +256,9 @@ export function focusError(editor, id, category) {
   if (errorEl) {
     errorEl.scrollIntoView({ behavior: "smooth", block: "center" });
   }
-  const cls = category ? "lex-error-flash " + getCategoryClass(category) : "lex-error-flash";
+  const cls = category || engine
+    ? "lex-error-flash " + getCategoryClass(category, engine)
+    : "lex-error-flash";
   editor.view.dispatch(
     editor.state.tr.setMeta(grammarPluginKey, { flash: { ...range, class: cls } }),
   );
@@ -154,15 +269,18 @@ export function focusError(editor, id, category) {
   }, 1200);
 }
 
-export function applySuggestion(editor, id, replacement) {
-  const range = findErrorRange(editor, id);
-  if (!range) {
+export function applySuggestion(editor, id, replacement, match = null) {
+  const edit = getSuggestionEdit(editor, id, replacement, match);
+  if (!edit) {
     return;
   }
   editor
     .chain()
     .focus()
-    .insertContentAt({ from: range.from, to: range.to }, replacement)
+    .insertContentAt(
+      { from: edit.from, to: edit.to },
+      edit.replacement,
+    )
     .command(({ tr, dispatch }) => {
       if (dispatch) {
         tr.setMeta(grammarPluginKey, { removeId: id });

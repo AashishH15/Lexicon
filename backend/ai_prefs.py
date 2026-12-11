@@ -1,24 +1,50 @@
-"""Persisted AI backend preference.
+"""Save the selected AI backend.
 
-The user's chosen backend (Ollama vs bundled) and, for the bundled path, which
-model tier (2B / 0.8B) is the *active* one. This is the single source of truth
-that drives `inference.get_backend()` and survives restarts — without it, the
-editor would re-probe Ollama on every launch and silently forget the user's
-pick. Stored as a tiny JSON file in the same app-data dir as the models.
+The backend can be Ollama, LM Studio, or the bundled model. The file also
+stores the bundled model tier and the selected server models. The inference
+module reads this file after the application restarts.
 """
 
 import json
 import os
+import re
 
 from model_manager import models_dir
 
 PREFS_PATH = os.path.join(models_dir(), "ai_prefs.json")
 
 # Sentinel meaning "no explicit choice yet — auto-detect (prefer Ollama)."
-DEFAULT_PREFS = {"backend": "auto", "model_key": "2b", "ollama_model": ""}
+DEFAULT_PREFS = {
+    "backend": "auto",
+    "model_key": "2b",
+    "ollama_model": "",
+    "lmstudio_model": "",
+    "lmstudio_url": "",
+    "lmstudio_api_key": "",
+    "device": "gpu",
+    "limit_vram_offload": True,
+    "proofreading_language": "en-US",
+}
 
-_VALID_BACKENDS = ("auto", "ollama", "bundled")
-_VALID_KEYS = ("2b", "0.8b")
+_VALID_BACKENDS = ("auto", "ollama", "lmstudio", "bundled")
+_VALID_KEYS = ("2b", "0.8b", "quality")
+_VALID_DEVICES = ("cpu", "gpu")
+_LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+
+
+def normalize_language(value) -> str:
+    """Keep BCP 47-ish language tags, fall back to en-US otherwise."""
+    text = value.strip() if isinstance(value, str) else ""
+    if len(text) > 32 or not _LANGUAGE_RE.match(text):
+        return DEFAULT_PREFS["proofreading_language"]
+    return text
+
+
+def default_device() -> str:
+    """Default to 'gpu' if an NVIDIA GPU is detected via nvidia-smi, otherwise 'cpu'."""
+    import shutil
+
+    return "gpu" if shutil.which("nvidia-smi") else "cpu"
 
 
 def load_prefs() -> dict:
@@ -27,24 +53,96 @@ def load_prefs() -> dict:
         with open(PREFS_PATH, "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, json.JSONDecodeError):
-        return dict(DEFAULT_PREFS)
+        prefs = dict(DEFAULT_PREFS)
+        prefs["device"] = default_device()
+        return prefs
     backend = data.get("backend", DEFAULT_PREFS["backend"])
     model_key = data.get("model_key", DEFAULT_PREFS["model_key"])
     ollama_model = data.get("ollama_model", DEFAULT_PREFS["ollama_model"])
+    lmstudio_model = data.get("lmstudio_model", DEFAULT_PREFS["lmstudio_model"])
+    lmstudio_url = data.get("lmstudio_url", DEFAULT_PREFS["lmstudio_url"])
+    lmstudio_api_key = data.get(
+        "lmstudio_api_key",
+        DEFAULT_PREFS["lmstudio_api_key"],
+    )
+    device = data.get("device")
+    if device not in _VALID_DEVICES:
+        device = default_device()
+    limit_vram_offload = bool(
+        data.get("limit_vram_offload", DEFAULT_PREFS["limit_vram_offload"])
+    )
+    if not isinstance(lmstudio_url, str):
+        lmstudio_url = DEFAULT_PREFS["lmstudio_url"]
+    if not isinstance(lmstudio_api_key, str):
+        lmstudio_api_key = DEFAULT_PREFS["lmstudio_api_key"]
     if backend not in _VALID_BACKENDS:
         backend = DEFAULT_PREFS["backend"]
     if model_key not in _VALID_KEYS:
         model_key = DEFAULT_PREFS["model_key"]
-    return {"backend": backend, "model_key": model_key, "ollama_model": ollama_model}
+    if device not in _VALID_DEVICES:
+        device = DEFAULT_PREFS["device"]
+    return {
+        "backend": backend,
+        "model_key": model_key,
+        "ollama_model": ollama_model,
+        "lmstudio_model": lmstudio_model,
+        "lmstudio_url": lmstudio_url,
+        "lmstudio_api_key": lmstudio_api_key,
+        "device": device,
+        "limit_vram_offload": limit_vram_offload,
+        "proofreading_language": normalize_language(data.get("proofreading_language")),
+    }
 
 
-def save_prefs(backend: str, model_key: str, ollama_model: str = "") -> dict:
+def save_prefs(
+    backend: str,
+    model_key: str,
+    ollama_model: str = "",
+    lmstudio_model: str = "",
+    lmstudio_url: str = "",
+    lmstudio_api_key: str | None = None,
+    device: str | None = None,
+    limit_vram_offload: bool | None = None,
+    proofreading_language: str | None = None,
+) -> dict:
     """Persist a choice. Unknown values are coerced to defaults."""
     if backend not in _VALID_BACKENDS:
         backend = DEFAULT_PREFS["backend"]
     if model_key not in _VALID_KEYS:
         model_key = DEFAULT_PREFS["model_key"]
-    prefs = {"backend": backend, "model_key": model_key, "ollama_model": ollama_model}
+    current = load_prefs()
+    if lmstudio_api_key is None:
+        lmstudio_api_key = current.get(
+            "lmstudio_api_key",
+            DEFAULT_PREFS["lmstudio_api_key"],
+        )
+    if not isinstance(lmstudio_api_key, str):
+        lmstudio_api_key = DEFAULT_PREFS["lmstudio_api_key"]
+    if device is None:
+        device = current.get("device", DEFAULT_PREFS["device"])
+    if device not in _VALID_DEVICES:
+        device = DEFAULT_PREFS["device"]
+    if limit_vram_offload is None:
+        limit_vram_offload = current.get(
+            "limit_vram_offload",
+            DEFAULT_PREFS["limit_vram_offload"],
+        )
+    if proofreading_language is None:
+        proofreading_language = current.get(
+            "proofreading_language",
+            DEFAULT_PREFS["proofreading_language"],
+        )
+    prefs = {
+        "backend": backend,
+        "model_key": model_key,
+        "ollama_model": ollama_model,
+        "lmstudio_model": lmstudio_model,
+        "lmstudio_url": lmstudio_url,
+        "lmstudio_api_key": lmstudio_api_key.strip(),
+        "device": device,
+        "limit_vram_offload": bool(limit_vram_offload),
+        "proofreading_language": normalize_language(proofreading_language),
+    }
     try:
         with open(PREFS_PATH, "w", encoding="utf-8") as fh:
             json.dump(prefs, fh)
@@ -52,3 +150,11 @@ def save_prefs(backend: str, model_key: str, ollama_model: str = "") -> dict:
         # Non-fatal: the in-memory choice still applies for this session.
         pass
     return prefs
+
+
+def public_prefs(prefs: dict | None = None) -> dict:
+    """Return preferences without exposing the LM Studio API token."""
+    data = dict(prefs or load_prefs())
+    api_key = data.pop("lmstudio_api_key", "")
+    data["lmstudio_api_key_configured"] = bool(api_key)
+    return data

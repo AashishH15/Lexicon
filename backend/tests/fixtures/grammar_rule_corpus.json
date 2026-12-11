@@ -1,0 +1,1003 @@
+[
+  {
+    "id": "advice-used-as-verb",
+    "language": "en-US",
+    "text": "Please advice me before the meeting.",
+    "expected": [
+      {
+        "original": "advice",
+        "replacement": "advise"
+      }
+    ]
+  },
+  {
+    "id": "advise-used-as-noun",
+    "language": "en-US",
+    "text": "She gave me good advise.",
+    "expected": [
+      {
+        "original": "advise",
+        "replacement": "advice"
+      }
+    ]
+  },
+  {
+    "id": "breath-used-as-verb",
+    "language": "en-US",
+    "text": "Remember to breath slowly.",
+    "expected": [
+      {
+        "original": "breath",
+        "replacement": "breathe"
+      }
+    ]
+  },
+  {
+    "id": "breathe-used-as-noun",
+    "language": "en-US",
+    "text": "Take a deep breathe.",
+    "expected": [
+      {
+        "original": "breathe",
+        "replacement": "breath"
+      }
+    ]
+  },
+  {
+    "id": "principle-used-for-school-leader",
+    "language": "en-US",
+    "text": "The school principle addressed the students.",
+    "expected": [
+      {
+        "original": "principle",
+        "replacement": "principal"
+      }
+    ]
+  },
+  {
+    "id": "principal-used-for-guiding-idea",
+    "language": "en-US",
+    "text": "The guiding principal is fairness.",
+    "expected": [
+      {
+        "original": "principal",
+        "replacement": "principle"
+      }
+    ]
+  },
+  {
+    "id": "past-used-for-passed",
+    "language": "en-US",
+    "text": "She has past the exam.",
+    "expected": [
+      {
+        "original": "past",
+        "replacement": "passed"
+      }
+    ]
+  },
+  {
+    "id": "passed-used-for-past",
+    "language": "en-US",
+    "text": "We walked passed the store.",
+    "expected": [
+      {
+        "original": "passed",
+        "replacement": "past"
+      }
+    ]
+  },
+  {
+    "id": "lead-used-for-led",
+    "language": "en-US",
+    "text": "She lead the team yesterday.",
+    "expected": [
+      {
+        "original": "lead",
+        "replacement": "led"
+      }
+    ]
+  },
+  {
+    "id": "affect-used-as-noun",
+    "language": "en-US",
+    "text": "It had a strong affect on sales.",
+    "expected": [
+      {
+        "original": "affect",
+        "replacement": "effect"
+      }
+    ]
+  },
+  {
+    "id": "effect-used-as-verb",
+    "language": "en-US",
+    "text": "The policy will effect everyone.",
+    "expected": [
+      {
+        "original": "effect",
+        "replacement": "affect"
+      }
+    ]
+  },
+  {
+    "id": "loose-used-as-lose-verb",
+    "language": "en-US",
+    "text": "I don't want to loose my keys.",
+    "expected": [
+      {
+        "original": "loose",
+        "replacement": "lose"
+      }
+    ]
+  },
+  {
+    "id": "lose-used-as-loose-adjective",
+    "language": "en-US",
+    "text": "The shirt has a lose fit.",
+    "expected": [
+      {
+        "original": "lose",
+        "replacement": "loose"
+      }
+    ]
+  },
+  {
+    "id": "except-used-as-accept-verb",
+    "language": "en-US",
+    "text": "Please except my apology.",
+    "expected": [
+      {
+        "original": "except",
+        "replacement": "accept"
+      }
+    ]
+  },
+  {
+    "id": "accept-used-as-except-preposition",
+    "language": "en-US",
+    "text": "Everyone accept John was invited.",
+    "expected": [
+      {
+        "original": "accept",
+        "replacement": "except"
+      }
+    ]
+  },
+  {
+    "id": "complement-used-as-compliment",
+    "language": "en-US",
+    "text": "She gave me a nice complement.",
+    "expected": [
+      {
+        "original": "complement",
+        "replacement": "compliment"
+      }
+    ]
+  },
+  {
+    "id": "compliment-used-as-complement",
+    "language": "en-US",
+    "text": "The red shoes compliment her outfit.",
+    "expected": [
+      {
+        "original": "compliment",
+        "replacement": "complement"
+      }
+    ]
+  },
+  {
+    "id": "a-before-vowel-sound",
+    "language": "en-US",
+    "text": "She ate a apple.",
+    "expected": [
+      {
+        "original": "a",
+        "replacement": "an"
+      }
+    ]
+  },
+  {
+    "id": "an-before-y-sound",
+    "language": "en-US",
+    "text": "He is an university student.",
+    "expected": [
+      {
+        "original": "an",
+        "replacement": "a"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-no",
+    "language": "en-US",
+    "text": "I don't have no money.",
+    "expected": [
+      {
+        "original": "no",
+        "replacement": "any"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-nothing",
+    "language": "en-US",
+    "text": "She doesn't know nothing.",
+    "expected": [
+      {
+        "original": "nothing",
+        "replacement": "anything"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-nowhere",
+    "language": "en-US",
+    "text": "We didn't go nowhere.",
+    "expected": [
+      {
+        "original": "nowhere",
+        "replacement": "anywhere"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-nobody",
+    "language": "en-US",
+    "text": "He can't find nobody.",
+    "expected": [
+      {
+        "original": "nobody",
+        "replacement": "anybody"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-explicit-not",
+    "language": "en-US",
+    "text": "I do not have no reason to worry.",
+    "expected": [
+      {
+        "original": "no",
+        "replacement": "any"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-never",
+    "language": "en-US",
+    "text": "They never said nothing.",
+    "expected": [
+      {
+        "original": "nothing",
+        "replacement": "anything"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-neither",
+    "language": "en-US",
+    "text": "I don't like neither option.",
+    "expected": [
+      {
+        "original": "neither",
+        "replacement": "either"
+      }
+    ]
+  },
+  {
+    "id": "double-negative-never-after-modal",
+    "language": "en-US",
+    "text": "You shouldn't never skip backups.",
+    "expected": [
+      {
+        "original": "never",
+        "replacement": "ever"
+      }
+    ]
+  },
+  {
+    "id": "plural-subject-with-singular-verb",
+    "language": "en-US",
+    "text": "The dogs in the yard barks loudly.",
+    "expected": [
+      {
+        "original": "barks",
+        "replacement": "bark"
+      }
+    ]
+  },
+  {
+    "id": "singular-subject-with-plural-verb",
+    "language": "en-US",
+    "text": "The report from the managers are incomplete.",
+    "expected": [
+      {
+        "original": "are",
+        "replacement": "is"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-distance-proposal",
+    "language": "en-US",
+    "text": "The proposal from the engineers are incomplete.",
+    "expected": [
+      {
+        "original": "are",
+        "replacement": "is"
+      }
+    ]
+  },
+  {
+    "id": "generic-plural-distance-engineers",
+    "language": "en-US",
+    "text": "The engineers in the laboratory works efficiently.",
+    "expected": [
+      {
+        "original": "works",
+        "replacement": "work"
+      }
+    ]
+  },
+  {
+    "id": "generic-plural-distance-results",
+    "language": "en-US",
+    "text": "The results of the latest experiment shows a problem.",
+    "expected": [
+      {
+        "original": "shows",
+        "replacement": "show"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-distance-result",
+    "language": "en-US",
+    "text": "The result of the latest experiments show a problem.",
+    "expected": [
+      {
+        "original": "show",
+        "replacement": "shows"
+      }
+    ]
+  },
+  {
+    "id": "generic-irregular-plural-distance-children",
+    "language": "en-US",
+    "text": "The children in the courtyard is noisy.",
+    "expected": [
+      {
+        "original": "is",
+        "replacement": "are"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-distance-device",
+    "language": "en-US",
+    "text": "The device from the labs have errors.",
+    "expected": [
+      {
+        "original": "have",
+        "replacement": "has"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-distance-researcher",
+    "language": "en-US",
+    "text": "The researcher in the labs do careful work.",
+    "expected": [
+      {
+        "original": "do",
+        "replacement": "does"
+      }
+    ]
+  },
+  {
+    "id": "generic-plural-distance-adjective",
+    "language": "en-US",
+    "text": "The senior researchers in the laboratory works efficiently.",
+    "expected": [
+      {
+        "original": "works",
+        "replacement": "work"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-distance-analysis",
+    "language": "en-US",
+    "text": "The analysis of the samples are complete.",
+    "expected": [
+      {
+        "original": "are",
+        "replacement": "is"
+      }
+    ]
+  },
+  {
+    "id": "generic-plural-distance-analyses",
+    "language": "en-US",
+    "text": "The analyses of the samples is complete.",
+    "expected": [
+      {
+        "original": "is",
+        "replacement": "are"
+      }
+    ]
+  },
+  {
+    "id": "generic-plural-determiner-researchers",
+    "language": "en-US",
+    "text": "Many researchers in the laboratory works efficiently.",
+    "expected": [
+      {
+        "original": "works",
+        "replacement": "work"
+      }
+    ]
+  },
+  {
+    "id": "generic-singular-determiner-researcher",
+    "language": "en-US",
+    "text": "Each researcher in the laboratory work efficiently.",
+    "expected": [
+      {
+        "original": "work",
+        "replacement": "works"
+      }
+    ]
+  },
+  {
+    "id": "unicode-offset-before-confusion",
+    "language": "en-US",
+    "text": "😀 Please advice me.",
+    "expected": [
+      {
+        "original": "advice",
+        "replacement": "advise",
+        "offset": 10
+      }
+    ]
+  },
+  {
+    "id": "unicode-offset-before-existing-rule",
+    "language": "en-US",
+    "text": "😀 Your going.",
+    "expected": [
+      {
+        "original": "Your",
+        "replacement": "You're",
+        "offset": 3
+      }
+    ]
+  },
+  {
+    "id": "valid-advice-verb",
+    "language": "en-US",
+    "text": "Please advise me before the meeting.",
+    "expected": []
+  },
+  {
+    "id": "valid-advice-noun",
+    "language": "en-US",
+    "text": "She gave me good advice.",
+    "expected": []
+  },
+  {
+    "id": "valid-breath-verb",
+    "language": "en-US",
+    "text": "Remember to breathe slowly.",
+    "expected": []
+  },
+  {
+    "id": "valid-breath-noun",
+    "language": "en-US",
+    "text": "Take a deep breath.",
+    "expected": []
+  },
+  {
+    "id": "valid-school-principal",
+    "language": "en-US",
+    "text": "The school principal addressed the students.",
+    "expected": []
+  },
+  {
+    "id": "valid-guiding-principle",
+    "language": "en-US",
+    "text": "The guiding principle is fairness.",
+    "expected": []
+  },
+  {
+    "id": "valid-past-passed",
+    "language": "en-US",
+    "text": "She has passed the exam.",
+    "expected": []
+  },
+  {
+    "id": "valid-passed-past",
+    "language": "en-US",
+    "text": "We walked past the store.",
+    "expected": []
+  },
+  {
+    "id": "valid-lead-past",
+    "language": "en-US",
+    "text": "She led the team yesterday.",
+    "expected": []
+  },
+  {
+    "id": "valid-affect-verb",
+    "language": "en-US",
+    "text": "The policy will affect everyone.",
+    "expected": []
+  },
+  {
+    "id": "valid-effect-noun",
+    "language": "en-US",
+    "text": "It had a strong effect on sales.",
+    "expected": []
+  },
+  {
+    "id": "valid-lose-verb",
+    "language": "en-US",
+    "text": "I don't want to lose my keys.",
+    "expected": []
+  },
+  {
+    "id": "valid-loose-adjective",
+    "language": "en-US",
+    "text": "The shirt has a loose fit.",
+    "expected": []
+  },
+  {
+    "id": "valid-accept-verb",
+    "language": "en-US",
+    "text": "Please accept my apology.",
+    "expected": []
+  },
+  {
+    "id": "valid-except-preposition",
+    "language": "en-US",
+    "text": "Everyone except John was invited.",
+    "expected": []
+  },
+  {
+    "id": "valid-compliment-noun",
+    "language": "en-US",
+    "text": "She gave me a nice compliment.",
+    "expected": []
+  },
+  {
+    "id": "valid-complement-verb",
+    "language": "en-US",
+    "text": "The red shoes complement her outfit.",
+    "expected": []
+  },
+  {
+    "id": "valid-a-before-y-sound",
+    "language": "en-US",
+    "text": "He is a university student.",
+    "expected": []
+  },
+  {
+    "id": "valid-an-before-vowel-sound",
+    "language": "en-US",
+    "text": "She ate an apple.",
+    "expected": []
+  },
+  {
+    "id": "valid-an-before-silent-h",
+    "language": "en-US",
+    "text": "She waited for an hour.",
+    "expected": []
+  },
+  {
+    "id": "valid-a-before-pronounced-h",
+    "language": "en-US",
+    "text": "He made a hotel reservation.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-no",
+    "language": "en-US",
+    "text": "I don't have any money.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-nothing",
+    "language": "en-US",
+    "text": "She doesn't know anything.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-nowhere",
+    "language": "en-US",
+    "text": "We didn't go anywhere.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-nobody",
+    "language": "en-US",
+    "text": "He can't find anybody.",
+    "expected": []
+  },
+  {
+    "id": "valid-single-negative-no",
+    "language": "en-US",
+    "text": "I have no reason to worry.",
+    "expected": []
+  },
+  {
+    "id": "valid-single-negative-nobody",
+    "language": "en-US",
+    "text": "Nobody called.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-neither",
+    "language": "en-US",
+    "text": "I don't like either option.",
+    "expected": []
+  },
+  {
+    "id": "valid-double-negative-never",
+    "language": "en-US",
+    "text": "You should never skip backups.",
+    "expected": []
+  },
+  {
+    "id": "valid-negative-clause-boundary",
+    "language": "en-US",
+    "text": "I don't know. Nobody called.",
+    "expected": []
+  },
+  {
+    "id": "valid-negative-comma-boundary",
+    "language": "en-US",
+    "text": "I don't know, nobody called.",
+    "expected": []
+  },
+  {
+    "id": "valid-negative-whether-clause",
+    "language": "en-US",
+    "text": "I don't know whether nobody called.",
+    "expected": []
+  },
+  {
+    "id": "valid-negative-if-clause",
+    "language": "en-US",
+    "text": "I don't know if nothing changed.",
+    "expected": []
+  },
+  {
+    "id": "valid-negative-no-longer",
+    "language": "en-US",
+    "text": "I don't think it's no longer relevant.",
+    "expected": []
+  },
+  {
+    "id": "valid-psychology-affect",
+    "language": "en-US",
+    "text": "The positive affect on mood was documented.",
+    "expected": []
+  },
+  {
+    "id": "valid-university-principle",
+    "language": "en-US",
+    "text": "The university principle of academic freedom is important.",
+    "expected": []
+  },
+  {
+    "id": "valid-plural-distance-agreement",
+    "language": "en-US",
+    "text": "The dogs in the yard bark loudly.",
+    "expected": []
+  },
+  {
+    "id": "valid-singular-distance-agreement",
+    "language": "en-US",
+    "text": "The report from the managers is incomplete.",
+    "expected": []
+  },
+  {
+    "id": "paragraph-boundary-is-not-subject-context",
+    "language": "en-US",
+    "text": "The dogs in the yard\nbarks loudly.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-singular-distance",
+    "language": "en-US",
+    "text": "The proposal from the engineers is incomplete.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-plural-distance",
+    "language": "en-US",
+    "text": "The engineers in the laboratory work efficiently.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-plural-results",
+    "language": "en-US",
+    "text": "The results of the latest experiment show a problem.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-singular-result",
+    "language": "en-US",
+    "text": "The result of the latest experiments shows a problem.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-singular-analysis",
+    "language": "en-US",
+    "text": "The analysis of the samples is complete.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-singular-news",
+    "language": "en-US",
+    "text": "The news from the station is surprising.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-no-distance",
+    "language": "en-US",
+    "text": "The engineers work efficiently.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-object-noun",
+    "language": "en-US",
+    "text": "They reviewed the proposal from the engineers.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-relative-clause",
+    "language": "en-US",
+    "text": "The reports from the team that works are complete.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-series",
+    "language": "en-US",
+    "text": "The series of tests is complete.",
+    "expected": []
+  },
+  {
+    "id": "valid-generic-newline-boundary",
+    "language": "en-US",
+    "text": "The researchers in the lab\nworks efficiently.",
+    "expected": []
+  },
+  {
+    "id": "british-collective-agreement",
+    "language": "en-GB",
+    "text": "The committee have reached a decision.",
+    "expected": []
+  },
+  {
+    "id": "american-collective-agreement",
+    "language": "en-US",
+    "text": "The committee have reached a decision.",
+    "expected": [
+      {
+        "original": "have",
+        "replacement": "has"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-before-comma",
+    "language": "en-US",
+    "text": "Hello , world.",
+    "expected": [
+      {
+        "original": " ,",
+        "replacement": ","
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-before-question",
+    "language": "en-US",
+    "text": "What ?",
+    "expected": [
+      {
+        "original": " ?",
+        "replacement": "?"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-before-semicolon",
+    "language": "en-US",
+    "text": "Wait ; continue.",
+    "expected": [
+      {
+        "original": " ;",
+        "replacement": ";"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-after-parenthesis",
+    "language": "en-US",
+    "text": "See ( this",
+    "expected": [
+      {
+        "original": "( ",
+        "replacement": "("
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-after-bracket",
+    "language": "en-US",
+    "text": "See [ item",
+    "expected": [
+      {
+        "original": "[ ",
+        "replacement": "["
+      }
+    ]
+  },
+  {
+    "id": "punctuation-space-before-parenthesis",
+    "language": "en-US",
+    "text": "See item )",
+    "expected": [
+      {
+        "original": " )",
+        "replacement": ")"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-repeated-question",
+    "language": "en-US",
+    "text": "What??",
+    "expected": [
+      {
+        "original": "??",
+        "replacement": "?"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-repeated-exclamation",
+    "language": "en-US",
+    "text": "Stop!!",
+    "expected": [
+      {
+        "original": "!!",
+        "replacement": "!"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-introductory-however",
+    "language": "en-US",
+    "text": "However we left.",
+    "expected": [
+      {
+        "original": "However",
+        "replacement": "However,"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-introductory-therefore",
+    "language": "en-US",
+    "text": "It was late. Therefore we left.",
+    "expected": [
+      {
+        "original": "Therefore",
+        "replacement": "Therefore,"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-introductory-for-example",
+    "language": "en-US",
+    "text": "For example this works.",
+    "expected": [
+      {
+        "original": "For example",
+        "replacement": "For example,"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-comma-splice-pronouns",
+    "language": "en-US",
+    "text": "I went home, it was late.",
+    "expected": [
+      {
+        "original": ",",
+        "replacement": ";"
+      }
+    ]
+  },
+  {
+    "id": "punctuation-comma-splice-noun",
+    "language": "en-US",
+    "text": "The meeting ended, everyone left.",
+    "expected": [
+      {
+        "original": ",",
+        "replacement": ";"
+      }
+    ]
+  },
+  {
+    "id": "valid-punctuation-spacing",
+    "language": "en-US",
+    "text": "Hello, world. What?",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-brackets",
+    "language": "en-US",
+    "text": "See (this) and [item].",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-mixed-ending",
+    "language": "en-US",
+    "text": "What?!",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-ellipsis",
+    "language": "en-US",
+    "text": "Wait...",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-introductory-comma",
+    "language": "en-US",
+    "text": "However, we left.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-for-example",
+    "language": "en-US",
+    "text": "For example, this works.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-dependent-clause",
+    "language": "en-US",
+    "text": "When I arrived, it was late.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-dependent-clause-although",
+    "language": "en-US",
+    "text": "Although it rained, we left.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-coordinating-conjunction",
+    "language": "en-US",
+    "text": "I went home, and it was late.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-mid-sentence-however",
+    "language": "en-US",
+    "text": "He said however we left.",
+    "expected": []
+  },
+  {
+    "id": "valid-punctuation-after-sentence",
+    "language": "en-US",
+    "text": "It was late. Therefore, we left.",
+    "expected": []
+  }
+]

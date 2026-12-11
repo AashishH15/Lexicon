@@ -8,16 +8,27 @@ venv/
 # Build output
 dist/
 build/
+backend/lt/*
+!backend/lt/.gitkeep
 
 # Tauri / Rust
 frontend/src-tauri/binaries/
 frontend/src-tauri/target/
 frontend/src-tauri/gen/
-frontend/src-tauri/lexicon-backend/
+frontend/src-tauri/lexicon-backend/*
+!frontend/src-tauri/lexicon-backend/.gitkeep
 Cargo.lock
 # keep resource placeholders
 !frontend/src-tauri/jre/.gitkeep
 !frontend/src-tauri/models/.gitkeep
+
+# Flatpak build inputs and output
+packaging/flatpak/lexicon.deb
+packaging/flatpak/shared-modules/
+packaging/flatpak/.flatpak-builder/
+packaging/flatpak/build-dir/
+packaging/flatpak/repo/
+packaging/flatpak/*.flatpak
 
 # Environment
 .env
@@ -34,3 +45,4 @@ Thumbs.db
 
 # Local-only project docs (not committed)
 Project Docs/
+AGENTS.md

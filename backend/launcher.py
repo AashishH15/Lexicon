@@ -2,9 +2,9 @@
 
 Tauri launches this frozen executable as a sidecar. It boots the FastAPI/
 uvicorn server on localhost:8000, points LanguageTool at the bundled JRE via
-LEXICON_JAVA_HOME / PATH, and keeps running until the Tauri app exits (which
-kills the sidecar). Unlike the standalone desktop launcher, this does NOT open a
-browser — the Tauri WebView is the UI and loads the built frontend directly.
+LEXICON_JAVA_HOME, and keeps running until the Tauri app exits (which kills the
+sidecar). Unlike the standalone desktop launcher, this does NOT open a browser
+— the Tauri WebView is the UI and loads the built frontend directly.
 """
 
 import os
@@ -14,30 +14,19 @@ HOST = os.environ.get("LEXICON_HOST", "127.0.0.1")
 PORT = int(os.environ.get("LEXICON_PORT", "8000"))
 
 
-def _prepend_path(entry: str) -> None:
-    """Put ``entry`` at the front of PATH if it exists and is not already first."""
-    if not entry or not os.path.isdir(entry):
-        return
-    # Strip Windows extended-length prefixes — they break OpenJDK argv[0].
-    if entry.startswith("\\\\?\\"):
-        entry = entry[4:]
-    elif entry.startswith("//?/"):
-        entry = entry[4:]
-    current = os.environ.get("PATH", "")
-    parts = []
-    for p in current.split(os.pathsep):
-        if not p:
-            continue
-        if p.startswith("\\\\?\\"):
-            p = p[4:]
-        elif p.startswith("//?/"):
-            p = p[4:]
-        parts.append(p)
-    if parts and os.path.normcase(parts[0]) == os.path.normcase(entry):
-        os.environ["PATH"] = os.pathsep.join(parts)
-        return
-    parts = [p for p in parts if os.path.normcase(p) != os.path.normcase(entry)]
-    os.environ["PATH"] = os.pathsep.join([entry, *parts])
+def _java_home_in_dir(home: str) -> str | None:
+    """Return the Java home inside home when a java binary exists."""
+    if not home:
+        return None
+    if home.startswith("\\\\?\\") or home.startswith("//?/"):
+        home = home[4:]
+    java_name = "java.exe" if os.name == "nt" else "java"
+    if os.path.isfile(os.path.join(home, "bin", java_name)):
+        return home
+    mac_home = os.path.join(home, "Contents", "Home")
+    if os.path.isfile(os.path.join(mac_home, "bin", java_name)):
+        return mac_home
+    return None
 
 
 def _resolve_jre_dir(base_dir: str) -> str | None:
@@ -50,32 +39,43 @@ def _resolve_jre_dir(base_dir: str) -> str | None:
         base_dir = base_dir[4:]
     elif base_dir.startswith("//?/"):
         base_dir = base_dir[4:]
-    java_name = "java.exe" if os.name == "nt" else "java"
     candidates = (
         os.path.join(base_dir, "jre"),
         os.path.join(os.path.dirname(base_dir), "jre"),
     )
     for candidate in candidates:
-        if os.path.isfile(os.path.join(candidate, "bin", java_name)):
-            return candidate
+        resolved = _java_home_in_dir(candidate)
+        if resolved:
+            return resolved
     return None
 
 
-if getattr(os.sys, "frozen", False):
-    BASE_DIR = os.path.dirname(os.sys.executable)
-    jre_dir = _resolve_jre_dir(BASE_DIR)
+def _apply_bundled_env(base_dir: str) -> None:
+    """Set Java and LanguageTool environment variables from bundled resources."""
+    jre_dir = _resolve_jre_dir(base_dir)
     if jre_dir:
-        os.environ.setdefault("LEXICON_JAVA_HOME", jre_dir)
-        os.environ.setdefault("JAVA_HOME", jre_dir)
-        # language_tool_python resolves Java via shutil.which("java") — PATH,
-        # not JAVA_HOME. Without jre/bin on PATH, clean Windows installs never
-        # spawn a JVM even though the bundled JRE is present.
-        _prepend_path(os.path.join(jre_dir, "bin"))
-    lt_dir = os.path.join(BASE_DIR, "lt")
-    if os.path.isdir(lt_dir) and any(
-        name.startswith("LanguageTool-") for name in os.listdir(lt_dir)
-    ):
-        os.environ.setdefault("LTP_PATH", lt_dir)
+        for env_key in ("LEXICON_JAVA_HOME", "JAVA_HOME"):
+            if not _java_home_in_dir(os.environ.get(env_key, "").strip()):
+                os.environ[env_key] = jre_dir
+    current_lt = os.environ.get("LEXICON_LT_DIR", "").strip()
+    if current_lt and os.path.isfile(os.path.join(current_lt, "languagetool-server.jar")):
+        return
+    lt_dir = os.path.join(base_dir, "lt")
+    engine_candidates = [lt_dir]
+    if os.path.isdir(lt_dir):
+        engine_candidates.extend(
+            os.path.join(lt_dir, name)
+            for name in sorted(os.listdir(lt_dir))
+            if name.startswith("LanguageTool-")
+        )
+    for candidate in engine_candidates:
+        if os.path.isfile(os.path.join(candidate, "languagetool-server.jar")):
+            os.environ["LEXICON_LT_DIR"] = candidate
+            break
+
+
+if getattr(os.sys, "frozen", False):
+    _apply_bundled_env(os.path.dirname(os.sys.executable))
 
 
 def main():

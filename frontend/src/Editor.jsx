@@ -18,6 +18,8 @@ import {
   Code,
   Quotes,
   Trash,
+  Translate,
+  ArrowsOut,
 } from "@phosphor-icons/react";
 import FormatToolbar from "./FormatToolbar.jsx";
 import ToneChart from "./ToneChart.jsx";
@@ -38,7 +40,66 @@ const BUBBLE_ACTIONS = [
   { id: "code", label: "Inline code", icon: Code, isActive: (e) => e.isActive("code"), run: (e) => e.chain().focus().toggleCode().run() },
 ];
 
-function SelectionBubbleMenu({ editor }) {
+// Marks at a range start. Read the text run at the start position.
+// Keep only marks the parent block allows. Fall back to stored marks.
+function marksAtRangeStart(state, from) {
+  const $from = state.doc.resolve(from);
+  const parent = $from.parent;
+  if (parent && parent.isTextblock) {
+    const after = parent.childAfter($from.parentOffset);
+    if (after.node && after.node.isText) {
+      return after.node.marks.filter((mark) =>
+        parent.type.allowsMarkType(mark.type),
+      );
+    }
+    const before = parent.childBefore($from.parentOffset);
+    if (before.node && before.node.isText) {
+      return before.node.marks.filter((mark) =>
+        parent.type.allowsMarkType(mark.type),
+      );
+    }
+  }
+  return state.storedMarks || [];
+}
+
+// Replace one range with plain text. Use one chain so one undo restores it.
+// Keep marks from the range start. Clamp stale ranges. Never throw.
+export function replaceExpressRange(editor, range, text) {
+  try {
+    if (!editor || !editor.view || !editor.state || !range) {
+      return false;
+    }
+    const clean = typeof text === "string" ? text : "";
+    if (!clean) {
+      return false;
+    }
+    const size = editor.state.doc.content.size;
+    const from = Math.max(0, Math.min(range.from, size));
+    const to = Math.max(from, Math.min(range.to, size));
+    const marks = marksAtRangeStart(editor.state, from);
+    const content =
+      marks.length > 0
+        ? {
+            type: "text",
+            text: clean,
+            marks: marks.map((mark) => ({
+              type: mark.type.name,
+              attrs: mark.attrs,
+            })),
+          }
+        : clean;
+    return (
+      editor.chain().focus().insertContentAt({ from, to }, content).run() ===
+      true
+    );
+  } catch {
+    return false;
+  }
+}
+
+// Selection bubble over highlighted text. Keep format toggles first.
+// The Express button opens the right panel drawer. Same drawer as toolbar.
+export function SelectionBubbleMenu({ editor, onExpress, onExpand }) {
   if (!editor) {
     return null;
   }
@@ -50,7 +111,7 @@ function SelectionBubbleMenu({ editor }) {
         from !== to && !e.isActive("codeBlock") && e.isEditable
       }
     >
-      <div className="lex-pop flex items-center gap-0.5 rounded-lg border border-hairline bg-white p-1 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
+      <div className="lex-pop lex-paper-surface flex items-center gap-0.5 rounded-lg border border-hairline p-1 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
         {BUBBLE_ACTIONS.map(({ id, label, icon: Icon, isActive, run }) => {
           const active = isActive(editor);
           return (
@@ -72,6 +133,24 @@ function SelectionBubbleMenu({ editor }) {
             </button>
           );
         })}
+        <button
+          type="button"
+          title="Express in English"
+          aria-label="Express in English"
+          onClick={() => onExpress && onExpress()}
+          className="group flex h-8 w-8 items-center justify-center rounded border border-transparent text-ink transition-colors hover:bg-hairline/60"
+        >
+          <Translate size={16} weight="bold" className="transition-transform duration-200 group-hover:scale-125" />
+        </button>
+        <button
+          type="button"
+          title="Expand"
+          aria-label="Expand"
+          onClick={() => onExpand && onExpand()}
+          className="group flex h-8 w-8 items-center justify-center rounded border border-transparent text-ink transition-colors hover:bg-hairline/60"
+        >
+          <ArrowsOut size={16} weight="bold" className="transition-transform duration-200 group-hover:scale-125" />
+        </button>
       </div>
     </BubbleMenu>
   );
@@ -91,6 +170,8 @@ export default function Editor({
   emptyDoc,
   proofreadActive,
   toneResult,
+  onExpress,
+  onExpand,
 }) {
   const hasMetrics = proofreadActive && !emptyDoc;
   // Defensive lookups: an unknown id (corrupt storage, older build) falls
@@ -426,7 +507,7 @@ export default function Editor({
 
       {collapsed ? (
         <div className="lex-no-print mt-4 grid grid-cols-2 gap-4 mb-6">
-          <div className="lex-card-enter flex items-center justify-between rounded border border-hairline bg-white px-4 py-3">
+          <div className="lex-card-enter lex-paper-surface flex items-center justify-between rounded border border-hairline px-4 py-3">
             <span className="font-mono text-xs uppercase leading-none tracking-widest text-muted">
               Clarity Score
             </span>
@@ -434,7 +515,7 @@ export default function Editor({
               {hasMetrics ? clarityScore : "-"}
             </span>
           </div>
-          <div className="lex-card-enter flex items-center justify-between rounded border border-hairline bg-white px-4 py-3">
+          <div className="lex-card-enter lex-paper-surface flex items-center justify-between rounded border border-hairline px-4 py-3">
             <span className="font-mono text-xs uppercase leading-none tracking-widest text-muted">
               Tone
             </span>
@@ -449,7 +530,7 @@ export default function Editor({
           onMouseEnter={() => setShowBreakdown(true)}
           onMouseLeave={() => setShowBreakdown(false)}
         >
-          <div className="lex-card-enter flex h-full flex-col justify-between rounded border border-hairline bg-white p-6">
+          <div className="lex-card-enter lex-paper-surface flex h-full flex-col justify-between rounded border border-hairline p-6">
             <div className="flex flex-col">
               <div className="mb-4 flex items-center gap-1.5">
                 <span className="font-mono text-xs uppercase leading-none tracking-widest text-muted">
@@ -457,7 +538,7 @@ export default function Editor({
                 </span>
                 <span className="group relative inline-flex">
                   <Info size={13} weight="bold" className="-mt-px text-muted" />
-                  <span className="pointer-events-none absolute left-0 top-5 z-10 w-60 rounded-md border border-hairline bg-white p-3 font-sans text-[11px] leading-relaxed text-muted opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="lex-paper-surface pointer-events-none absolute left-0 top-5 z-10 w-60 rounded-md border border-hairline p-3 font-sans text-[11px] leading-relaxed text-muted opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100">
                     A readbility score from 0 to 100. It uses an error density
                     ratio, not a raw count: Clarity = 100 minus (active
                     suggestions divided by total word count, times 100, times a
@@ -529,7 +610,7 @@ export default function Editor({
               />
             </div>
           </div>
-          <div className="lex-card-enter flex h-full flex-col justify-between rounded border border-hairline bg-white p-6">
+          <div className="lex-card-enter lex-paper-surface flex h-full flex-col justify-between rounded border border-hairline p-6">
             <div className="flex flex-col">
               <div className="mb-2 flex items-center gap-1.5">
                 <span className="font-mono text-xs uppercase leading-none tracking-widest text-muted">
@@ -537,7 +618,7 @@ export default function Editor({
                 </span>
                 <span className="group relative inline-flex">
                   <Info size={13} weight="bold" className="-mt-px text-muted" />
-                  <span className="pointer-events-none absolute left-0 top-5 z-10 w-60 rounded-md border border-hairline bg-white p-3 font-sans text-[11px] leading-relaxed text-muted opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100">
+                  <span className="lex-paper-surface pointer-events-none absolute left-0 top-5 z-10 w-60 rounded-md border border-hairline p-3 font-sans text-[11px] leading-relaxed text-muted opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100">
                     Automatically detects the dominant tone of your text. It scans
                     for tone signals (formal transitions, pronouns, sentence
                     length) and scores alignment from 0 to 100. No server calls,
@@ -617,7 +698,7 @@ export default function Editor({
 
       <FormatToolbar editor={editor} onRequestLink={requestLink} onRequestMath={requestMath} />
 
-      <SelectionBubbleMenu editor={editor} />
+      <SelectionBubbleMenu editor={editor} onExpress={onExpress} onExpand={onExpand} />
 
       <div
         ref={surroundRef}
@@ -694,7 +775,7 @@ const LinkPopover = forwardRef(function LinkPopover(
     <div
       ref={ref}
       style={style}
-      className="lex-pop flex w-72 items-center gap-2 rounded-lg border border-hairline bg-white p-2 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
+      className="lex-pop lex-paper-surface flex w-72 items-center gap-2 rounded-lg border border-hairline p-2 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
     >
       <input
         ref={inputRef}
@@ -823,7 +904,7 @@ const MathPopover = forwardRef(function MathPopover({ data, onApply, onClose, on
     <div
       ref={ref}
       style={popoverStyle}
-      className="lex-pop w-80 rounded-lg border border-hairline bg-white p-2 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
+      className="lex-pop lex-paper-surface w-80 rounded-lg border border-hairline p-2 shadow-[0_2px_8px_rgba(0,0,0,0.04)]"
     >
       <input
         ref={inputRef}
