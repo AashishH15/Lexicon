@@ -6,6 +6,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
@@ -234,5 +236,32 @@ def test_active_package_download():
 
     gpu_manager.PACKAGE_STATUS["cuda"]["state"] = "ready"
     assert gpu_manager.active_package_download() is None
+
+
+def test_uninstall_package_rejects_unknown_or_traversal(tmp_path):
+    backends_dir = tmp_path / "backends"
+    backends_dir.mkdir()
+    outside_dir = tmp_path / "keep_me"
+    outside_dir.mkdir()
+    (outside_dir / "marker.txt").write_text("safe", encoding="utf-8")
+
+    with patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(backends_dir)}):
+        for bad_id in ("unknown", "../keep_me", "..\\keep_me", "cuda/sub"):
+            with pytest.raises(ValueError):
+                gpu_manager.uninstall_package(bad_id)
+
+    assert (outside_dir / "marker.txt").exists()
+
+
+def test_start_and_cancel_package_reject_unknown_id():
+    gpu_manager.PACKAGE_STATUS.clear()
+    with pytest.raises(ValueError):
+        gpu_manager.start_package_download_async("../evil")
+
+    with pytest.raises(ValueError):
+        gpu_manager.cancel_package_download("../evil")
+
+    assert "../evil" not in gpu_manager.PACKAGE_STATUS
+    assert "../evil" not in gpu_manager._CANCELLED_PACKAGES
 
 

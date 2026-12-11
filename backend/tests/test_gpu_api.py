@@ -100,3 +100,36 @@ def test_ai_status_includes_active_gpu_download(client):
         assert "active_gpu_download" in data
         assert data["active_gpu_download"] == download
 
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "/ai/gpu/packages/install",
+        "/ai/gpu/packages/cancel",
+        "/ai/gpu/packages/uninstall",
+        "/ai/gpu/packages/activate",
+    ],
+)
+def test_ai_gpu_packages_rejects_unknown_or_traversal(client, endpoint):
+    with (
+        patch("main.save_prefs") as mock_save,
+        patch("main.reload_bundled_engine") as mock_reload,
+    ):
+        resp = client.post(endpoint, json={"package": "../outside"})
+        assert resp.status_code == 400
+        assert resp.json() == {"error": "unknown_package"}
+        mock_save.assert_not_called()
+        mock_reload.assert_not_called()
+
+
+def test_ai_gpu_packages_activate_accepts_cpu(client):
+    with (
+        patch("gpu_manager.set_preferred_backend") as mock_pref,
+        patch("gpu_manager.configure_engine_library_path"),
+        patch("main.reload_bundled_engine"),
+    ):
+        resp = client.post("/ai/gpu/packages/activate", json={"package": "cpu"})
+        assert resp.status_code == 200
+        assert resp.json()["active_package"] == "cpu"
+        mock_pref.assert_called_once_with("cpu")
+

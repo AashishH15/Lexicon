@@ -506,31 +506,57 @@ def ai_gpu_packages_get():
     }
 
 
+_ALLOWED_ACTIVATE_BACKENDS = {
+    "cuda": "cuda",
+    "vulkan": "vulkan",
+    "cpu": "cpu",
+}
+
+
+def _resolve_gpu_package_id(package: str) -> str | None:
+    spec = gpu_manager.PACKAGE_REGISTRY.get(package)
+    if not spec:
+        return None
+    return str(spec["id"])
+
+
 @app.post("/ai/gpu/packages/install")
 def ai_gpu_packages_install(request: GpuPackageActionRequest):
     """Start asynchronous streaming download and installation of an accelerator pack."""
-    status = gpu_manager.start_package_download_async(request.package)
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    status = gpu_manager.start_package_download_async(package_id)
     return status
 
 
 @app.post("/ai/gpu/packages/cancel")
 def ai_gpu_packages_cancel(request: GpuPackageActionRequest):
     """Cancel in-flight download of an accelerator pack."""
-    return gpu_manager.cancel_package_download(request.package)
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    return gpu_manager.cancel_package_download(package_id)
 
 
 @app.post("/ai/gpu/packages/uninstall")
 def ai_gpu_packages_uninstall(request: GpuPackageActionRequest):
     """Remove installed accelerator pack and reload default engine."""
-    success = gpu_manager.uninstall_package(request.package)
+    package_id = _resolve_gpu_package_id(request.package)
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    success = gpu_manager.uninstall_package(package_id)
     reload_bundled_engine()
-    return {"success": success, "package": request.package}
+    return {"success": success, "package": package_id}
 
 
 @app.post("/ai/gpu/packages/activate")
 def ai_gpu_packages_activate(request: GpuPackageActionRequest):
     """Switch active runtime preference and reload bundled engine."""
-    gpu_manager.set_preferred_backend(request.package)
+    package_id = _ALLOWED_ACTIVATE_BACKENDS.get((request.package or "").lower())
+    if not package_id:
+        return JSONResponse(status_code=400, content={"error": "unknown_package"})
+    gpu_manager.set_preferred_backend(package_id)
     gpu_manager.configure_engine_library_path()
     current = load_prefs()
     save_prefs(
@@ -545,7 +571,7 @@ def ai_gpu_packages_activate(request: GpuPackageActionRequest):
         proofreading_language=current.get("proofreading_language", "en-US"),
     )
     reload_bundled_engine()
-    return {"success": True, "active_package": request.package}
+    return {"success": True, "active_package": package_id}
 
 
 class HardwareSettingsRequest(BaseModel):
