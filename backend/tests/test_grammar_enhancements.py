@@ -957,10 +957,22 @@ def test_space_before_punctuation_matches_single_and_repeated_spaces():
 
 
 def test_punctuation_match_is_linear_on_long_whitespace():
-    text = " " * 25000 + "Clean sentence."
-    start = time.monotonic()
-    matches = enhance_matches(text, [])
-    elapsed = time.monotonic() - start
+    for whitespace in (" ", "\t", " \t"):
+        text = whitespace * 25000 + "Clean sentence."
+        start = time.monotonic()
+        matches = enhance_matches(text, [])
+        elapsed = time.monotonic() - start
 
-    assert matches == []
-    assert elapsed < 0.25
+        assert matches == []
+        assert elapsed < 0.25
+
+
+def test_space_before_punctuation_handles_tabs_boundaries_and_adjacent_marks():
+    text = "  , word\n\t ; another \t ) [item ] ,."
+    assert _corrections(text, enhance_matches(text, [])) == [
+        ("  ,", ","),
+        ("\t ;", ";"),
+        (" \t )", ")"),
+        (" ]", "]"),
+        (" ,", ","),
+    ]

@@ -828,18 +828,19 @@ def _confusion_matches(text: str) -> list[dict]:
 def _punctuation_matches(text: str) -> list[dict]:
     candidates: list[dict] = []
 
-    for found in re.finditer(
-        r"(?<![ \t])(?P<word>[ \t]+[,.!?;:\)\]])",
-        text,
-    ):
-        original = found.group("word")
-        start, end = found.span("word")
+    for found in re.finditer(r"[,.!?;:\)\]]", text):
+        punct_index = found.start()
+        start = punct_index
+        while start > 0 and text[start - 1] in (" ", "\t"):
+            start -= 1
+        if start == punct_index:
+            continue
         candidates.append(
             _make_punctuation_match(
                 text,
                 start,
-                end,
-                original[-1],
+                found.end(),
+                found.group(0),
                 "Remove the space before this punctuation mark.",
             )
         )
