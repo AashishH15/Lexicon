@@ -116,6 +116,21 @@ describe("buildExportHtml", () => {
     expect(themed).toContain("counter-increment: lex-section");
     expect(plain).not.toContain("counter-increment: lex-section");
   });
+
+  it("escapes HTML breakouts in title and custom CSS while keeping CSS combinators", async () => {
+    const css = ".ProseMirror > p { color: navy; } </style><script>alert(1)</script>";
+    const html = await buildExportHtml(
+      "<p>Safe</p>",
+      css,
+      'Doc </title><script>alert(2)</script>'
+    );
+
+    expect(html).toContain(".ProseMirror > p { color: navy; }");
+    expect(html).not.toContain("</style><script>");
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).not.toContain("<script>alert(2)</script>");
+    expect(html).toContain("<title>Doc &lt;/title&gt;&lt;script&gt;alert(2)&lt;/script&gt;</title>");
+  });
 });
 
 describe("printExportHtml", () => {
@@ -244,5 +259,69 @@ describe("printExportHtml", () => {
     expect(print).toHaveBeenCalledTimes(1);
     expect(printedHtml).toContain('data-latex="E = mc^2"');
     expect(printedHtml).toContain("katex");
+  });
+
+  it("injects customCss via a style node without creating script elements in iframe", async () => {
+    const customCss = ".ProseMirror > p { color: navy; } </style><script>window.__xss=1</script>";
+    const printPromise = printExportHtml(
+      "<!doctype html><html><head></head><body><p>Doc</p></body></html>",
+      { customCss }
+    );
+    const frame = document.querySelector(
+      'iframe[title="Lexicon print document"]'
+    );
+    expect(frame.contentDocument.querySelector("script")).toBeNull();
+    const styles = Array.from(frame.contentDocument.querySelectorAll("style"));
+    expect(styles.some((el) => el.textContent.includes(".ProseMirror > p { color: navy; }"))).toBe(true);
+
+    const printWindow = frame.contentWindow;
+    printWindow.print = vi.fn(() => {
+      printWindow.dispatchEvent(new Event("afterprint"));
+    });
+    await printPromise;
+  });
+
+  it("neutralizes style breakouts in Windows native PDF customCss", async () => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    const originalInternals = window.__TAURI_INTERNALS__;
+    const hadOwnInternals = Object.prototype.hasOwnProperty.call(
+      window,
+      "__TAURI_INTERNALS__"
+    );
+    const originalUserAgent = window.navigator.userAgent;
+
+    Object.defineProperty(window, "__TAURI_INTERNALS__", {
+      configurable: true,
+      value: { invoke },
+    });
+    Object.defineProperty(window.navigator, "userAgent", {
+      configurable: true,
+      value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    });
+
+    try {
+      await printExportHtml(
+        "<!doctype html><html><head></head><body><main>PDF</main></body></html>",
+        { customCss: ".ProseMirror > p { color: navy; } </style><script>alert(1)</script>" }
+      );
+      const [{ html }] = [invoke.mock.calls[0][1]];
+      expect(html).toContain(".ProseMirror > p { color: navy; }");
+      expect(html).not.toContain("<script>");
+      const parsed = new DOMParser().parseFromString(html, "text/html");
+      expect(parsed.querySelector("script")).toBeNull();
+    } finally {
+      if (hadOwnInternals) {
+        Object.defineProperty(window, "__TAURI_INTERNALS__", {
+          configurable: true,
+          value: originalInternals,
+        });
+      } else {
+        delete window.__TAURI_INTERNALS__;
+      }
+      Object.defineProperty(window.navigator, "userAgent", {
+        configurable: true,
+        value: originalUserAgent,
+      });
+    }
   });
 });

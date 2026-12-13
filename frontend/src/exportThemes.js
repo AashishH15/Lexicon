@@ -215,6 +215,31 @@ export function getThemeById(id) {
   return EXPORT_THEMES.find((theme) => theme.id === id) || null;
 }
 
+function escapeHtmlText(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => {
+    if (ch === "&") return "&amp;";
+    if (ch === "<") return "&lt;";
+    if (ch === ">") return "&gt;";
+    if (ch === '"') return "&quot;";
+    return "&#39;";
+  });
+}
+
+function sanitizeCssText(css) {
+  // Replace `<` with its CSS hex escape so HTML tags such as `</style>`
+  // cannot close a `<style>` block while preserving CSS `>` combinators.
+  return String(css ?? "").replace(/</g, "\\3c ");
+}
+
+function appendCustomStyle(doc, customCss) {
+  const safeCss = sanitizeCssText(customCss);
+  const container = doc?.head || doc?.body || doc?.documentElement;
+  if (!safeCss.trim() || !container) return;
+  const style = doc.createElement("style");
+  style.textContent = safeCss;
+  container.appendChild(style);
+}
+
 // Wraps editor HTML in a standalone, styled document. The content wrapper
 // carries `.ProseMirror` so theme selectors apply unchanged. This document is
 // also used as the isolated print surface, so editor decorations and app UI
@@ -233,10 +258,10 @@ export async function buildExportHtml(html, css, title = "Document") {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${title}</title>
+<title>${escapeHtmlText(title)}</title>
 <style>
 ${BASE_EXPORT_CSS}
-${css}
+${sanitizeCssText(css)}
 ${katexCss}
 </style>
 </head>
@@ -382,10 +407,11 @@ function usesWindowsNativePdf() {
   );
 }
 
-async function prepareNativePdfHtml(html) {
+async function prepareNativePdfHtml(html, customCss = "") {
   if (typeof DOMParser !== "function") return html;
 
   const printDocument = new DOMParser().parseFromString(html, "text/html");
+  appendCustomStyle(printDocument, customCss);
   await renderPrintMath(printDocument);
   const doctype = printDocument.doctype
     ? `<!DOCTYPE ${printDocument.doctype.name}>`
@@ -396,13 +422,14 @@ async function prepareNativePdfHtml(html) {
 // Prints an isolated semantic document instead of the live application DOM.
 // An off-screen but renderable iframe avoids app chrome, editor decorations,
 // and popovers while keeping the source content as normal text nodes.
-export async function printExportHtml(html) {
+export async function printExportHtml(html, options = {}) {
+  const { customCss = "" } = options || {};
   if (typeof document === "undefined") {
     throw new Error("Print export requires a browser document.");
   }
 
   if (usesWindowsNativePdf()) {
-    const preparedHtml = await prepareNativePdfHtml(html);
+    const preparedHtml = await prepareNativePdfHtml(html, customCss);
     await invoke("native_pdf_export", { html: preparedHtml });
     return;
   }
@@ -426,6 +453,7 @@ export async function printExportHtml(html) {
   printDocument.open();
   printDocument.write(html);
   printDocument.close();
+  appendCustomStyle(printDocument, customCss);
 
   try {
     await waitForPrintResources(printDocument);
