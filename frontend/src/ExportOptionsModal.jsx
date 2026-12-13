@@ -85,7 +85,6 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
 
   const isPdf = mode === "pdf";
   const theme = getThemeById(themeId);
-  const css = [theme?.css, customCss].filter(Boolean).join("\n");
 
   async function handleExport() {
     if (!editor || busy) return;
@@ -93,9 +92,10 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
     setExportError("");
     try {
       if (isPdf) {
-        const html = await buildExportHtml(editor.getHTML(), css);
-        await printExportHtml(html);
+        const html = await buildExportHtml(editor.getHTML(), theme?.css || "");
+        await printExportHtml(html, customCss ? { customCss } : undefined);
       } else {
+        const css = [theme?.css, customCss].filter(Boolean).join("\n");
         const html = await buildExportHtml(editor.getHTML(), css);
         downloadBlob(html, "document.html", "text/html");
         onClose?.();
@@ -140,7 +140,10 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
         .trim();
 
       if (generated) {
-        setCustomCss((prev) => (prev ? `${prev}\n\n/* Lex Style: ${targetPrompt} */\n${generated}` : generated));
+        const safePromptLabel = targetPrompt.replace(/\*\//g, "* /").replace(/</g, "\\3c ");
+        setCustomCss((prev) =>
+          prev ? `${prev}\n\n/* Lex Style: ${safePromptLabel} */\n${generated}` : generated
+        );
         if (!userPromptOverride) setAiPrompt("");
       } else {
         setAiError("The model returned no CSS. Try again with thinking disabled.");

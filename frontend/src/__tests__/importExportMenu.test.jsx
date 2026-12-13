@@ -263,4 +263,37 @@ describe("ImportExportMenu — C46.5 structured dropdown", () => {
     const input = document.querySelector('input[type="file"]');
     expect(input.accept).toBe(".html,.htm,.txt,.md,.markdown,.docx");
   });
+
+  it("keeps custom CSS out of raw PDF print HTML and sanitizes exported HTML", async () => {
+    const payload = "</style><script>alert(1)</script>";
+    await renderMenu();
+    await openMenu();
+    await act(async () => {
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent.trim() === "Export as PDF…")
+        .click();
+    });
+
+    const textarea = document.querySelector("textarea");
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value"
+    ).set;
+    await act(async () => {
+      valueSetter.call(textarea, payload);
+      textarea.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent.trim() === "Print / Save as PDF")
+        .click();
+    });
+
+    await vi.waitFor(() => {
+      expect(printExportHtml).toHaveBeenCalledTimes(1);
+    });
+    expect(printExportHtml.mock.calls[0][0]).not.toContain(payload);
+    expect(printExportHtml.mock.calls[0][1]).toEqual({ customCss: payload });
+  });
 });
