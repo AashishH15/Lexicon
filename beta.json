@@ -1,6 +1,6 @@
 {
   "version": "0.11.0-beta.8",
-  "notes": "**Pre-release (beta)** \u2014 for beta testers only. Expect changes and possible rough edges; report issues on GitHub.\n\nAlign Windows WebView2 and Tauri crate versions in Cargo.toml",
+  "notes": "**Pre-release (beta)** \u2014 for beta testers only. Expect changes and possible rough edges; report issues on GitHub.\nRead the full changelog: https://github.com/AashishH15/Lexicon/blob/master/CHANGELOG.md\n\n### Changes Since v0.11.0-beta.7\n- **macOS Fixes (Apple Silicon & Intel):** Hardened bundled Java (JRE) path resolution and LanguageTool startup diagnostics, and fixed `llama_cpp` (`libllama.dylib`) RPATH bundling in the PyInstaller sidecar.\n- **Local AI & Downloads:** Added parallel chunk GGUF model downloads, a floating download progress dock, and improved GPU package tracking and VRAM handling.\n- **Security & Stability:** Implemented loopback bearer-token authentication (`/auth/handshake`), enforced GPU package allowlist validation, sanitized HTTP error responses, and resolved CodeQL/Dependabot alerts.\n- **Packaging & Builds:** Added Linux `.flatpak` bundle builds and aligned Windows WebView2/Tauri crate versions so Windows x86/x64/ARM64 installers compile cleanly.\n\nmacOS builds are unsigned. On first open, right-click the app and choose **Open**, or run:\n`xattr -dr com.apple.quarantine /Applications/Lexicon.app`",
   "pub_date": "2026-12-13T22:36:54.441375+00:00",
   "platforms": {
     "windows-x86_64": {
