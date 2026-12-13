@@ -9,7 +9,7 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset", "tray-icon"] }
+tauri = { version = "~2.13.1", features = ["protocol-asset", "tray-icon"] }
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
@@ -28,5 +28,5 @@ opt-level = "s"
 strip = true
 
 [target."cfg(windows)".dependencies]
-webview2-com = "0.38.2"
-windows = "0.61.3"
+webview2-com = "0.39.1"
+windows = "0.62.2"
