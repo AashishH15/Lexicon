@@ -1,31 +1,31 @@
 {
-  "version": "0.11.0-beta.7",
-  "notes": "**Pre-release (beta)** \u2014 for beta testers only. Expect changes and possible rough edges; report issues on GitHub.\n\nGPU management and backend restart functionality\n\n- Added JSON-based persistence for user-selected GPU backend preferences.\n- Implemented functions to check for NVIDIA GPU availability and ensure necessary CUDA dependencies are present.\n- Introduced a backend restart endpoint to facilitate clean runtime switching.\n- Updated frontend to handle backend restarts after GPU package activation or deactivation.\n- Improved error handling and user feedback during GPU runtime changes.",
-  "pub_date": "2026-09-23T02:40:02.163277+00:00",
+  "version": "0.11.0-beta.8",
+  "notes": "**Pre-release (beta)** \u2014 for beta testers only. Expect changes and possible rough edges; report issues on GitHub.\n\nAlign Windows WebView2 and Tauri crate versions in Cargo.toml",
+  "pub_date": "2026-12-13T22:36:54.441375+00:00",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0dLaW9RSGZDbEZPSjJmMVhEdlBqa2FkRUIwTjJadnE3ZVV4TlFaTi9icDM1K3VoQ1FyUGlxNGZDSWNYNE1QNGtrR2tLa1FLWit3SVVNYkxwcW8xVlFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMxMTU5CWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS43X3g2NC1zZXR1cC5leGUKc21WemdpSEVEQzBiYjhCT3FseTkvSDdrdFN1N2lsbmQvSHVYRzMzWHRtVmU3QVNTLzN2R0ZmSk5sR1VjREdoQWxpakdpYjVYemxIK2MzTXpacVdHQmc9PQo=",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/Lexicon_0.11.0-beta.7_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0lVamRPbUo2cWVXN1B0S3BRcmRWWjRaR2w5ZExuTHduMUVaQ1kzbHRxZWZZUHlOb3VwdWp3RG9SRC9oQ01KTVE5S3ZmNUVORWtxTUJhOWdPWkhQOGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjAwMDYyCWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS44X3g2NC1zZXR1cC5leGUKemJmOEVaUDE4RGR0ZHhrQklTczl6d2hSVjRqREZWMnVQaHpRcWVtUXpBVFVXOFROYnZLakVud0NRdXhJWkcyR3FpMjdQL3lJRktLSUtJVUQydk5VQlE9PQo=",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/Lexicon_0.11.0-beta.8_x64-setup.exe"
     },
     "windows-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0t4MzRsUnpDZDhQN1J5b2hwdk84anpMMGVJRmNCeHBqN2txMnNCN3EzR014MWlEeFI5a0xkN1FMSlRSK2NWSEJROGtOTmg2bjZ0OStRaXdjK0dwQVFJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMwODgxCWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS43X2FybTY0LXNldHVwLmV4ZQpWRXNRSGZmQnZTR2NsUUxuNm1vZzNZR2RFL0I5eGI3UG8wMHE5VEZYMjNsOFpCQXUvb2pHeWY1VVV6dUV6NkxjTi9JRStVbk9YcVBxQnFIYmNMVXBCUT09Cg==",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/Lexicon_0.11.0-beta.7_arm64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ01mN0JCNHJiQ3NRUE5GNjI1RGJWSFRXSHI1TTVRU2dPMXl5N1dEWHVva3ZNdHVHTEVwc1Y3Ukd3UlZvY0dkUnl0MDVESjQwUXJQNUpzeTVrM0xkbFFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTk5NTIyCWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS44X2FybTY0LXNldHVwLmV4ZQp6NUcrWklZOEpldlZBZ04vSmdiSVRFVWdMb1N0aGkxbUVqTmtYLzFQcFF3TXZhaDdJclBpQ05ma1BjcFY1T3QzQ2VYYXk3alJQYnhFUXpOdW81YnVDdz09Cg==",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/Lexicon_0.11.0-beta.8_arm64-setup.exe"
     },
     "windows-i686": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0hkb2cweHloVUM0cXpTTFlOWEFpd0FxeFZSM2dqcjBYT05GL0pZcTZrN3FXVzNyeHkvakFxd3dpSkZrT0hIK0JmQmhkMmlNZW50VXRjZGpmT2FnMndVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMwNzE4CWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS43X3g4Ni1zZXR1cC5leGUKRnhVTmtCUER1TDM5QnRFamkwYXNUZy92Skt4YVg2dDhWWlRSeVV2OGdkdGRjaEJobmx5L1hib2QweHBpRTAzbUhhWWJuaEhOdWxQbkhqaGVwVk9CRGc9PQo=",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/Lexicon_0.11.0-beta.7_x86-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0dNOVFIV1hDN1RHRTRubDlxaXgyMm0xMDduUnlaNjJEOXIvUHp2NlVMY2FiYmVoS2c1aHRCRC9iOFU2OFVnclJ2dGJzakoxdUl5UWd3cnhhYThvdkEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTk5NDI5CWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS44X3g4Ni1zZXR1cC5leGUKdjcwaiswbDdXUTlxVWt2RitOTFptQ3pLT0pYcjA1d0N4dWZJVi9qZVBWSWhTT1BIMHdmU2xpOXhOTHFTWlRmQlBXaElZeVJWOTQyUS8yMVBCNkNxQlE9PQo=",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/Lexicon_0.11.0-beta.8_x86-setup.exe"
     },
     "darwin-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ05YVWZYS1ZNclU0N0dldnVib1NUSXdjenJRb2lVcU5xdk5CQzdzK0NSSExQMkl6c05SM2QraXBFR0dEOGFtMnVKb0tZdWQwL0JvWVJseVJSL1hJUEFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMwOTM2CWZpbGU6TGV4aWNvbi5hcHAudGFyLmd6Ck5wLzZJeUlRODY1V0Zhd2VnVEJ3ODVpa281ZlQyRGhuWGxhc1VhclRPUyt4emdtRWF4WXFhejV1Z1JOZnpKYW5DajVxeURHYk9ZbHA2OW9VOWxSdkRBPT0K",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/lexicon-macos-x64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0hDeEsvN3BWNFlwSlN6OEl6dXpqWm52dHZKMUk0VjdUYnRnZmVLbXFvdkhQTmdiN3lUSEVnZk4yaW56YUxhLzJMZkZDZ2xsZlI4ZXEvOTdmYUw1Z3dVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjAwODAxCWZpbGU6TGV4aWNvbi5hcHAudGFyLmd6CndnMUpjRUc3MFFxNGJrdEs5Qkk1OU1Md2d1dlNFTDVpanBzcXZGOFE4ZFBiM0JIUWRKb1RvdmFTWG9TL09Sb2RVdi9MYlZxYVVPbkc2WjEzZWNLV0R3PT0K",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/lexicon-macos-x64.app.tar.gz"
     },
     "darwin-aarch64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0p1MHBRTUdWL2Z4UVZtZE5LRTI0ZGFGeUpkT1hnNWtONkY0VUdHRkJjK1Y2ekpEMERIVVZVWTRQM3pRZHduVmJ5ZVBxV3lIekU1ekkvellrcGNwNFFBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMwNDExCWZpbGU6TGV4aWNvbi5hcHAudGFyLmd6Cnk2MUpLM1A5MFQrcGdiV1ZiQ25CRnlsb2RmSmdyaUxNejVLb1dlL0lCaEJiMlpldEJKVVhxYXpLSTZmdEF3U2MrYnBUZDdVdzVnR0NhYllMeG9PREJ3PT0K",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/lexicon-macos-arm64.app.tar.gz"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0ZWWmpPZTM0STBIUUNDcVhsM0p1US9ZMFVSeGZIdi9YZGVyc3dpb1o0WlFxUUFTQmNDeFlybGRqYnZWaERnSDlhN3g2VGhSQXcraVM1THRydlRXMndjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTk5MzMxCWZpbGU6TGV4aWNvbi5hcHAudGFyLmd6CnVrQXZ3RXhwMjR1TUhKa0hGWTVjUkNjUkVzRWJXUS9iYmp2bXMrcnVrVGFDemw3WW83dWFMMmtvem9oN1ZvU2J5dU51ZWZsZUdGY0hHRUlMWnRQaERRPT0K",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/lexicon-macos-arm64.app.tar.gz"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0EweC9FMjRmamtDeFNSQ0YyRmE0bTY2bzhENVFETG91UEdSTzZwbjI2dmdwNkoreFBBWVQraXBKZE92SHZJS1Z1a2dRckl4elRpZ1hvdkZvVkVJS2c0PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzkwMTMwMzUxCWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS43X2FtZDY0LmRlYgpRYTlYTzliTlFaYjZlS29pODdKbXd0WEFPUDFucUlKcXA4SldTZGlEUmtCcm5ycnF4bUh0Q1piNHU5S2YwcjBBdDFIdVJoSmtmdzh1TDUzZUJUSWZBZz09Cg==",
-      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.7/Lexicon_0.11.0-beta.7_amd64.deb"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRZzFWbHZabk9JZ0VwSEE1aEZ4bnRDUm9xTW5vZVY5T3U0WVNhN2pXNTA4dDlpNW45cjgzeWt3WElHUDN1WklPcE4xbmlmSEs0bGlRSkRNUmw5UUlUL2xVb29tYnFMY1FRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MTk5MDE2CWZpbGU6TGV4aWNvbl8wLjExLjAtYmV0YS44X2FtZDY0LmRlYgpwRTdwYkxGODhCV0J6ZW9ZYmFBcERwTzUxdG9ONkU3c2VPbjdSeHJPM2lyRXJXSWpzS0RiTjJKM21heFVjS1pHZjY4UXdEZkpBL3pBei9qZWRCT0VCdz09Cg==",
+      "url": "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.8/Lexicon_0.11.0-beta.8_amd64.deb"
     }
   }
 }
