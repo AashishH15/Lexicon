@@ -808,10 +808,23 @@ def test_strip_think_is_linear_on_repeated_open_tags():
     assert elapsed < 0.25
 
 
-def _patch_bundled_loader(monkeypatch, factory):
-    """Stub disk prefs and model lookup so _ensure_loaded exercises real caching."""
-    import llama_cpp
+def _install_fake_llama_cpp(monkeypatch, *, set_abort=None, llama_factory=None):
+    """Register a stub llama_cpp module so tests do not require native wheels."""
+    import ctypes
+    from types import SimpleNamespace
 
+    fake_mod = SimpleNamespace(
+        ggml_abort_callback=ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p),
+        llama_set_abort_callback=set_abort or (lambda *_args: None),
+        Llama=llama_factory,
+    )
+    monkeypatch.setitem(sys.modules, "llama_cpp", fake_mod)
+    return fake_mod
+
+
+def _patch_bundled_loader(monkeypatch, factory, *, set_abort=None):
+    """Stub disk prefs, model lookup, and llama_cpp so _ensure_loaded exercises real caching."""
+    _install_fake_llama_cpp(monkeypatch, set_abort=set_abort, llama_factory=factory)
     monkeypatch.setattr(inference, "is_model_file_available", lambda _key: True)
     monkeypatch.setattr(inference, "model_path", lambda _key: "fake-model.gguf")
     monkeypatch.setattr(
@@ -824,7 +837,6 @@ def _patch_bundled_loader(monkeypatch, factory):
             "limit_vram_offload": False,
         },
     )
-    monkeypatch.setattr(llama_cpp, "Llama", factory)
 
 
 def test_bundled_complete_resets_abort_callback_after_cancel_and_keeps_noop_alive(monkeypatch):
@@ -833,8 +845,6 @@ def test_bundled_complete_resets_abort_callback_after_cancel_and_keeps_noop_aliv
     import gc
     import weakref
 
-    import llama_cpp
-
     inference.unload_active_backend()
     fake_ctx = ctypes.c_void_p(0xCAFEBABE)
     callback_calls = []
@@ -842,7 +852,7 @@ def test_bundled_complete_resets_abort_callback_after_cancel_and_keeps_noop_aliv
     def capture_set_abort(ctx, cb, _data):
         callback_calls.append((ctx, cb, weakref.ref(cb)))
 
-    monkeypatch.setattr(llama_cpp, "llama_set_abort_callback", capture_set_abort)
+    _install_fake_llama_cpp(monkeypatch, set_abort=capture_set_abort)
 
     event = threading.Event()
 
@@ -876,15 +886,13 @@ def test_bundled_complete_keeps_noop_abort_alive_after_success(monkeypatch):
     import gc
     import weakref
 
-    import llama_cpp
-
     inference.unload_active_backend()
     callback_calls = []
 
-    def capture_set_abort(ctx, cb, _data):
+    def capture_set_abort(_ctx, cb, _data):
         callback_calls.append(weakref.ref(cb))
 
-    monkeypatch.setattr(llama_cpp, "llama_set_abort_callback", capture_set_abort)
+    _install_fake_llama_cpp(monkeypatch, set_abort=capture_set_abort)
 
     class OkSession:
         ctx = ctypes.c_void_p(0xCAFEBABE)
@@ -938,16 +946,8 @@ def test_bundled_complete_evicts_broken_session_after_retry_failure(monkeypatch)
     """Even when retry also fails, the broken session must not stay cached for future calls."""
     import ctypes
 
-    import llama_cpp
-
     inference.unload_active_backend()
     abort_calls = []
-    monkeypatch.setattr(
-        llama_cpp,
-        "llama_set_abort_callback",
-        lambda ctx, cb, _d: abort_calls.append((ctx.value, cb)),
-    )
-
     created = []
 
     class FlakyTwoLoadLlama:
@@ -965,7 +965,11 @@ def test_bundled_complete_evicts_broken_session_after_retry_failure(monkeypatch)
                 raise OSError(f"broken-{self.session_id}")
             return {"choices": [{"message": {"content": "healthy-3"}}]}
 
-    _patch_bundled_loader(monkeypatch, lambda **kw: FlakyTwoLoadLlama(**kw))
+    _patch_bundled_loader(
+        monkeypatch,
+        lambda **kw: FlakyTwoLoadLlama(**kw),
+        set_abort=lambda ctx, cb, _d: abort_calls.append((ctx.value, cb)),
+    )
 
     with pytest.raises(InferenceUnavailable):
         inference.BundledBackend(model_key="2b").complete("Rewrite", "First")
