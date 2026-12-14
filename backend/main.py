@@ -130,15 +130,6 @@ def _cors_origins() -> list[str]:
     )
 
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins(),
-    allow_origin_regex=EXTENSION_ORIGIN_REGEX,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-
 @app.middleware("http")
 async def authenticate_request(request: Request, call_next):
     """Verify that requests to protected endpoints include a valid bearer token.
@@ -164,6 +155,17 @@ async def authenticate_request(request: Request, call_next):
         )
 
     return await call_next(request)
+
+
+# Register CORS after authentication so FastAPI executes it outermost.
+# This ensures 401 responses carry Access-Control-Allow-Origin for trusted origins.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins(),
+    allow_origin_regex=EXTENSION_ORIGIN_REGEX,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.post("/auth/handshake")
