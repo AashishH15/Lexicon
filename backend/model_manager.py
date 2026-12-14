@@ -432,37 +432,42 @@ def delete_model(model_key: str) -> None:
     """Remove downloaded GGUFs for this tier from disk (user switched models / freed space)."""
     if model_key not in MODELS:
         raise ValueError(f"Unknown model key {model_key!r}. Known: {sorted(MODELS)}")
-    primary = primary_model_path(model_key)
-    legacy = legacy_model_path(model_key)
-    failures = []
-    candidates = [primary, legacy, f"{primary}.tmp"]
-    for i in range(16):
-        candidates.append(f"{primary}.part_{i}")
-    for path in candidates:
-        if path and os.path.exists(path):
-            try:
-                os.remove(path)
-            except OSError:
-                time.sleep(0.15)
+    # Stop any in-flight download before waiting on the per-model lock.
+    cancel_download(model_key)
+    with _DOWNLOAD_LOCKS[model_key]:
+        primary = primary_model_path(model_key)
+        legacy = legacy_model_path(model_key)
+        failures = []
+        candidates = [primary, legacy, f"{primary}.tmp"]
+        for i in range(16):
+            candidates.append(f"{primary}.part_{i}")
+        for path in candidates:
+            if path and os.path.exists(path):
                 try:
                     os.remove(path)
-                except OSError as exc:
-                    failures.append(f"{path}: {exc}")
-    if failures:
-        message = "Could not delete model file(s): " + "; ".join(failures)
+                except OSError:
+                    time.sleep(0.15)
+                    try:
+                        os.remove(path)
+                    except OSError as exc:
+                        failures.append(f"{path}: {exc}")
+        with _CANCEL_LOCK:
+            _CANCELLED_KEYS.discard(model_key)
+        if failures:
+            message = "Could not delete model file(s): " + "; ".join(failures)
+            MODEL_STATUS[model_key] = {
+                "state": "error",
+                "bytes_done": 0,
+                "bytes_total": 0,
+                "error": "Could not delete model file(s).",
+            }
+            raise OSError(message)
         MODEL_STATUS[model_key] = {
-            "state": "error",
+            "state": "idle",
             "bytes_done": 0,
             "bytes_total": 0,
-            "error": "Could not delete model file(s).",
+            "error": None,
         }
-        raise OSError(message)
-    MODEL_STATUS[model_key] = {
-        "state": "idle",
-        "bytes_done": 0,
-        "bytes_total": 0,
-        "error": None,
-    }
 
 
 def download_model(model_key: str = DEFAULT_MODEL_KEY) -> dict:
@@ -665,83 +670,99 @@ def _parallel_chunk_download(
     _update_progress(model_key, already, total_size)
     progress_lock = threading.Lock()
     range_rejected = threading.Event()
+    abort_event = threading.Event()
+
+    def _stop_requested() -> bool:
+        return _is_cancelled(model_key) or range_rejected.is_set() or abort_event.is_set()
 
     def _worker(part_index: int, start: int, end: int, expected_len: int, part_path: str) -> None:
         max_retries = 3
-        for attempt in range(max_retries):
-            if _is_cancelled(model_key) or range_rejected.is_set():
-                return
-            if os.path.exists(part_path):
-                cur_size = os.path.getsize(part_path)
-            else:
-                cur_size = 0
-            if cur_size > expected_len:
-                try:
-                    os.remove(part_path)
-                except OSError as exc:
-                    raise RuntimeError(
-                        f"Could not replace oversized part file: {exc}"
-                    ) from exc
-                cur_size = 0
-            if cur_size >= expected_len:
-                with progress_lock:
-                    downloaded_bytes[part_index] = expected_len
-                    _update_progress(model_key, sum(downloaded_bytes), total_size)
-                return
-
-            part_offset = start + cur_size
-            headers = {"Range": f"bytes={part_offset}-{end}"}
-            mode = "ab" if cur_size > 0 else "wb"
-            try:
-                with requests.get(url, headers=headers, stream=True, timeout=30) as resp:
-                    # A status other than 206 is the whole file.
-                    # The part file must not store it.
-                    if resp.status_code != 206:
-                        range_rejected.set()
-                        return
-                    with open(part_path, mode) as fh:
-                        for chunk in resp.iter_content(chunk_size=1 << 20):
-                            if _is_cancelled(model_key) or range_rejected.is_set():
-                                return
-                            if not chunk:
-                                continue
-                            room = expected_len - cur_size
-                            if room <= 0:
-                                break
-                            if len(chunk) > room:
-                                chunk = chunk[:room]
-                            fh.write(chunk)
-                            cur_size += len(chunk)
-                            with progress_lock:
-                                downloaded_bytes[part_index] = cur_size
-                                _update_progress(model_key, sum(downloaded_bytes), total_size)
-            except requests.RequestException as exc:
-                if _is_cancelled(model_key) or range_rejected.is_set():
+        try:
+            for attempt in range(max_retries):
+                if _stop_requested():
                     return
-                if attempt == max_retries - 1:
-                    raise RuntimeError(f"Part {part_index} download failed: {exc}") from exc
-                time.sleep(0.5 * (attempt + 1))
-                continue
-            if _is_cancelled(model_key) or range_rejected.is_set():
-                return
-            if cur_size >= expected_len:
-                return
-        final_size = os.path.getsize(part_path) if os.path.exists(part_path) else 0
-        raise RuntimeError(
-            f"Part {part_index} download incomplete: {final_size} of {expected_len} bytes"
-        )
+                if os.path.exists(part_path):
+                    cur_size = os.path.getsize(part_path)
+                else:
+                    cur_size = 0
+                if cur_size > expected_len:
+                    try:
+                        os.remove(part_path)
+                    except OSError as exc:
+                        raise RuntimeError(
+                            f"Could not replace oversized part file: {exc}"
+                        ) from exc
+                    cur_size = 0
+                if cur_size >= expected_len:
+                    with progress_lock:
+                        downloaded_bytes[part_index] = expected_len
+                        _update_progress(model_key, sum(downloaded_bytes), total_size)
+                    return
+
+                part_offset = start + cur_size
+                headers = {"Range": f"bytes={part_offset}-{end}"}
+                mode = "ab" if cur_size > 0 else "wb"
+                try:
+                    with requests.get(url, headers=headers, stream=True, timeout=30) as resp:
+                        # A status other than 206 is the whole file.
+                        # The part file must not store it.
+                        if resp.status_code != 206:
+                            range_rejected.set()
+                            return
+                        with open(part_path, mode) as fh:
+                            for chunk in resp.iter_content(chunk_size=1 << 20):
+                                if _stop_requested():
+                                    return
+                                if not chunk:
+                                    continue
+                                room = expected_len - cur_size
+                                if room <= 0:
+                                    break
+                                if len(chunk) > room:
+                                    chunk = chunk[:room]
+                                fh.write(chunk)
+                                cur_size += len(chunk)
+                                with progress_lock:
+                                    downloaded_bytes[part_index] = cur_size
+                                    _update_progress(model_key, sum(downloaded_bytes), total_size)
+                except requests.RequestException as exc:
+                    if _stop_requested():
+                        return
+                    if attempt == max_retries - 1:
+                        raise RuntimeError(f"Part {part_index} download failed: {exc}") from exc
+                    if abort_event.wait(timeout=0.5 * (attempt + 1)):
+                        return
+                    continue
+                if _stop_requested():
+                    return
+                if cur_size >= expected_len:
+                    return
+            final_size = os.path.getsize(part_path) if os.path.exists(part_path) else 0
+            raise RuntimeError(
+                f"Part {part_index} download incomplete: {final_size} of {expected_len} bytes"
+            )
+        except Exception:
+            abort_event.set()
+            raise
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as executor:
         futures = [
             executor.submit(_worker, i, start, end, expected_len, part_path)
             for i, start, end, expected_len, part_path in parts
         ]
-        for future in concurrent.futures.as_completed(futures):
-            if _is_cancelled(model_key):
-                for pending in futures:
-                    pending.cancel()
-                break
-            future.result()
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                if _is_cancelled(model_key):
+                    abort_event.set()
+                    for pending in futures:
+                        pending.cancel()
+                    break
+                future.result()
+        except Exception:
+            abort_event.set()
+            for pending in futures:
+                pending.cancel()
+            raise
 
     if _is_cancelled(model_key):
         with _CANCEL_LOCK:
