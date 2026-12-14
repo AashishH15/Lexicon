@@ -272,19 +272,28 @@ def verify_model_runs(model_key: str = DEFAULT_MODEL_KEY) -> bool:
     # Check execution via llama_cpp
     try:
         from llama_cpp import Llama
-        llm = Llama(model_path=path, n_ctx=512, verbose=False)
-        output = llm("Hello", max_tokens=1)
-        del llm
-        import gc
-        gc.collect()
-        return bool(output and "choices" in output and len(output["choices"]) > 0)
     except ImportError:
         # If llama_cpp is not installed, header and size checks suffice
         return True
+
+    # Import lazily to avoid circular import with inference.
+    # Unload the resident backend before loading a temporary Llama instance.
+    from inference import unload_active_backend
+
+    unload_active_backend()
+
+    import gc
+
+    llm = None
+    try:
+        llm = Llama(model_path=path, n_ctx=512, verbose=False)
+        output = llm("Hello", max_tokens=1)
+        return bool(output and "choices" in output and len(output["choices"]) > 0)
     except Exception:
-        import gc
-        gc.collect()
         return False
+    finally:
+        llm = None
+        gc.collect()
 
 
 def cleanup_legacy_model(model_key: str, *, primary_verified: bool = False) -> dict:

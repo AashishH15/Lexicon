@@ -294,3 +294,89 @@ def test_model_verify_endpoint(tmp_path):
         resp = client.post("/model/verify", json={"model_key": "2b"})
         assert resp.status_code == 200
         assert resp.json() == {"verified": True, "model_key": "2b"}
+
+
+def test_verify_model_runs_unloads_resident_backend_before_loading_llama(tmp_path):
+    import inference
+
+    primary_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
+    with open(primary_file, "wb") as f:
+        f.write(b"GGUF")
+        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+
+    active_sessions = []
+    peak_live = 0
+
+    class TrackedLlama:
+        def __init__(self, **_kwargs):
+            nonlocal peak_live
+            self.alive = True
+            active_sessions.append(self)
+            peak_live = max(peak_live, sum(1 for s in active_sessions if s.alive))
+
+        def __call__(self, *_args, **_kwargs):
+            return {"choices": [{"text": "Hello"}]}
+
+        def __del__(self):
+            self.alive = False
+
+    class ResidentBackend:
+        def __init__(self):
+            self.llm = TrackedLlama()
+
+        def unload(self):
+            self.llm.alive = False
+            self.llm = None
+
+    inference.unload_active_backend()
+    resident_backend = ResidentBackend()
+    inference._backend = resident_backend
+    inference._CACHED_BUNDLED_LLM.update(
+        {
+            "key": "2b",
+            "path": "old.gguf",
+            "device": "gpu",
+            "limit_vram": True,
+            "llm": resident_backend.llm,
+        }
+    )
+
+    with (
+        patch("model_manager.models_dir", return_value=str(tmp_path)),
+        patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=TrackedLlama)}),
+    ):
+        assert verify_model_runs("2b") is True
+
+    assert inference._CACHED_BUNDLED_LLM["llm"] is None
+    assert inference._backend is None
+    assert peak_live == 1
+    inference.unload_active_backend()
+
+
+def test_verify_model_runs_preserves_resident_model_on_bad_header_or_no_llama(tmp_path):
+    import inference
+
+    bad_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
+    with open(bad_file, "wb") as f:
+        f.write(b"BAD!")
+        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+
+    inference.unload_active_backend()
+    sentinel = object()
+    inference._CACHED_BUNDLED_LLM["llm"] = sentinel
+
+    with patch("model_manager.models_dir", return_value=str(tmp_path)):
+        assert verify_model_runs("2b") is False
+    assert inference._CACHED_BUNDLED_LLM["llm"] is sentinel
+
+    with open(bad_file, "r+b") as f:
+        f.seek(0)
+        f.write(b"GGUF")
+
+    with (
+        patch("model_manager.models_dir", return_value=str(tmp_path)),
+        patch.dict("sys.modules", {"llama_cpp": None}),
+    ):
+        assert verify_model_runs("2b") is True
+    assert inference._CACHED_BUNDLED_LLM["llm"] is sentinel
+    inference.unload_active_backend()
