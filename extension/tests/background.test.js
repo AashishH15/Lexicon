@@ -1018,9 +1018,9 @@ test("concurrent settings toggles and dictionary mutations preserve all updates"
     ]);
 
     assert.equal(storedSettings.paused, true);
-    assert.ok(storedSettings.disabledSites.includes("example.com"));
+    assert.deepEqual(storedSettings.disabledSites, ["example.com"]);
     assert.equal(storedSettings.deepAutoRun, true);
-    assert.ok(storedSettings.userDictionary.includes("LexiconWord"));
+    assert.deepEqual(storedSettings.userDictionary, ["LexiconWord"]);
   } finally {
     globalThis.browser.storage.local.get = previousGet;
     globalThis.browser.storage.local.set = previousSet;
