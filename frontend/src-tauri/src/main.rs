@@ -6,7 +6,7 @@ use serde::Serialize;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 #[cfg(target_os = "windows")]
 use std::sync::{
@@ -36,6 +36,66 @@ struct BackendState {
     tier2_offloaded: Mutex<bool>,
     lifecycle: Mutex<()>,
     auth_token: Mutex<String>,
+}
+
+impl BackendState {
+    fn new() -> Self {
+        Self {
+            child: Mutex::new(None),
+            last_activity: Mutex::new(Instant::now()),
+            tier1_offloaded: Mutex::new(false),
+            tier2_offloaded: Mutex::new(false),
+            lifecycle: Mutex::new(()),
+            auth_token: Mutex::new(String::new()),
+        }
+    }
+
+    fn clear_auth_token(&self) {
+        if let Ok(mut auth_lock) = self.auth_token.lock() {
+            auth_lock.clear();
+        }
+    }
+
+    fn effective_auth_token_at(&self, token_path: Option<&Path>) -> Option<String> {
+        let cached = self
+            .auth_token
+            .lock()
+            .ok()
+            .map(|t| t.clone())
+            .filter(|t| !t.is_empty());
+        cached.or_else(|| read_auth_token_from_path(token_path))
+    }
+
+    fn resolve_auth_token_at(
+        &self,
+        token_path: Option<&Path>,
+        refresh: bool,
+    ) -> Result<String, String> {
+        {
+            let auth_lock = self
+                .auth_token
+                .lock()
+                .map_err(|_| "backend auth lock is unavailable".to_string())?;
+            if !refresh && !auth_lock.is_empty() {
+                return Ok(auth_lock.clone());
+            }
+        }
+
+        if let Some(token) = read_auth_token_from_path(token_path) {
+            let mut auth_lock = self
+                .auth_token
+                .lock()
+                .map_err(|_| "backend auth lock is unavailable".to_string())?;
+            *auth_lock = token.clone();
+            return Ok(token);
+        }
+
+        if refresh {
+            self.clear_auth_token();
+        }
+
+        Err("auth token is not available".to_string())
+    }
 }
 
 const BACKEND_PORT: u16 = 18000;
@@ -91,9 +151,18 @@ fn resolve_auth_token_path() -> Option<PathBuf> {
     None
 }
 
-fn read_auth_token_from_disk() -> Option<String> {
-    let path = resolve_auth_token_path()?;
-    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+fn read_auth_token_from_path(path: Option<&Path>) -> Option<String> {
+    let path = path?;
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn remove_auth_token_at(path: Option<&Path>) {
+    if let Some(path) = path {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 fn post_backend_endpoint(endpoint: &str, token: Option<&str>) -> bool {
@@ -345,6 +414,9 @@ fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, Strin
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    // Remove any leftover token file from a crashed run before wait_for_backend runs.
+    remove_auth_token_at(resolve_auth_token_path().as_deref());
+
     let mut child = cmd
         .spawn()
         .map_err(|error| format!("failed to spawn backend: {error}"))?;
@@ -487,17 +559,15 @@ fn stop_backend(app_handle: &tauri::AppHandle) {
         };
         if let Ok(mut child_lock) = state.child.lock() {
             if let Some(mut process) = child_lock.take() {
-                let token = state
-                    .auth_token
-                    .lock()
-                    .ok()
-                    .map(|t| t.clone())
-                    .or_else(read_auth_token_from_disk);
+                let disk_path = resolve_auth_token_path();
+                let token = state.effective_auth_token_at(disk_path.as_deref());
                 if request_backend_shutdown(token.as_deref()) {
                     let _ = wait_for_child_exit(&mut process.child, BACKEND_SHUTDOWN_WAIT);
                 }
                 terminate_backend_tree(&mut process);
+                remove_auth_token_at(disk_path.as_deref());
             }
+            state.clear_auth_token();
         }
     }
 }
@@ -555,6 +625,7 @@ fn ensure_backend(
         if let Some(mut old_process) = child.take() {
             terminate_backend_tree(&mut old_process);
         }
+        state.clear_auth_token();
         *child = Some(start_backend(&app_handle)?);
 
         if let Ok(mut t1) = state.tier1_offloaded.lock() {
@@ -585,27 +656,13 @@ fn restart_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn get_auth_token(app_handle: tauri::AppHandle) -> Result<String, String> {
+fn get_auth_token(
+    app_handle: tauri::AppHandle,
+    refresh: Option<bool>,
+) -> Result<String, String> {
     let state = app_handle.state::<BackendState>();
-    let auth_lock = state
-        .auth_token
-        .lock()
-        .map_err(|_| "backend auth lock is unavailable".to_string())?;
-
-    if !auth_lock.is_empty() {
-        return Ok(auth_lock.clone());
-    }
-
-    drop(auth_lock);
-
-    if let Some(token) = read_auth_token_from_disk() {
-        if let Ok(mut auth_lock) = state.auth_token.lock() {
-            *auth_lock = token.clone();
-        }
-        return Ok(token);
-    }
-
-    Err("auth token is not available".to_string())
+    let disk_path = resolve_auth_token_path();
+    state.resolve_auth_token_at(disk_path.as_deref(), refresh.unwrap_or(false))
 }
 
 #[cfg(target_os = "windows")]
@@ -1077,12 +1134,8 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
         };
         let elapsed = last_activity.elapsed();
 
-        let token = state
-            .auth_token
-            .lock()
-            .ok()
-            .map(|t| t.clone())
-            .or_else(read_auth_token_from_disk);
+        let disk_path = resolve_auth_token_path();
+        let token = state.effective_auth_token_at(disk_path.as_deref());
 
         if elapsed >= Duration::from_secs(TIER2_LT_IDLE_SECS) {
             if let Ok(mut t2) = state.tier2_offloaded.lock() {
@@ -1159,14 +1212,7 @@ fn main() {
                 }
             }
 
-            app.manage(BackendState {
-                child: Mutex::new(None),
-                last_activity: Mutex::new(Instant::now()),
-                tier1_offloaded: Mutex::new(false),
-                tier2_offloaded: Mutex::new(false),
-                lifecycle: Mutex::new(()),
-                auth_token: Mutex::new(String::new()),
-            });
+            app.manage(BackendState::new());
             app.manage(PendingUpdate(Mutex::new(None)));
             app.manage(NativePdfState(Mutex::new(None)));
             let handle_clone = app.handle().clone();
@@ -1378,6 +1424,67 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
 
         assert_eq!(resolve_bundled_java_home(&root), "");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_backend_state_clears_and_refreshes_token_across_restarts() {
+        let root = env::temp_dir().join(format!("lexicon-auth-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let token_path = root.join("auth_token");
+
+        std::fs::write(&token_path, "token-session-1\n").unwrap();
+        let state = BackendState::new();
+        assert_eq!(
+            state
+                .resolve_auth_token_at(Some(&token_path), false)
+                .unwrap(),
+            "token-session-1"
+        );
+
+        // Clearing cached auth state forces next lookup to read the new disk token.
+        std::fs::write(&token_path, "token-session-2\n").unwrap();
+        state.clear_auth_token();
+        assert_eq!(
+            state
+                .resolve_auth_token_at(Some(&token_path), false)
+                .unwrap(),
+            "token-session-2"
+        );
+
+        // Explicit refresh bypasses an uninvalidated cached token.
+        std::fs::write(&token_path, "token-session-3\n").unwrap();
+        assert_eq!(
+            state
+                .resolve_auth_token_at(Some(&token_path), true)
+                .unwrap(),
+            "token-session-3"
+        );
+
+        // Missing token file during refresh clears stale cache instead of returning it.
+        remove_auth_token_at(Some(&token_path));
+        assert!(!token_path.exists());
+        assert!(state.resolve_auth_token_at(Some(&token_path), true).is_err());
+        assert!(state.auth_token.lock().unwrap().is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn test_effective_auth_token_falls_back_to_disk_when_cache_empty() {
+        let root = env::temp_dir().join(format!("lexicon-auth-fallback-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let token_path = root.join("auth_token");
+        std::fs::write(&token_path, "disk-token-before-ipc").unwrap();
+
+        let state = BackendState::new();
+        assert_eq!(
+            state.effective_auth_token_at(Some(&token_path)).as_deref(),
+            Some("disk-token-before-ipc")
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }
