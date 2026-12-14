@@ -985,3 +985,93 @@ test("Structure tools transform with correct low temperatures", async () => {
     globalThis.fetch = previousFetch;
   }
 });
+
+test("concurrent settings toggles and dictionary mutations preserve all updates", async () => {
+  const previousGet = globalThis.browser.storage.local.get;
+  const previousSet = globalThis.browser.storage.local.set;
+  const delay = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  storedSettings = {
+    paused: false,
+    deepAutoRun: false,
+    disabledSites: [],
+    userDictionary: [],
+  };
+  globalThis.browser.storage.local.get = async (key) => {
+    await delay();
+    return previousGet(key);
+  };
+  globalThis.browser.storage.local.set = async (value) => {
+    await delay();
+    return previousSet(value);
+  };
+
+  try {
+    await Promise.all([
+      messageHandler({ type: "lexicon:set-paused", paused: true }, {}),
+      messageHandler(
+        { type: "lexicon:set-site-disabled", site: "example.com", disabled: true },
+        {},
+      ),
+      messageHandler({ type: "lexicon:set-deep-auto-run", enabled: true }, {}),
+      messageHandler({ type: "lexicon:add-to-dictionary", word: "LexiconWord" }, {}),
+    ]);
+
+    assert.equal(storedSettings.paused, true);
+    assert.deepEqual(storedSettings.disabledSites, ["example.com"]);
+    assert.equal(storedSettings.deepAutoRun, true);
+    assert.deepEqual(storedSettings.userDictionary, ["LexiconWord"]);
+  } finally {
+    globalThis.browser.storage.local.get = previousGet;
+    globalThis.browser.storage.local.set = previousSet;
+  }
+});
+
+test("set-paused running concurrently with sync-dictionary still syncs and keeps pause", async () => {
+  const previousGet = globalThis.browser.storage.local.get;
+  const previousSet = globalThis.browser.storage.local.set;
+  const previousFetch = globalThis.fetch;
+  const delay = () => new Promise((resolve) => setTimeout(resolve, 10));
+
+  storedSettings = {
+    paused: false,
+    deepAutoRun: false,
+    disabledSites: [],
+    userDictionary: [],
+    dictionaryMigrated: true,
+    dictionaryRevision: 0,
+  };
+  globalThis.browser.storage.local.get = async (key) => {
+    await delay();
+    return previousGet(key);
+  };
+  globalThis.browser.storage.local.set = async (value) => {
+    await delay();
+    return previousSet(value);
+  };
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/extension/ping") {
+      return { ok: true, async json() { return { ok: true, app: "lexicon" }; } };
+    }
+    if (path === "/dictionary") {
+      return { ok: true, async json() { return { ok: true, words: ["SyncedWord"], revision: 2 }; } };
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+
+  try {
+    const [pauseRes, syncRes] = await Promise.all([
+      messageHandler({ type: "lexicon:set-paused", paused: true }, {}),
+      messageHandler({ type: "lexicon:sync-dictionary" }, {}),
+    ]);
+    assert.equal(pauseRes.paused, true);
+    assert.equal(syncRes.ok, true);
+    assert.equal(storedSettings.paused, true);
+    assert.ok(storedSettings.userDictionary.includes("SyncedWord"));
+  } finally {
+    globalThis.browser.storage.local.get = previousGet;
+    globalThis.browser.storage.local.set = previousSet;
+    globalThis.fetch = previousFetch;
+  }
+});

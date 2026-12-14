@@ -1,5 +1,7 @@
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -695,4 +697,155 @@ def test_stream_download_raises_when_partial_dest_cannot_be_removed(tmp_path, mo
     with patch("requests.get", side_effect=AssertionError("should not download")):
         with pytest.raises(RuntimeError, match="Could not replace partial model file"):
             _stream_download("0.8b")
+
+
+def test_delete_model_waits_for_active_download_lock_and_signals_cancel(tmp_path):
+    import model_manager
+
+    download_entered = threading.Event()
+    allow_download_exit = threading.Event()
+    delete_done = threading.Event()
+    cancelled_seen_inside_download = False
+
+    def slow_stream(model_key):
+        nonlocal cancelled_seen_inside_download
+        dest = model_manager.primary_model_path(model_key)
+        Path(f"{dest}.part_0").write_bytes(b"partial-chunk")
+        download_entered.set()
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if model_manager._is_cancelled(model_key):
+                cancelled_seen_inside_download = True
+                break
+            if allow_download_exit.is_set():
+                break
+            time.sleep(0.01)
+        allow_download_exit.wait(timeout=2.0)
+        Path(dest).write_bytes(b"GGUF" + b"\x00" * 32)
+        return dest
+
+    dl_thread = None
+    del_thread = None
+    try:
+        with (
+            patch("model_manager.models_dir", return_value=str(tmp_path)),
+            patch("model_manager._free_space", return_value=10**12),
+            patch("model_manager._stream_download", side_effect=slow_stream),
+            patch("model_manager.verify_model_runs", return_value=True),
+        ):
+            dl_thread = threading.Thread(
+                target=lambda: model_manager.download_model("0.8b")
+            )
+            dl_thread.start()
+            assert download_entered.wait(timeout=2.0)
+
+            del_thread = threading.Thread(
+                target=lambda: (model_manager.delete_model("0.8b"), delete_done.set())
+            )
+            del_thread.start()
+
+            # delete_model must signal cancellation and wait for _DOWNLOAD_LOCKS["0.8b"].
+            assert not delete_done.wait(timeout=0.08)
+            allow_download_exit.set()
+            dl_thread.join(timeout=3.0)
+            del_thread.join(timeout=3.0)
+
+        dest = Path(model_manager.primary_model_path("0.8b").replace(
+            os.path.dirname(model_manager.primary_model_path("0.8b")), str(tmp_path)
+        ))
+        assert cancelled_seen_inside_download is True
+        assert delete_done.is_set()
+        assert not (tmp_path / f"{MODELS['0.8b']['filename']}.part_0").exists()
+        assert not dest.exists()
+        assert model_manager.MODEL_STATUS["0.8b"]["state"] == "idle"
+        assert not model_manager._is_cancelled("0.8b")
+    finally:
+        allow_download_exit.set()
+        if dl_thread is not None:
+            dl_thread.join(timeout=2.0)
+        if del_thread is not None:
+            del_thread.join(timeout=2.0)
+        with model_manager._CANCEL_LOCK:
+            model_manager._CANCELLED_KEYS.discard("0.8b")
+        model_manager.MODEL_STATUS["0.8b"] = {
+            "state": "idle",
+            "bytes_done": 0,
+            "bytes_total": 0,
+            "error": None,
+        }
+
+
+def test_parallel_chunk_download_aborts_sibling_workers_on_failure(tmp_path):
+    import pytest
+    import requests
+
+    import model_manager
+
+    dest = str(tmp_path / "abort_on_failure.gguf")
+    total_size = 300
+    worker0_failed = threading.Event()
+    chunks_after_failure = 0
+    chunks_lock = threading.Lock()
+    real_sleep = time.sleep
+
+    class ProbeResp:
+        status_code = 206
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    class SlowSiblingResp:
+        status_code = 206
+
+        def __init__(self, chunks):
+            self._chunks = chunks
+
+        def iter_content(self, chunk_size=1024):
+            nonlocal chunks_after_failure
+            for idx, chunk in enumerate(self._chunks):
+                if idx > 0:
+                    real_sleep(0.25)
+                if worker0_failed.is_set():
+                    with chunks_lock:
+                        chunks_after_failure += 1
+                yield chunk
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    def fake_get(url, headers=None, stream=True, timeout=30):
+        rng = (headers or {}).get("Range", "")
+        if rng == "bytes=0-0":
+            return ProbeResp()
+        if rng.startswith("bytes=0-"):
+            if not getattr(fake_get, "attempts", 0):
+                fake_get.attempts = 0
+            fake_get.attempts += 1
+            if fake_get.attempts >= 3:
+                worker0_failed.set()
+            raise requests.RequestException("worker 0 boom")
+        return SlowSiblingResp([b"z" * 10] * 12)
+
+    with (
+        patch("model_manager.requests.get", side_effect=fake_get),
+        patch("model_manager._free_space", return_value=10**12),
+    ):
+        with pytest.raises(RuntimeError, match="Part 0 download failed"):
+            model_manager._parallel_chunk_download(
+                url="https://example.test/model.gguf",
+                dest=dest,
+                total_size=total_size,
+                model_key="0.8b",
+                num_workers=3,
+            )
+
+    # At most 1 in-flight chunk per sibling worker before abort_event halts them.
+    assert chunks_after_failure <= 2
+
 
