@@ -136,23 +136,18 @@ def is_engine_gpu_supported() -> bool:
 
 
 def reload_bundled_engine() -> bool:
-    """Reload llama_cpp module and clear cached model instances."""
-    global _CACHED_BUNDLED_LLM
+    """Reload the llama_cpp module and clear cached model state."""
     unload_active_backend()
-    _CACHED_BUNDLED_LLM = {
-        "key": None,
-        "path": None,
-        "device": None,
-        "limit_vram": None,
-        "llm": None,
-    }
-    for mod in list(sys.modules.keys()):
-        if mod == "llama_cpp" or mod.startswith("llama_cpp."):
-            del sys.modules[mod]
+    with _BUNDLED_GENERATION_LOCK:
+        _clear_cached_bundled_llm()
+        for mod in list(sys.modules.keys()):
+            if mod == "llama_cpp" or mod.startswith("llama_cpp."):
+                del sys.modules[mod]
 
-    import gc
+        import gc
 
-    gc.collect()
+        gc.collect()
+        _NOOP_ABORT_CALLBACKS.clear()
     return is_engine_gpu_supported()
 
 
@@ -186,6 +181,21 @@ _CACHED_BUNDLED_LLM: dict[str, object] = {
     "limit_vram": None,
     "llm": None,
 }
+# Keep one no-op callback per ggml_abort_callback type for the module lifetime.
+# C++ contexts store a raw function pointer, so a local callback would dangle.
+_NOOP_ABORT_CALLBACKS: dict[Any, Any] = {}
+
+
+def _clear_cached_bundled_llm() -> None:
+    """Reset the shared bundled model cache entries.
+
+    Callers must hold ``_BUNDLED_GENERATION_LOCK`` before calling this function.
+    """
+    _CACHED_BUNDLED_LLM["key"] = None
+    _CACHED_BUNDLED_LLM["path"] = None
+    _CACHED_BUNDLED_LLM["device"] = None
+    _CACHED_BUNDLED_LLM["limit_vram"] = None
+    _CACHED_BUNDLED_LLM["llm"] = None
 
 _LAST_AI_ACTIVITY_TIME: float = 0.0
 AI_IDLE_TIMEOUT_SECONDS: float = 300.0  # 5 minutes idle offload
@@ -1480,11 +1490,7 @@ class BundledBackend(InferenceBackend):
             return
 
         if _CACHED_BUNDLED_LLM["llm"] is not None:
-            _CACHED_BUNDLED_LLM["key"] = None
-            _CACHED_BUNDLED_LLM["path"] = None
-            _CACHED_BUNDLED_LLM["device"] = None
-            _CACHED_BUNDLED_LLM["limit_vram"] = None
-            _CACHED_BUNDLED_LLM["llm"] = None
+            _clear_cached_bundled_llm()
             import gc
 
             gc.collect()
@@ -1567,12 +1573,7 @@ class BundledBackend(InferenceBackend):
 
     def unload(self):
         """Free GGUF model memory and force garbage collection."""
-        global _CACHED_BUNDLED_LLM
-        _CACHED_BUNDLED_LLM["key"] = None
-        _CACHED_BUNDLED_LLM["path"] = None
-        _CACHED_BUNDLED_LLM["device"] = None
-        _CACHED_BUNDLED_LLM["limit_vram"] = None
-        _CACHED_BUNDLED_LLM["llm"] = None
+        _clear_cached_bundled_llm()
         if self._llm is not None:
             self._llm = None
             import gc
@@ -1593,32 +1594,60 @@ class BundledBackend(InferenceBackend):
                 {"role": "user", "content": f"{prompt}\n\n{text}"},
             ]
 
-            # Register native C++ abort callback so cancellation halts llama_decode
-            # in < 1ms rather than running for thousands of tokens on the CPU.
-            has_abort = False
-            _noop_abort = None
-            try:
-                import llama_cpp
+            active_abort_ref = None
+            noop_abort_ref = None
 
-                if (
-                    hasattr(llama_cpp, "ggml_abort_callback")
-                    and hasattr(llama_cpp, "llama_set_abort_callback")
-                    and hasattr(self._llm, "ctx")
-                    and self._llm.ctx is not None
-                ):
-                    @llama_cpp.ggml_abort_callback
-                    def _active_abort(_data):
-                        return 1 if (cancel_event is not None and cancel_event.is_set()) else 0
+            def _install_abort(session_llm) -> bool:
+                nonlocal active_abort_ref, noop_abort_ref
+                try:
+                    import llama_cpp
 
-                    @llama_cpp.ggml_abort_callback
-                    def _noop_abort_fn(_data):
-                        return 0
+                    if (
+                        hasattr(llama_cpp, "ggml_abort_callback")
+                        and hasattr(llama_cpp, "llama_set_abort_callback")
+                        and getattr(session_llm, "ctx", None) is not None
+                    ):
+                        cb_type = llama_cpp.ggml_abort_callback
+                        noop_cb = _NOOP_ABORT_CALLBACKS.get(cb_type)
+                        if noop_cb is None:
+                            @cb_type
+                            def _noop_abort(_data):
+                                return 0
 
-                    _noop_abort = _noop_abort_fn
-                    llama_cpp.llama_set_abort_callback(self._llm.ctx, _active_abort, None)
-                    has_abort = True
-            except Exception:
-                has_abort = False
+                            _NOOP_ABORT_CALLBACKS[cb_type] = _noop_abort
+                            noop_cb = _noop_abort
+
+                        @cb_type
+                        def _active_abort(_data):
+                            return (
+                                1
+                                if (cancel_event is not None and cancel_event.is_set())
+                                else 0
+                            )
+
+                        # Register C++ abort callback so cancellation stops llama_decode fast.
+                        llama_cpp.llama_set_abort_callback(
+                            session_llm.ctx, _active_abort, None
+                        )
+                        active_abort_ref = _active_abort
+                        noop_abort_ref = noop_cb
+                        return True
+                except Exception:
+                    pass
+                return False
+
+            def _reset_abort(owner) -> None:
+                nonlocal active_abort_ref
+                if owner is None or noop_abort_ref is None:
+                    return
+                if getattr(owner, "ctx", None) is not None:
+                    try:
+                        import llama_cpp
+
+                        llama_cpp.llama_set_abort_callback(owner.ctx, noop_abort_ref, None)
+                    except Exception:
+                        pass
+                active_abort_ref = None
 
             def _consume_completion(session_llm, call_opts) -> str:
                 result = session_llm.create_chat_completion(
@@ -1641,46 +1670,52 @@ class BundledBackend(InferenceBackend):
                             chunks.append(text_part)
                 return "".join(chunks)
 
-            try:
-                content = _consume_completion(self._llm, opts)
-            except (InferenceCancelled, RuntimeError) as exc:
-                self._llm = None
+            def _raise_cancel_or_runtime(exc: Exception) -> None:
                 if cancel_event is not None and cancel_event.is_set():
                     raise InferenceCancelled("Transform cancelled.") from exc
                 if isinstance(exc, RuntimeError) and "llama_decode returned 2" in str(exc):
                     raise InferenceCancelled("Transform cancelled.") from exc
+
+            ctx_owner = self._llm
+            has_abort = _install_abort(ctx_owner)
+
+            def _evict_session(owner) -> None:
+                nonlocal has_abort, ctx_owner
+                if has_abort:
+                    _reset_abort(owner)
+                    has_abort = False
+                self._llm = None
+                if owner is not None and _CACHED_BUNDLED_LLM.get("llm") is owner:
+                    _clear_cached_bundled_llm()
+                ctx_owner = None
+
+            try:
+                content = _consume_completion(self._llm, opts)
+            except (InferenceCancelled, RuntimeError) as exc:
+                _evict_session(ctx_owner)
+                _raise_cancel_or_runtime(exc)
                 raise
             except Exception:  # noqa: BLE001 - surface engine errors clearly
-                # Reset the session to remove wedged state.
-                self._llm = None
-                # Do not retry if cancelled.
+                # Reset and evict the cached session before reloading a new one.
+                _evict_session(ctx_owner)
                 _raise_if_cancelled(cancel_event)
                 try:
                     self._ensure_loaded()
                     _raise_if_cancelled(cancel_event)
+                    ctx_owner = self._llm
+                    has_abort = _install_abort(ctx_owner)
                     content = _consume_completion(self._llm, opts)
                 except (InferenceCancelled, RuntimeError) as exc2:
-                    self._llm = None
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise InferenceCancelled("Transform cancelled.") from exc2
-                    if isinstance(exc2, RuntimeError) and "llama_decode returned 2" in str(exc2):
-                        raise InferenceCancelled("Transform cancelled.") from exc2
+                    _evict_session(ctx_owner)
+                    _raise_cancel_or_runtime(exc2)
                     raise
                 except Exception as exc3:
+                    _evict_session(ctx_owner)
                     raise InferenceUnavailable(f"Bundled model failed: {exc3}") from exc3
             finally:
-                can_clear_abort = (
-                    has_abort
-                    and _noop_abort is not None
-                    and hasattr(self._llm, "ctx")
-                    and self._llm.ctx is not None
-                )
-                if can_clear_abort:
-                    try:
-                        import llama_cpp
-                        llama_cpp.llama_set_abort_callback(self._llm.ctx, _noop_abort, None)
-                    except Exception:
-                        pass
+                if has_abort:
+                    _reset_abort(ctx_owner)
+                    has_abort = False
             return _clean_completion(content, "The bundled model")
 
 
@@ -1802,14 +1837,10 @@ def get_backend(
 
 def unload_active_backend():
     """Unload cached backend model weights from memory."""
-    global _backend, _CACHED_BUNDLED_LLM, _LAST_AI_ACTIVITY_TIME
+    global _backend, _LAST_AI_ACTIVITY_TIME
     with _BUNDLED_GENERATION_LOCK:
         _LAST_AI_ACTIVITY_TIME = 0.0
-        _CACHED_BUNDLED_LLM["key"] = None
-        _CACHED_BUNDLED_LLM["path"] = None
-        _CACHED_BUNDLED_LLM["device"] = None
-        _CACHED_BUNDLED_LLM["limit_vram"] = None
-        _CACHED_BUNDLED_LLM["llm"] = None
+        _clear_cached_bundled_llm()
         if _backend is not None:
             if hasattr(_backend, "unload"):
                 _backend.unload()
