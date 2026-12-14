@@ -2,6 +2,8 @@ import io
 import os
 import shutil
 import sys
+import threading
+import time
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
@@ -263,5 +265,209 @@ def test_start_and_cancel_package_reject_unknown_id():
 
     assert "../evil" not in gpu_manager.PACKAGE_STATUS
     assert "../evil" not in gpu_manager._CANCELLED_PACKAGES
+
+
+def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path):
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+
+    whl_bytes = create_dummy_whl_bytes({
+        "llama_cpp/lib/llama.dll": b"llama",
+        "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
+    })
+
+    class FakeResp:
+        headers = {"Content-Length": str(len(whl_bytes))}
+
+        def __init__(self, data):
+            self._buf = io.BytesIO(data)
+
+        def read(self, n=-1):
+            return self._buf.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    urlopen_count = 0
+    count_lock = threading.Lock()
+    allow_finish = threading.Event()
+    worker_started = threading.Event()
+
+    def slow_urlopen(*_args, **_kwargs):
+        nonlocal urlopen_count
+        with count_lock:
+            urlopen_count += 1
+        worker_started.set()
+        allow_finish.wait(timeout=3.0)
+        return FakeResp(whl_bytes)
+
+    orig_get_status = gpu_manager.get_package_status
+
+    def paused_get_status(pkg_id):
+        res = orig_get_status(pkg_id)
+        time.sleep(0.03)
+        return res
+
+    start_barrier = threading.Barrier(4)
+    results = []
+
+    def caller():
+        start_barrier.wait(timeout=2.0)
+        results.append(gpu_manager.start_package_download_async("vulkan"))
+
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(gpu_manager, "get_package_status", side_effect=paused_get_status),
+            patch("urllib.request.urlopen", side_effect=slow_urlopen),
+            patch("gpu_manager.configure_engine_library_path"),
+        ):
+            threads = [threading.Thread(target=caller) for _ in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=3.0)
+
+            assert worker_started.wait(timeout=2.0)
+            time.sleep(0.05)
+            allow_finish.set()
+            # Wait briefly for single worker thread to release lock cleanly
+            deadline = time.monotonic() + 3.0
+            while gpu_manager._DOWNLOAD_LOCKS["vulkan"].locked() and time.monotonic() < deadline:
+                time.sleep(0.01)
+
+        assert urlopen_count == 1
+        assert len(results) == 4
+        assert all(r.get("state") in ("downloading", "extracting", "ready") for r in results)
+    finally:
+        allow_finish.set()
+        gpu_manager.PACKAGE_STATUS.clear()
+
+
+def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_path):
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+
+    whl_bytes = create_dummy_whl_bytes({
+        "llama_cpp/lib/llama.dll": b"llama",
+        "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
+    })
+
+    class FakeResp:
+        headers = {"Content-Length": str(len(whl_bytes))}
+
+        def __init__(self, data):
+            self._buf = io.BytesIO(data)
+
+        def read(self, n=-1):
+            return self._buf.read(n)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    extract_entered = threading.Event()
+    allow_extract_finish = threading.Event()
+    uninstall_done = threading.Event()
+    uninstall_result = {}
+    orig_extract = gpu_manager._extract_whl_libraries
+
+    def paused_extract(archive_path, destination_dir):
+        count = orig_extract(archive_path, destination_dir)
+        extract_entered.set()
+        allow_extract_finish.wait(timeout=3.0)
+        return count
+
+    dl_thread = None
+    uninst_thread = None
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("urllib.request.urlopen", return_value=FakeResp(whl_bytes)),
+            patch.object(gpu_manager, "_extract_whl_libraries", side_effect=paused_extract),
+            patch("gpu_manager.configure_engine_library_path"),
+        ):
+            dl_thread = threading.Thread(
+                target=lambda: gpu_manager.download_and_install_package("vulkan")
+            )
+            dl_thread.start()
+            assert extract_entered.wait(timeout=3.0)
+
+            def run_uninstall():
+                uninstall_result["ok"] = gpu_manager.uninstall_package("vulkan")
+                uninstall_done.set()
+
+            uninst_thread = threading.Thread(target=run_uninstall)
+            uninst_thread.start()
+
+            # Uninstall must serialize behind the active _DOWNLOAD_LOCKS["vulkan"]
+            assert not uninstall_done.wait(timeout=0.08)
+            allow_extract_finish.set()
+            dl_thread.join(timeout=3.0)
+            uninst_thread.join(timeout=3.0)
+
+            assert uninstall_done.is_set()
+            assert uninstall_result["ok"] is True
+            assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "idle"
+            assert gpu_manager.is_package_installed("vulkan") is False
+            assert gpu_manager.get_preferred_backend() is None
+    finally:
+        allow_extract_finish.set()
+        if dl_thread is not None:
+            dl_thread.join(timeout=3.0)
+        if uninst_thread is not None:
+            uninst_thread.join(timeout=3.0)
+        gpu_manager.PACKAGE_STATUS.clear()
+
+
+def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+
+    original_thread_cls = threading.Thread
+    captured_threads = []
+
+    class DeferredThread(original_thread_cls):
+        def start(self):
+            captured_threads.append(self)
+
+        def real_start(self):
+            super().start()
+
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("gpu_manager.threading.Thread", DeferredThread),
+            patch(
+                "urllib.request.urlopen",
+                side_effect=AssertionError("must not fetch after cancel"),
+            ),
+            patch("gpu_manager.configure_engine_library_path"),
+        ):
+            status = gpu_manager.start_package_download_async("vulkan")
+            assert status["state"] == "downloading"
+            cancelled = gpu_manager.cancel_package_download("vulkan")
+            assert cancelled["state"] == "cancelled"
+
+            assert len(captured_threads) == 1
+            captured_threads[0].real_start()
+            captured_threads[0].join(timeout=3.0)
+
+        assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "cancelled"
+        assert gpu_manager.is_package_installed("vulkan") is False
+        assert not gpu_manager._DOWNLOAD_LOCKS["vulkan"].locked()
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
 
 

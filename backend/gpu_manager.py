@@ -54,6 +54,7 @@ PACKAGE_REGISTRY = {
 }
 
 _DOWNLOAD_LOCKS = defaultdict(threading.Lock)
+_START_LOCKS = defaultdict(threading.Lock)
 _CANCEL_LOCK = threading.Lock()
 _CANCELLED_PACKAGES: set[str] = set()
 
@@ -429,143 +430,177 @@ def _free_disk_bytes(target_dir: Path) -> int:
         return 10 * 1024 * 1024 * 1024
 
 
+def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
+    """Download wheel archive and extract libraries while caller holds download lock."""
+    if _is_cancelled(canonical_id):
+        status = get_package_status(canonical_id)
+        status["state"] = "cancelled"
+        PACKAGE_STATUS[canonical_id] = status
+        return dict(status)
+
+    pkg_dir = get_backends_dir() / canonical_id
+    temp_dir = get_backends_dir() / f".tmp_{canonical_id}"
+
+    total_bytes = spec["download_size_bytes"]
+    extracted_needed = spec.get("extracted_size_bytes", total_bytes * 2)
+
+    if _free_disk_bytes(get_backends_dir()) < (total_bytes + extracted_needed):
+        PACKAGE_STATUS[canonical_id] = {
+            "package": canonical_id,
+            "state": "error",
+            "bytes_done": 0,
+            "bytes_total": total_bytes,
+            "progress_pct": 0.0,
+            "speed_mbps": 0.0,
+            "error": "Insufficient disk space for GPU acceleration package.",
+        }
+        return dict(PACKAGE_STATUS[canonical_id])
+
+    PACKAGE_STATUS[canonical_id] = {
+        "package": canonical_id,
+        "state": "downloading",
+        "bytes_done": 0,
+        "bytes_total": total_bytes,
+        "progress_pct": 0.0,
+        "speed_mbps": 0.0,
+        "error": None,
+    }
+
+    temp_dir.mkdir(parents=True, exist_ok=True)
+    part_archive = temp_dir / f"{canonical_id}.whl"
+
+    try:
+        req = urllib.request.Request(spec["url"], headers={"User-Agent": "Lexicon/1.0"})
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            actual_total = int(resp.headers.get("Content-Length", total_bytes))
+            PACKAGE_STATUS[canonical_id]["bytes_total"] = actual_total
+
+            downloaded = 0
+            chunk_size = 512 * 1024
+            start_time = time.time()
+            last_time = start_time
+            bytes_since_last = 0
+
+            with open(part_archive, "wb") as out_f:
+                while True:
+                    if _is_cancelled(canonical_id):
+                        PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+                        break
+
+                    chunk = resp.read(chunk_size)
+                    if not chunk:
+                        break
+
+                    out_f.write(chunk)
+                    downloaded += len(chunk)
+                    bytes_since_last += len(chunk)
+
+                    now = time.time()
+                    time_delta = now - last_time
+                    if time_delta >= 0.2:
+                        speed = (bytes_since_last / (1024 * 1024)) / time_delta
+                        pct = round((downloaded / actual_total) * 100, 1)
+                        PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
+                        PACKAGE_STATUS[canonical_id]["progress_pct"] = min(99.0, pct)
+                        PACKAGE_STATUS[canonical_id]["speed_mbps"] = round(speed * 8, 2)
+                        last_time = now
+                        bytes_since_last = 0
+
+        if _is_cancelled(canonical_id):
+            shutil.rmtree(temp_dir, ignore_errors=True)
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+
+        PACKAGE_STATUS[canonical_id]["state"] = "extracting"
+        PACKAGE_STATUS[canonical_id]["progress_pct"] = 99.0
+
+        # Extract library files directly into package target directory
+        pkg_dir.mkdir(parents=True, exist_ok=True)
+        _extract_whl_libraries(part_archive, pkg_dir)
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+        if canonical_id == "cuda" and sys.platform == "win32":
+            ensure_cuda_dependencies(pkg_dir)
+
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+
+        set_preferred_backend(canonical_id)
+
+        PACKAGE_STATUS[canonical_id]["state"] = "ready"
+        PACKAGE_STATUS[canonical_id]["bytes_done"] = actual_total
+        PACKAGE_STATUS[canonical_id]["progress_pct"] = 100.0
+        PACKAGE_STATUS[canonical_id]["speed_mbps"] = 0.0
+
+        # Update environment to prioritize the newly installed package
+        configure_engine_library_path(has_nvidia=(canonical_id == "cuda"))
+
+    except Exception as exc:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+        PACKAGE_STATUS[canonical_id]["state"] = "error"
+        PACKAGE_STATUS[canonical_id]["error"] = str(exc)
+
+    return dict(PACKAGE_STATUS[canonical_id])
+
+
 def download_and_install_package(package_id: str) -> dict:
     """Stream download wheel archive and extract shared libraries synchronously."""
     canonical_id, spec = _require_package_spec(package_id)
 
     with _DOWNLOAD_LOCKS[canonical_id]:
         reset_cancellation(canonical_id)
-        pkg_dir = get_backends_dir() / canonical_id
-        temp_dir = get_backends_dir() / f".tmp_{canonical_id}"
-
-        total_bytes = spec["download_size_bytes"]
-        extracted_needed = spec.get("extracted_size_bytes", total_bytes * 2)
-
-        if _free_disk_bytes(get_backends_dir()) < (total_bytes + extracted_needed):
-            PACKAGE_STATUS[canonical_id] = {
-                "package": canonical_id,
-                "state": "error",
-                "bytes_done": 0,
-                "bytes_total": total_bytes,
-                "progress_pct": 0.0,
-                "speed_mbps": 0.0,
-                "error": "Insufficient disk space for GPU acceleration package.",
-            }
-            return dict(PACKAGE_STATUS[canonical_id])
-
-        PACKAGE_STATUS[canonical_id] = {
-            "package": canonical_id,
-            "state": "downloading",
-            "bytes_done": 0,
-            "bytes_total": total_bytes,
-            "progress_pct": 0.0,
-            "speed_mbps": 0.0,
-            "error": None,
-        }
-
-        temp_dir.mkdir(parents=True, exist_ok=True)
-        part_archive = temp_dir / f"{canonical_id}.whl"
-
-        try:
-            req = urllib.request.Request(spec["url"], headers={"User-Agent": "Lexicon/1.0"})
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                actual_total = int(resp.headers.get("Content-Length", total_bytes))
-                PACKAGE_STATUS[canonical_id]["bytes_total"] = actual_total
-
-                downloaded = 0
-                chunk_size = 512 * 1024
-                start_time = time.time()
-                last_time = start_time
-                bytes_since_last = 0
-
-                with open(part_archive, "wb") as out_f:
-                    while True:
-                        if _is_cancelled(canonical_id):
-                            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
-                            break
-
-                        chunk = resp.read(chunk_size)
-                        if not chunk:
-                            break
-
-                        out_f.write(chunk)
-                        downloaded += len(chunk)
-                        bytes_since_last += len(chunk)
-
-                        now = time.time()
-                        time_delta = now - last_time
-                        if time_delta >= 0.2:
-                            speed = (bytes_since_last / (1024 * 1024)) / time_delta
-                            pct = round((downloaded / actual_total) * 100, 1)
-                            PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
-                            PACKAGE_STATUS[canonical_id]["progress_pct"] = min(99.0, pct)
-                            PACKAGE_STATUS[canonical_id]["speed_mbps"] = round(speed * 8, 2)
-                            last_time = now
-                            bytes_since_last = 0
-
-            if _is_cancelled(canonical_id):
-                shutil.rmtree(temp_dir, ignore_errors=True)
-                PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
-                return dict(PACKAGE_STATUS[canonical_id])
-
-            PACKAGE_STATUS[canonical_id]["state"] = "extracting"
-            PACKAGE_STATUS[canonical_id]["progress_pct"] = 99.0
-
-            # Extract library files directly into package target directory
-            pkg_dir.mkdir(parents=True, exist_ok=True)
-            _extract_whl_libraries(part_archive, pkg_dir)
-            shutil.rmtree(temp_dir, ignore_errors=True)
-
-            if canonical_id == "cuda" and sys.platform == "win32":
-                ensure_cuda_dependencies(pkg_dir)
-
-            set_preferred_backend(canonical_id)
-
-            PACKAGE_STATUS[canonical_id]["state"] = "ready"
-            PACKAGE_STATUS[canonical_id]["bytes_done"] = actual_total
-            PACKAGE_STATUS[canonical_id]["progress_pct"] = 100.0
-            PACKAGE_STATUS[canonical_id]["speed_mbps"] = 0.0
-
-            # Update environment to prioritize the newly installed package
-            configure_engine_library_path(has_nvidia=(canonical_id == "cuda"))
-
-        except Exception as exc:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            if _is_cancelled(canonical_id):
-                PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
-                return dict(PACKAGE_STATUS[canonical_id])
-            PACKAGE_STATUS[canonical_id]["state"] = "error"
-            PACKAGE_STATUS[canonical_id]["error"] = str(exc)
-
-        return dict(PACKAGE_STATUS[canonical_id])
+        return _download_and_install_locked(canonical_id, spec)
 
 
 def start_package_download_async(package_id: str) -> dict:
     """Initiate package installation in a background thread."""
     canonical_id, spec = _require_package_spec(package_id)
-    status = get_package_status(canonical_id)
-    if status.get("state") in ("downloading", "extracting"):
-        return status
+    lock = _DOWNLOAD_LOCKS[canonical_id]
 
-    total_bytes = spec.get("download_size_bytes", 0)
-    PACKAGE_STATUS[canonical_id] = {
-        "package": canonical_id,
-        "state": "downloading",
-        "bytes_done": 0,
-        "bytes_total": total_bytes,
-        "progress_pct": 1.0,
-        "speed_mbps": 0.0,
-        "error": None,
-    }
+    with _START_LOCKS[canonical_id]:
+        if not lock.acquire(blocking=False):
+            return get_package_status(canonical_id)
 
-    thread = threading.Thread(
-        target=download_and_install_package,
-        args=(canonical_id,),
-        daemon=True,
-        name=f"GpuPackageWorker-{canonical_id}",
-    )
-    thread.start()
-    return dict(PACKAGE_STATUS[canonical_id])
+        handoff_to_worker = False
+        try:
+            status = get_package_status(canonical_id)
+            if status.get("state") in ("downloading", "extracting"):
+                return status
+
+            reset_cancellation(canonical_id)
+            total_bytes = spec.get("download_size_bytes", 0)
+            PACKAGE_STATUS[canonical_id] = {
+                "package": canonical_id,
+                "state": "downloading",
+                "bytes_done": 0,
+                "bytes_total": total_bytes,
+                "progress_pct": 1.0,
+                "speed_mbps": 0.0,
+                "error": None,
+            }
+            snapshot = dict(PACKAGE_STATUS[canonical_id])
+
+            def _run_locked_worker() -> None:
+                try:
+                    _download_and_install_locked(canonical_id, spec)
+                finally:
+                    lock.release()
+
+            thread = threading.Thread(
+                target=_run_locked_worker,
+                daemon=True,
+                name=f"GpuPackageWorker-{canonical_id}",
+            )
+            thread.start()
+            handoff_to_worker = True
+            return snapshot
+        finally:
+            if not handoff_to_worker:
+                lock.release()
 
 
 def _cleanup_trash_directories(base_dir: Path) -> None:
@@ -581,36 +616,42 @@ def _cleanup_trash_directories(base_dir: Path) -> None:
 def uninstall_package(package_id: str) -> bool:
     """Delete package directory and reset active path."""
     canonical_id, spec = _require_package_spec(package_id)
-    pkg_dir = get_backends_dir() / canonical_id
-    if pkg_dir.exists():
-        try:
-            shutil.rmtree(pkg_dir)
-        except Exception:
-            # On Windows, locked binaries cannot be deleted while loaded.
-            # We rename the directory to a hidden trash folder so detection
-            # immediately reports False, then attempt background removal.
-            trash_dir = get_backends_dir() / f".trash_{canonical_id}_{int(time.time())}"
+    # Signal any active download to stop before waiting on the package lock.
+    with _CANCEL_LOCK:
+        _CANCELLED_PACKAGES.add(canonical_id)
+
+    with _DOWNLOAD_LOCKS[canonical_id]:
+        pkg_dir = get_backends_dir() / canonical_id
+        if pkg_dir.exists():
             try:
-                if trash_dir.exists():
-                    shutil.rmtree(trash_dir, ignore_errors=True)
-                pkg_dir.rename(trash_dir)
-                shutil.rmtree(trash_dir, ignore_errors=True)
+                shutil.rmtree(pkg_dir)
             except Exception:
-                shutil.rmtree(pkg_dir, ignore_errors=True)
+                # On Windows, locked binaries cannot be deleted while loaded.
+                # We rename the directory to a hidden trash folder so detection
+                # immediately reports False, then attempt background removal.
+                trash_dir = get_backends_dir() / f".trash_{canonical_id}_{int(time.time())}"
+                try:
+                    if trash_dir.exists():
+                        shutil.rmtree(trash_dir, ignore_errors=True)
+                    pkg_dir.rename(trash_dir)
+                    shutil.rmtree(trash_dir, ignore_errors=True)
+                except Exception:
+                    shutil.rmtree(pkg_dir, ignore_errors=True)
 
-    _cleanup_trash_directories(get_backends_dir())
+        _cleanup_trash_directories(get_backends_dir())
 
-    curr_pref = get_preferred_backend()
-    if curr_pref == canonical_id:
-        set_preferred_backend(None)
+        curr_pref = get_preferred_backend()
+        if curr_pref == canonical_id:
+            set_preferred_backend(None)
 
-    PACKAGE_STATUS[canonical_id] = {
-        "package": canonical_id,
-        "state": "idle",
-        "bytes_done": 0,
-        "bytes_total": spec.get("download_size_bytes", 0),
-        "progress_pct": 0.0,
-        "speed_mbps": 0.0,
-        "error": None,
-    }
-    return not pkg_dir.exists()
+        reset_cancellation(canonical_id)
+        PACKAGE_STATUS[canonical_id] = {
+            "package": canonical_id,
+            "state": "idle",
+            "bytes_done": 0,
+            "bytes_total": spec.get("download_size_bytes", 0),
+            "progress_pct": 0.0,
+            "speed_mbps": 0.0,
+            "error": None,
+        }
+        return not pkg_dir.exists()
