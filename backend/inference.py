@@ -1720,6 +1720,10 @@ class BundledBackend(InferenceBackend):
 
 
 _backend = None
+# Protect _backend and _BACKEND_EPOCH without acquiring _BUNDLED_GENERATION_LOCK.
+# Lock order must stay _BUNDLED_GENERATION_LOCK -> _BACKEND_LOCK to prevent deadlocks.
+_BACKEND_LOCK = Lock()
+_BACKEND_EPOCH = 0
 
 
 def get_backend(
@@ -1732,119 +1736,125 @@ def get_backend(
     Automatic selection tries Ollama, LM Studio, and then the bundled model.
     If the selected backend is not available, the function uses a fallback.
     """
-    global _backend
-    if _backend is not None and not force_refresh:
-        return _backend
+    global _backend, _BACKEND_EPOCH
 
-    prefs = load_prefs()
-    if FORCE_BACKEND in ("ollama", "lmstudio", "bundled"):
-        if FORCE_BACKEND == "ollama":
-            _backend = OllamaBackend()
-        elif FORCE_BACKEND == "lmstudio":
-            _backend = LMStudioBackend(
-                base_url=prefs.get("lmstudio_url") or LM_STUDIO_SERVER,
-                model=prefs.get("lmstudio_model") or None,
+    def _resolve_candidate() -> InferenceBackend:
+        prefs = load_prefs()
+        if FORCE_BACKEND in ("ollama", "lmstudio", "bundled"):
+            if FORCE_BACKEND == "ollama":
+                return OllamaBackend()
+            if FORCE_BACKEND == "lmstudio":
+                return LMStudioBackend(
+                    base_url=prefs.get("lmstudio_url") or LM_STUDIO_SERVER,
+                    model=prefs.get("lmstudio_model") or None,
+                    api_key=prefs.get("lmstudio_api_key") or None,
+                )
+            return BundledBackend(model_key=prefs.get("model_key") or "2b")
+
+        choice = prefs["backend"]
+        key = prefs["model_key"]
+        ollama_model = prefs.get("ollama_model", "")
+        lmstudio_model = prefs.get("lmstudio_model", "")
+        lmstudio_url = prefs.get("lmstudio_url") or LM_STUDIO_SERVER
+        cached_ollama_models = (probe_results or {}).get("ollama")
+        cached_lmstudio_models = (probe_results or {}).get("lmstudio")
+        cached_lmstudio_loaded_models = (probe_results or {}).get("lmstudio_loaded")
+
+        def make_ollama(model: str | None = None) -> OllamaBackend:
+            return OllamaBackend(
+                model=model,
+                chat_models=cached_ollama_models,
+            )
+
+        def make_lmstudio(model: str | None = None) -> LMStudioBackend:
+            return LMStudioBackend(
+                base_url=lmstudio_url,
+                model=model,
+                models=cached_lmstudio_models,
+                loaded_models=cached_lmstudio_loaded_models,
                 api_key=prefs.get("lmstudio_api_key") or None,
             )
-        else:
-            _backend = BundledBackend(model_key=prefs.get("model_key") or "2b")
-        return _backend
 
-    choice = prefs["backend"]
-    key = prefs["model_key"]
-    ollama_model = prefs.get("ollama_model", "")
-    lmstudio_model = prefs.get("lmstudio_model", "")
-    lmstudio_url = prefs.get("lmstudio_url") or LM_STUDIO_SERVER
-    cached_ollama_models = (probe_results or {}).get("ollama")
-    cached_lmstudio_models = (probe_results or {}).get("lmstudio")
-    cached_lmstudio_loaded_models = (probe_results or {}).get("lmstudio_loaded")
+        if choice == "ollama":
+            ollama = make_ollama(ollama_model or None)
+            if ollama.available():
+                return ollama
+            # If Ollama is not available, try the bundled model and then LM Studio.
+            bundled = BundledBackend(model_key=key)
+            if bundled.available():
+                return bundled
+            lmstudio = make_lmstudio(lmstudio_model or None)
+            return lmstudio if lmstudio.available() else ollama
 
-    def make_ollama(model: str | None = None) -> OllamaBackend:
-        return OllamaBackend(
-            model=model,
-            chat_models=cached_ollama_models,
-        )
+        if choice == "lmstudio":
+            lmstudio = make_lmstudio(lmstudio_model or None)
+            if lmstudio.available():
+                return lmstudio
+            # If LM Studio is not available, try the bundled model and then Ollama.
+            bundled = BundledBackend(model_key=key)
+            if bundled.available():
+                return bundled
+            ollama = make_ollama(ollama_model or None)
+            return ollama if ollama.available() else lmstudio
 
-    def make_lmstudio(model: str | None = None) -> LMStudioBackend:
-        return LMStudioBackend(
-            base_url=lmstudio_url,
-            model=model,
-            models=cached_lmstudio_models,
-            loaded_models=cached_lmstudio_loaded_models,
-            api_key=prefs.get("lmstudio_api_key") or None,
-        )
+        if choice == "bundled":
+            bundled = BundledBackend(model_key=key)
+            if bundled.available():
+                return bundled
+            # Chosen tier missing — try other available bundled tiers, then Ollama as last resort.
+            fallback_keys = [k for k in ("2b", "quality", "0.8b") if k != key]
+            for alt_key in fallback_keys:
+                alt = BundledBackend(model_key=alt_key)
+                if alt.available():
+                    return alt
+            ollama = make_ollama()
+            if ollama.available():
+                return ollama
+            lmstudio = make_lmstudio(lmstudio_model or None)
+            return lmstudio if lmstudio.available() else bundled
 
-    if choice == "ollama":
-        ollama = make_ollama(ollama_model or None)
-        if ollama.available():
-            _backend = ollama
-            return _backend
-        # If Ollama is not available, try the bundled model and then LM Studio.
-        bundled = BundledBackend(model_key=key)
-        if bundled.available():
-            _backend = bundled
-            return _backend
-        lmstudio = make_lmstudio(lmstudio_model or None)
-        _backend = lmstudio if lmstudio.available() else ollama
-        return _backend
-
-    if choice == "lmstudio":
-        lmstudio = make_lmstudio(lmstudio_model or None)
-        if lmstudio.available():
-            _backend = lmstudio
-            return _backend
-        # If LM Studio is not available, try the bundled model and then Ollama.
-        bundled = BundledBackend(model_key=key)
-        if bundled.available():
-            _backend = bundled
-            return _backend
-        ollama = make_ollama(ollama_model or None)
-        _backend = ollama if ollama.available() else lmstudio
-        return _backend
-
-    if choice == "bundled":
-        bundled = BundledBackend(model_key=key)
-        if bundled.available():
-            _backend = bundled
-            return _backend
-        # Chosen tier missing — try other available bundled tiers, then Ollama as last resort.
-        fallback_keys = [k for k in ("2b", "quality", "0.8b") if k != key]
-        for alt_key in fallback_keys:
-            alt = BundledBackend(model_key=alt_key)
-            if alt.available():
-                _backend = alt
-                return _backend
+        # In auto mode, try Ollama, then LM Studio, then the bundled model.
         ollama = make_ollama()
         if ollama.available():
-            _backend = ollama
-            return _backend
+            return ollama
         lmstudio = make_lmstudio(lmstudio_model or None)
-        _backend = lmstudio if lmstudio.available() else bundled
-        return _backend
+        if lmstudio.available():
+            return lmstudio
+        return BundledBackend(model_key=key)
 
-    # In auto mode, try Ollama, then LM Studio, then the bundled model.
-    ollama = make_ollama()
-    if ollama.available():
-        _backend = ollama
-        return _backend
-    lmstudio = make_lmstudio(lmstudio_model or None)
-    if lmstudio.available():
-        _backend = lmstudio
-        return _backend
-    _backend = BundledBackend(model_key=key)
-    return _backend
+    for _ in range(3):
+        with _BACKEND_LOCK:
+            cached = _backend
+            if cached is not None and not force_refresh:
+                return cached
+            epoch = _BACKEND_EPOCH
+
+        candidate = _resolve_candidate()
+
+        with _BACKEND_LOCK:
+            if _BACKEND_EPOCH == epoch:
+                _backend = candidate
+                _BACKEND_EPOCH += 1
+                return candidate
+            cached = _backend
+            if cached is not None and not force_refresh:
+                return cached
+
+    return candidate
 
 
 def unload_active_backend():
     """Unload cached backend model weights from memory."""
-    global _backend, _LAST_AI_ACTIVITY_TIME
+    global _backend, _BACKEND_EPOCH, _LAST_AI_ACTIVITY_TIME
     with _BUNDLED_GENERATION_LOCK:
         _LAST_AI_ACTIVITY_TIME = 0.0
         _clear_cached_bundled_llm()
-        if _backend is not None:
-            if hasattr(_backend, "unload"):
-                _backend.unload()
+        with _BACKEND_LOCK:
+            backend = _backend
             _backend = None
+            _BACKEND_EPOCH += 1
+        if backend is not None and hasattr(backend, "unload"):
+            backend.unload()
         import gc
 
         gc.collect()
@@ -1865,7 +1875,7 @@ def get_loaded_bundled_model_info() -> dict[str, Any]:
 
 def load_bundled_model(model_key: str | None = None) -> dict[str, Any]:
     """Eagerly load the bundled model into memory."""
-    global _backend
+    global _backend, _BACKEND_EPOCH
     with _BUNDLED_GENERATION_LOCK:
         if model_key is not None:
             prefs = load_prefs()
@@ -1884,7 +1894,9 @@ def load_bundled_model(model_key: str | None = None) -> dict[str, Any]:
         backend = get_backend(force_refresh=True)
         if isinstance(backend, BundledBackend):
             backend._ensure_loaded()
-            _backend = backend
+            with _BACKEND_LOCK:
+                _backend = backend
+                _BACKEND_EPOCH += 1
         touch_ai_activity()
         start_idle_monitor()
     return get_loaded_bundled_model_info()

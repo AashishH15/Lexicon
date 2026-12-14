@@ -984,3 +984,133 @@ def test_bundled_complete_evicts_broken_session_after_retry_failure(monkeypatch)
     assert len(created) == 3
     inference.unload_active_backend()
 
+
+def test_get_backend_never_returns_none_during_concurrent_unload(monkeypatch):
+    """Concurrent unload_active_backend must not cause get_backend() to return None."""
+    import inspect
+
+    inference.unload_active_backend()
+    monkeypatch.setattr(inference, "_backend", inference.BundledBackend(model_key="2b"))
+    monkeypatch.setattr(
+        inference,
+        "load_prefs",
+        lambda: {
+            "backend": "bundled",
+            "model_key": "2b",
+            "ollama_model": "",
+            "lmstudio_model": "",
+            "lmstudio_url": "",
+        },
+    )
+    monkeypatch.setattr(inference.BundledBackend, "available", lambda _self: True)
+
+    entered = threading.Event()
+    proceed = threading.Event()
+    code_obj = inference.get_backend.__code__
+    lines, start_line = inspect.getsourcelines(inference.get_backend)
+    target_line = start_line + next(
+        idx for idx, src in enumerate(lines) if "return cached" in src or "return _backend" in src
+    )
+
+    def pause_before_return(frame, event, _arg):
+        if event == "line" and frame.f_code is code_obj and frame.f_lineno == target_line:
+            if not entered.is_set():
+                entered.set()
+                proceed.wait(timeout=2.0)
+        return pause_before_return
+
+    out = {}
+
+    def read_backend():
+        sys.settrace(pause_before_return)
+        try:
+            out["backend"] = inference.get_backend()
+        finally:
+            sys.settrace(None)
+
+    thread = threading.Thread(target=read_backend)
+    thread.start()
+    assert entered.wait(timeout=2.0)
+
+    unload_done = threading.Event()
+
+    def unload_and_signal():
+        inference.unload_active_backend()
+        unload_done.set()
+
+    unloader = threading.Thread(target=unload_and_signal)
+    unloader.start()
+    # Give unload a beat to reach _BACKEND_LOCK (if guarded) before resuming reader.
+    time.sleep(0.03)
+    proceed.set()
+
+    thread.join(timeout=2.0)
+    unloader.join(timeout=2.0)
+    assert unload_done.is_set()
+    assert out["backend"] is not None
+    inference.unload_active_backend()
+
+
+def test_get_backend_stale_probe_does_not_clobber_newer_preference(monkeypatch):
+    """A slow backend probe from an old preference must not overwrite a newer selection."""
+    inference.unload_active_backend()
+    probe_started = threading.Event()
+    allow_probe_finish = threading.Event()
+    current_prefs = {
+        "backend": "ollama",
+        "model_key": "2b",
+        "ollama_model": "",
+        "lmstudio_model": "",
+        "lmstudio_url": "",
+    }
+
+    def slow_ollama_available(_self):
+        probe_started.set()
+        allow_probe_finish.wait(timeout=2.0)
+        return True
+
+    monkeypatch.setattr(inference, "load_prefs", lambda: dict(current_prefs))
+    monkeypatch.setattr(inference.OllamaBackend, "available", slow_ollama_available)
+    monkeypatch.setattr(inference.LMStudioBackend, "available", lambda _self: False)
+    monkeypatch.setattr(inference.BundledBackend, "available", lambda _self: True)
+
+    stale_thread = threading.Thread(
+        target=lambda: inference.get_backend(force_refresh=True)
+    )
+    stale_thread.start()
+    assert probe_started.wait(timeout=2.0)
+
+    current_prefs["backend"] = "bundled"
+    inference.unload_active_backend()
+    newer = inference.get_backend(force_refresh=True)
+    assert isinstance(newer, inference.BundledBackend)
+
+    allow_probe_finish.set()
+    stale_thread.join(timeout=2.0)
+
+    assert isinstance(inference.get_backend(), inference.BundledBackend)
+    inference.unload_active_backend()
+
+
+def test_load_bundled_model_completes_without_deadlock(monkeypatch):
+    """Calling get_backend inside load_bundled_model must not deadlock on generation lock."""
+    inference.unload_active_backend()
+    monkeypatch.setattr(
+        inference,
+        "load_prefs",
+        lambda: {
+            "backend": "bundled",
+            "model_key": "2b",
+            "ollama_model": "",
+            "lmstudio_model": "",
+            "lmstudio_url": "",
+        },
+    )
+    monkeypatch.setattr(inference.BundledBackend, "available", lambda _self: True)
+    monkeypatch.setattr(inference.BundledBackend, "_ensure_loaded", lambda _self: None)
+
+    result = inference.load_bundled_model()
+    assert result["loaded"] is False
+    assert isinstance(inference.get_backend(), inference.BundledBackend)
+    inference.unload_active_backend()
+
