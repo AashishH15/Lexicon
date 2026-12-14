@@ -157,6 +157,7 @@ async function saveSettings(settings, tabId) {
 
 const DICTIONARY_SYNC_COOLDOWN_MS = 3000;
 let dictionaryLastSyncAt = 0;
+let settingsTaskPromise = null;
 let dictionarySyncPromise = null;
 
 function validateDictionarySnapshot(snapshot) {
@@ -174,16 +175,17 @@ function validateDictionarySnapshot(snapshot) {
   };
 }
 
-function scheduleDictionaryTask(task) {
-  const previous = dictionarySyncPromise || Promise.resolve();
+// Serialize every readSettings -> saveSettings cycle on the single storage key.
+function scheduleSettingsTask(task) {
+  const previous = settingsTaskPromise || Promise.resolve();
   const next = previous.then(task, task);
-  dictionarySyncPromise = next;
+  settingsTaskPromise = next;
   next.then(
     () => {
-      if (dictionarySyncPromise === next) dictionarySyncPromise = null;
+      if (settingsTaskPromise === next) settingsTaskPromise = null;
     },
     () => {
-      if (dictionarySyncPromise === next) dictionarySyncPromise = null;
+      if (settingsTaskPromise === next) settingsTaskPromise = null;
     },
   );
   return next;
@@ -257,7 +259,7 @@ function synchronizeDictionary({ force = false } = {}) {
     return readSettings();
   }
 
-  return scheduleDictionaryTask(async () => {
+  const syncPromise = scheduleSettingsTask(async () => {
     const cached = await readSettings();
     try {
       const result = await synchronizeDictionaryCore(cached);
@@ -269,13 +271,23 @@ function synchronizeDictionary({ force = false } = {}) {
       return cached;
     }
   });
+  dictionarySyncPromise = syncPromise;
+  syncPromise.then(
+    () => {
+      if (dictionarySyncPromise === syncPromise) dictionarySyncPromise = null;
+    },
+    () => {
+      if (dictionarySyncPromise === syncPromise) dictionarySyncPromise = null;
+    },
+  );
+  return syncPromise;
 }
 
 async function mutateDictionary(op, value) {
   const word = normalizeDictionaryWord(value);
   if (!word) return { ok: false, error: "invalid-dictionary-word" };
 
-  return scheduleDictionaryTask(async () => {
+  return scheduleSettingsTask(async () => {
     let settings = await readSettings();
     const currentWords = normalizeDictionary(settings.userDictionary);
     const key = word.toLowerCase();
@@ -521,6 +533,24 @@ browser.commands.onCommand.addListener(async (command) => {
   }
 });
 
+function updateSettingsQueued(msg, sender, buildNextSettings, siteOverride) {
+  return scheduleSettingsTask(async () => {
+    try {
+      const settings = await readSettings();
+      const saved = await saveSettings(
+        buildNextSettings(settings),
+        Number.isInteger(msg.tabId) ? msg.tabId : undefined,
+      );
+      return settingsForSite(
+        saved,
+        siteOverride ?? (msg.site || senderSite(sender)),
+      );
+    } catch (error) {
+      return { ok: false, error: error?.message || "settings-save-failed" };
+    }
+  });
+}
+
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "lexicon:get-ai-status") {
     return (async () => {
@@ -582,53 +612,33 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:set-paused") {
-    return (async () => {
-      try {
-        const settings = await readSettings();
-        const saved = await saveSettings(
-          { ...settings, paused: Boolean(msg.paused) },
-          Number.isInteger(msg.tabId) ? msg.tabId : undefined,
-        );
-        return settingsForSite(saved, msg.site || senderSite(sender));
-      } catch (error) {
-        return { ok: false, error: error?.message || "settings-save-failed" };
-      }
-    })();
+    return updateSettingsQueued(msg, sender, (settings) => ({
+      ...settings,
+      paused: Boolean(msg.paused),
+    }));
   }
 
   if (msg?.type === "lexicon:set-site-disabled") {
-    return (async () => {
-      const site = normalizeSite(msg.site || senderSite(sender));
-      if (!site) return { ok: false, error: "invalid-site" };
-      try {
-        const settings = await readSettings();
+    const site = normalizeSite(msg.site || senderSite(sender));
+    if (!site) return Promise.resolve({ ok: false, error: "invalid-site" });
+    return updateSettingsQueued(
+      msg,
+      sender,
+      (settings) => {
         const disabledSites = new Set(settings.disabledSites);
         if (msg.disabled) disabledSites.add(site);
         else disabledSites.delete(site);
-        const saved = await saveSettings(
-          { ...settings, disabledSites: [...disabledSites] },
-          Number.isInteger(msg.tabId) ? msg.tabId : undefined,
-        );
-        return settingsForSite(saved, site);
-      } catch (error) {
-        return { ok: false, error: error?.message || "settings-save-failed" };
-      }
-    })();
+        return { ...settings, disabledSites: [...disabledSites] };
+      },
+      site,
+    );
   }
 
   if (msg?.type === "lexicon:set-deep-auto-run") {
-    return (async () => {
-      try {
-        const settings = await readSettings();
-        const saved = await saveSettings(
-          { ...settings, deepAutoRun: Boolean(msg.enabled) },
-          Number.isInteger(msg.tabId) ? msg.tabId : undefined,
-        );
-        return settingsForSite(saved, msg.site || senderSite(sender));
-      } catch (error) {
-        return { ok: false, error: error?.message || "settings-save-failed" };
-      }
-    })();
+    return updateSettingsQueued(msg, sender, (settings) => ({
+      ...settings,
+      deepAutoRun: Boolean(msg.enabled),
+    }));
   }
 
   if (msg?.type === "lexicon:active-field") {
