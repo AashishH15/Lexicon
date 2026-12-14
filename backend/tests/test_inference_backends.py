@@ -807,3 +807,176 @@ def test_strip_think_is_linear_on_repeated_open_tags():
     assert result == payload
     assert elapsed < 0.25
 
+
+def _patch_bundled_loader(monkeypatch, factory):
+    """Stub disk prefs and model lookup so _ensure_loaded exercises real caching."""
+    import llama_cpp
+
+    monkeypatch.setattr(inference, "is_model_file_available", lambda _key: True)
+    monkeypatch.setattr(inference, "model_path", lambda _key: "fake-model.gguf")
+    monkeypatch.setattr(
+        inference,
+        "load_prefs",
+        lambda: {
+            "backend": "bundled",
+            "model_key": "2b",
+            "device": "cpu",
+            "limit_vram_offload": False,
+        },
+    )
+    monkeypatch.setattr(llama_cpp, "Llama", factory)
+
+
+def test_bundled_complete_resets_abort_callback_after_cancel_and_keeps_noop_alive(monkeypatch):
+    """Cancellation must reset ctx to a persistent no-op callback even when _llm is cleared."""
+    import ctypes
+    import gc
+    import weakref
+
+    import llama_cpp
+
+    inference.unload_active_backend()
+    fake_ctx = ctypes.c_void_p(0xCAFEBABE)
+    callback_calls = []
+
+    def capture_set_abort(ctx, cb, _data):
+        callback_calls.append((ctx, cb, weakref.ref(cb)))
+
+    monkeypatch.setattr(llama_cpp, "llama_set_abort_callback", capture_set_abort)
+
+    event = threading.Event()
+
+    class CancellingSession:
+        ctx = fake_ctx
+
+        def create_chat_completion(self, **kwargs):
+            event.set()
+            raise RuntimeError("llama_decode returned 2")
+
+    session = CancellingSession()
+    backend = inference.BundledBackend(model_key="2b")
+    backend._llm = session
+    backend._ensure_loaded = lambda: None
+    monkeypatch.setitem(inference._CACHED_BUNDLED_LLM, "llm", session)
+
+    with pytest.raises(InferenceCancelled):
+        backend.complete("prompt", "text", cancel_event=event)
+
+    gc.collect()
+    assert len(callback_calls) == 2
+    assert callback_calls[0][1] is not callback_calls[1][1]
+    assert callback_calls[1][2]() is not None
+    assert inference._CACHED_BUNDLED_LLM["llm"] is None
+    inference.unload_active_backend()
+
+
+def test_bundled_complete_keeps_noop_abort_alive_after_success(monkeypatch):
+    """A successful run must leave ctx pointing at a live no-op callback after return."""
+    import ctypes
+    import gc
+    import weakref
+
+    import llama_cpp
+
+    inference.unload_active_backend()
+    callback_calls = []
+
+    def capture_set_abort(ctx, cb, _data):
+        callback_calls.append(weakref.ref(cb))
+
+    monkeypatch.setattr(llama_cpp, "llama_set_abort_callback", capture_set_abort)
+
+    class OkSession:
+        ctx = ctypes.c_void_p(0xCAFEBABE)
+
+        def create_chat_completion(self, **kwargs):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    backend = inference.BundledBackend(model_key="2b")
+    backend._llm = OkSession()
+    backend._ensure_loaded = lambda: None
+
+    assert backend.complete("prompt", "text") == "ok"
+    gc.collect()
+    assert len(callback_calls) == 2
+    assert callback_calls[-1]() is not None
+    inference.unload_active_backend()
+
+
+def test_bundled_complete_evicts_broken_session_before_retry_and_recovers(monkeypatch):
+    """A failing session must be evicted from the global cache so retry loads a fresh one."""
+    inference.unload_active_backend()
+    created = []
+
+    class RecoveringLlama:
+        _chat_handlers = {}
+        chat_format = "chatml"
+        chat_handler = None
+        ctx = None
+
+        def __init__(self, **_kwargs):
+            self.session_id = len(created) + 1
+            created.append(self)
+
+        def create_chat_completion(self, **_kwargs):
+            if self.session_id == 1:
+                raise OSError("wedged session")
+            return {"choices": [{"message": {"content": f"recovered-{self.session_id}"}}]}
+
+    _patch_bundled_loader(monkeypatch, lambda **kw: RecoveringLlama(**kw))
+
+    backend = inference.BundledBackend(model_key="2b")
+    result = backend.complete("Rewrite", "Hello")
+
+    assert result == "recovered-2"
+    assert len(created) == 2
+    assert inference._CACHED_BUNDLED_LLM["llm"] is created[1]
+    inference.unload_active_backend()
+
+
+def test_bundled_complete_evicts_broken_session_after_retry_failure(monkeypatch):
+    """Even when retry also fails, the broken session must not stay cached for future calls."""
+    import ctypes
+
+    import llama_cpp
+
+    inference.unload_active_backend()
+    abort_calls = []
+    monkeypatch.setattr(
+        llama_cpp,
+        "llama_set_abort_callback",
+        lambda ctx, cb, _d: abort_calls.append((ctx.value, cb)),
+    )
+
+    created = []
+
+    class FlakyTwoLoadLlama:
+        _chat_handlers = {}
+        chat_format = "chatml"
+        chat_handler = None
+
+        def __init__(self, **_kwargs):
+            self.session_id = len(created) + 1
+            self.ctx = ctypes.c_void_p(0x1000 + self.session_id)
+            created.append(self)
+
+        def create_chat_completion(self, **_kwargs):
+            if self.session_id <= 2:
+                raise OSError(f"broken-{self.session_id}")
+            return {"choices": [{"message": {"content": "healthy-3"}}]}
+
+    _patch_bundled_loader(monkeypatch, lambda **kw: FlakyTwoLoadLlama(**kw))
+
+    with pytest.raises(InferenceUnavailable):
+        inference.BundledBackend(model_key="2b").complete("Rewrite", "First")
+
+    assert len(created) == 2
+    assert inference._CACHED_BUNDLED_LLM["llm"] is None
+    # Both session #1 and retry session #2 must have had abort callback reset before eviction.
+    assert [c[0] for c in abort_calls] == [0x1001, 0x1001, 0x1002, 0x1002]
+
+    # Next call recovers cleanly with session #3.
+    assert inference.BundledBackend(model_key="2b").complete("Rewrite", "Second") == "healthy-3"
+    assert len(created) == 3
+    inference.unload_active_backend()
+
