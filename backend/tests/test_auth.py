@@ -127,3 +127,52 @@ def test_authenticated_request_succeeds_with_handshake_token():
     )
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_unauthorized_response_includes_cors_for_allowed_origins():
+    """401 responses must include CORS headers for trusted desktop and extension origins."""
+    client = TestClient(app)
+    allowed_origins = [
+        "http://tauri.localhost",
+        "tauri://localhost",
+        "http://localhost:5173",
+        "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg",
+        "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade",
+    ]
+    for origin in allowed_origins:
+        response = client.get(
+            "/dictionary",
+            headers={"Authorization": "Bearer expired-token", "Origin": origin},
+        )
+        assert response.status_code == 401
+        assert response.headers.get("access-control-allow-origin") == origin
+
+
+def test_unauthorized_response_omits_cors_for_disallowed_origin():
+    """401 responses must omit CORS headers when the origin is untrusted."""
+    client = TestClient(app)
+    for origin in (
+        "https://malicious-website.com",
+        "moz-extension://not-a-valid-uuid",
+    ):
+        response = client.get(
+            "/dictionary",
+            headers={"Authorization": "Bearer expired-token", "Origin": origin},
+        )
+        assert response.status_code == 401
+        assert "access-control-allow-origin" not in response.headers
+
+
+def test_preflight_options_allows_authorization_header():
+    """CORS preflight requests must continue passing for trusted origins."""
+    client = TestClient(app)
+    response = client.options(
+        "/grammar/check",
+        headers={
+            "Origin": "http://tauri.localhost",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Authorization,Content-Type",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "http://tauri.localhost"

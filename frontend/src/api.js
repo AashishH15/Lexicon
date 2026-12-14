@@ -34,13 +34,18 @@ export function setCachedAuthToken(token) {
   cachedAuthToken = token;
 }
 
-export async function getAuthToken() {
-  if (cachedAuthToken) return cachedAuthToken;
+export async function getAuthToken(forceRefresh = false) {
+  if (cachedAuthToken && !forceRefresh) return cachedAuthToken;
   if (isTauriRuntime()) {
     try {
-      cachedAuthToken = await invoke("get_auth_token");
+      cachedAuthToken = forceRefresh
+        ? await invoke("get_auth_token", { refresh: true })
+        : await invoke("get_auth_token");
       return cachedAuthToken;
     } catch {
+      if (forceRefresh) {
+        cachedAuthToken = null;
+      }
       // Failed to retrieve via Tauri IPC
     }
   }
@@ -68,7 +73,9 @@ export async function getAuthToken() {
 
 export async function restartBackend() {
   cachedAuthToken =
-    typeof import.meta !== "undefined" && import.meta.env?.MODE === "test"
+    typeof import.meta !== "undefined" &&
+    import.meta.env?.MODE === "test" &&
+    !isTauriRuntime()
       ? "test-token"
       : null;
   if (isTauriRuntime()) {
@@ -100,6 +107,31 @@ export async function restartBackend() {
   }
 }
 
+async function retryWithFreshToken(
+  url,
+  options,
+  baseHeaders,
+  response,
+  skipIfUnchangedToken = null,
+) {
+  if (response?.status !== 401) {
+    return response;
+  }
+  cachedAuthToken = null;
+  const refreshed = await getAuthToken(true);
+  if (!refreshed || (skipIfUnchangedToken && refreshed === skipIfUnchangedToken)) {
+    return response;
+  }
+  const retryResponse = await fetch(url, {
+    ...options,
+    headers: { ...baseHeaders, Authorization: `Bearer ${refreshed}` },
+  });
+  if (retryResponse?.status === 401) {
+    cachedAuthToken = null;
+  }
+  return retryResponse;
+}
+
 export async function request(path, options, { touchActivity } = {}) {
   const isPassivePoll =
     path === "/dictionary" ||
@@ -109,6 +141,7 @@ export async function request(path, options, { touchActivity } = {}) {
     touchActivity !== undefined ? touchActivity : !isPassivePoll;
   await ensureBackend(shouldTouch);
   const apiUrl = getApiUrl();
+  const url = `${apiUrl}${path}`;
   const token = await getAuthToken();
 
   const headers = { ...(options?.headers || {}) };
@@ -118,28 +151,33 @@ export async function request(path, options, { touchActivity } = {}) {
   const opts = { ...options, headers };
 
   try {
-    const response = await fetch(`${apiUrl}${path}`, opts);
-    if (response.status === 401) {
-      cachedAuthToken = null;
-      const refreshed = await getAuthToken();
-      if (refreshed) {
-        const retryHeaders = { ...headers, Authorization: `Bearer ${refreshed}` };
-        return fetch(`${apiUrl}${path}`, { ...options, headers: retryHeaders });
-      }
-    }
-    return response;
+    const response = await fetch(url, opts);
+    return retryWithFreshToken(url, options, headers, response);
   } catch (error) {
     if (error?.name === "AbortError") {
       throw error;
     }
-    // The idle monitor may have stopped the sidecar between the first
-    // lifecycle check and the HTTP request. Start it once and retry.
+    // The idle monitor or sidecar restart may have cycled the backend
+    // mid-flight. Start it if needed and refresh the token before retrying.
     await ensureBackend(shouldTouch);
-    const retryToken = await getAuthToken();
+    const inTauri = isTauriRuntime();
+    if (inTauri) {
+      cachedAuthToken = null;
+    }
+    const retryToken = await getAuthToken(inTauri);
     if (retryToken) {
       headers["Authorization"] = `Bearer ${retryToken}`;
+    } else {
+      delete headers["Authorization"];
     }
-    return fetch(`${apiUrl}${path}`, { ...options, headers });
+    const retryResponse = await fetch(url, { ...options, headers });
+    return retryWithFreshToken(
+      url,
+      options,
+      headers,
+      retryResponse,
+      inTauri ? retryToken : null,
+    );
   }
 }
 
