@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lexicon iframe host</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font-family: system-ui, sans-serif;
+        background: #f7f6f3;
+        color: #1c1b18;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 12px;
+      }
+      iframe {
+        width: 100%;
+        max-width: 640px;
+        height: 220px;
+        border: 1px solid #d5d2c8;
+        border-radius: 8px;
+        background: #fff;
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        margin-top: 20px;
+        max-width: 640px;
+      }
+      textarea {
+        min-height: 80px;
+        padding: 10px 12px;
+        font: 15px/1.5 system-ui, sans-serif;
+        border: 1px solid #d5d2c8;
+        border-radius: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Iframe host</h1>
+    <iframe
+      id="editor-frame"
+      title="Editor frame"
+      src="./iframe-inner.html"
+    ></iframe>
+    <label>
+      Host notes (top document)
+      <textarea id="host-notes" aria-label="Host notes textarea"></textarea>
+    </label>
+    <script>
+      // Cross-origin hosts set ?inner= to an absolute URL on another origin.
+      const params = new URLSearchParams(location.search);
+      const inner = params.get("inner");
+      if (inner) {
+        document.getElementById("editor-frame").src = inner;
+      }
+    </script>
+  </body>
+</html>
