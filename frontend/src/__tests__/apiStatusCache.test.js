@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
+import { invoke } from "@tauri-apps/api/core";
 import {
   deleteModel,
   getAiStatus,
+  getAiStatusLite,
   invalidateAiStatus,
   setAiPreference,
   setProofreadingLanguage,
@@ -26,6 +28,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
+  delete globalThis.window;
+  vi.mocked(invoke).mockReset();
 });
 
 describe("getAiStatus cache", () => {
@@ -135,5 +139,49 @@ describe("proofreading language", () => {
     const [url, options] = fetchMock.mock.calls[0];
     expect(url).toContain("/proofreading/language");
     expect(JSON.parse(options.body)).toEqual({ language: "es" });
+  });
+});
+
+describe("getAiStatusLite passive status endpoint", () => {
+  it("polls /ai/status/lite passively without overwriting full status cache", async () => {
+    fetchMock.mockResolvedValueOnce(
+      okJson({
+        marker: "full",
+        hardware: { recommended_tier: { key: "2b" } },
+      }),
+    );
+    const full = await getAiStatus();
+    expect(full.marker).toBe("full");
+
+    globalThis.window = { __TAURI_INTERNALS__: {} };
+    fetchMock.mockResolvedValueOnce(
+      okJson({
+        is_model_loaded: true,
+        loaded_model_key: "2b",
+      }),
+    );
+
+    const lite = await getAiStatusLite();
+    expect(lite).toEqual({
+      is_model_loaded: true,
+      loaded_model_key: "2b",
+    });
+
+    const [liteUrl] = fetchMock.mock.calls[1];
+    expect(liteUrl).toMatch(/\/ai\/status\/lite$/);
+    expect(invoke).toHaveBeenCalledWith("ensure_backend", {
+      touch_activity: false,
+      touchActivity: false,
+    });
+
+    // Full getAiStatus cache must keep its richer hardware/tier fields intact
+    const cachedFull = await getAiStatus();
+    expect(cachedFull).toBe(full);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws when /ai/status/lite returns an error status", async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+    await expect(getAiStatusLite()).rejects.toThrow("503");
   });
 });

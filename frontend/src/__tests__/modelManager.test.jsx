@@ -9,6 +9,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 // Mock the API module
 vi.mock("../api.js", () => ({
   getAiStatus: vi.fn(),
+  getAiStatusLite: vi.fn(),
   downloadModel: vi.fn(),
   getModelStatus: vi.fn(),
   cancelModelDownload: vi.fn(),
@@ -908,5 +909,121 @@ describe("ModelManager Memory Residency and Eager Switching", () => {
 
     expect(container.textContent).toContain("Downloading model");
     expect(container.textContent).toContain("1500 / 3000 MB");
+  });
+
+  it("polls /ai/status/lite every 8s while loaded and preserves initial metadata", async () => {
+    vi.useFakeTimers();
+    try {
+      api.getAiStatus.mockResolvedValueOnce({
+        ...memoryStatus({ isLoaded: true, loadedKey: "2b", prefKey: "2b" }),
+        hardware: {
+          recommended_tier: {
+            key: "2b",
+            label: "Standard",
+            badge: "Recommended for your hardware",
+          },
+        },
+        gpu_info: {
+          recommended_tier: { key: "2b" },
+        },
+        tier_upgrades: {
+          "2b": {
+            upgrade_available: true,
+            tier_name: "Standard",
+            accuracy_gain: "+185%",
+            size_diff: "+1.4 GB",
+          },
+        },
+      });
+
+      api.getAiStatusLite
+        .mockResolvedValueOnce({
+          ...memoryStatus({ isLoaded: true, loadedKey: "2b", prefKey: "2b" }),
+        })
+        .mockResolvedValueOnce({
+          ...memoryStatus({ isLoaded: false, loadedKey: null, prefKey: "2b" }),
+        });
+
+      await act(async () => {
+        root.render(<ModelManager mode="settings" onPreferenceChange={vi.fn()} />);
+      });
+
+      expect(api.getAiStatus).toHaveBeenCalledTimes(1);
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(0);
+      expect(container.querySelector('[data-testid="recommended-tier-2b"]')?.textContent).toContain(
+        "Recommended"
+      );
+      expect(container.querySelector('[data-testid="upgrade-button-2b"]')).not.toBeNull();
+      expect(container.textContent).toContain("Active in memory");
+
+      // First 8s tick uses lite endpoint and keeps full hardware/upgrade metadata intact
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+
+      expect(api.getAiStatus).toHaveBeenCalledTimes(1);
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[data-testid="recommended-tier-2b"]')?.textContent).toContain(
+        "Recommended"
+      );
+      expect(container.querySelector('[data-testid="upgrade-button-2b"]')).not.toBeNull();
+      expect(container.textContent).toContain("Active in memory");
+
+      // Second 8s tick observes backend auto-unload and flips UI to Idle
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+
+      expect(api.getAiStatus).toHaveBeenCalledTimes(1);
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("Idle");
+      expect(container.querySelector('[data-testid="load-model-button"]')).not.toBeNull();
+
+      // Interval stops once is_model_loaded becomes false
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(16000);
+      });
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps polling /ai/status/lite smoothly when a transient poll fails", async () => {
+    vi.useFakeTimers();
+    try {
+      api.getAiStatus.mockResolvedValueOnce(
+        memoryStatus({ isLoaded: true, loadedKey: "2b", prefKey: "2b" })
+      );
+      api.getAiStatusLite
+        .mockRejectedValueOnce(new Error("transient timeout"))
+        .mockResolvedValueOnce(
+          memoryStatus({ isLoaded: false, loadedKey: null, prefKey: "2b" })
+        );
+
+      await act(async () => {
+        root.render(<ModelManager mode="settings" onPreferenceChange={vi.fn()} />);
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("Active in memory");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(8000);
+      });
+      expect(api.getAiStatusLite).toHaveBeenCalledTimes(2);
+      expect(container.textContent).toContain("Idle");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.useRealTimers();
+    }
   });
 });

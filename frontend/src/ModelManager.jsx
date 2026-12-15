@@ -3,6 +3,7 @@ import { ArrowsClockwise, Cpu, DownloadSimple, TrashSimple } from "@phosphor-ico
 import Toggle from "./Toggle.jsx";
 import {
   getAiStatus,
+  getAiStatusLite,
   downloadModel,
   getModelStatus,
   cancelModelDownload,
@@ -625,7 +626,7 @@ export default function ModelManager({
   useEffect(() => {
     if (!status?.is_model_loaded) return undefined;
     const interval = setInterval(() => {
-      refreshStatus();
+      refreshLoadedStatus();
     }, 8000);
     return () => clearInterval(interval);
   }, [status?.is_model_loaded]);
@@ -714,6 +715,18 @@ export default function ModelManager({
             ? s.lmstudio_available
             : Boolean(s.models_ready?.[s.preference?.model_key || s.model_key]);
       if (ready && onConfigured) onConfigured();
+    } catch {
+      /* best-effort */
+    }
+  }
+
+  async function refreshLoadedStatus() {
+    try {
+      const s = await getAiStatusLite();
+      if (!s || typeof s !== "object") return;
+      // Merge lite residency fields so mount metadata (hardware, gpu_info,
+      // and tier_upgrades) stays intact across background polls.
+      setStatus((prev) => ({ ...prev, ...s }));
     } catch {
       /* best-effort */
     }
