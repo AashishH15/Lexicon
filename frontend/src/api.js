@@ -136,6 +136,7 @@ export async function request(path, options, { touchActivity } = {}) {
   const isPassivePoll =
     path === "/dictionary" ||
     path === "/ai/status" ||
+    path === "/ai/status/lite" ||
     path.startsWith("/model/status");
   const shouldTouch =
     touchActivity !== undefined ? touchActivity : !isPassivePoll;
@@ -281,6 +282,15 @@ export async function getAiStatus({ force = false } = {}) {
       aiStatusInflight = null;
     }
   }
+}
+
+// Poll the fast subset of /ai/status for residency checks without caching partial data.
+export async function getAiStatusLite() {
+  const response = await request("/ai/status/lite");
+  if (!response.ok) {
+    throw new Error(`AI status lite failed: ${response.status}`);
+  }
+  return response.json();
 }
 
 // Read the user's persisted backend preference.
