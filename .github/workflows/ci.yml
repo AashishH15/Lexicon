@@ -172,11 +172,41 @@ jobs:
             e2e/test-results
           retention-days: 7
 
+  # Cheap path gate so the heavy smoke runs on relevant PRs only, not every PR.
+  # Master pushes still always run the smoke (see tauri-driver-smoke if: below).
+  changes-tauri-smoke:
+    name: changes-tauri-smoke
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs:
+      tauri: ${{ steps.filter.outputs.tauri }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            tauri:
+              - 'frontend/src-tauri/**'
+              - 'e2e/tests/tauri/**'
+              - '.github/workflows/ci.yml'
+
   tauri-driver-smoke:
     name: tauri-driver-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: changes-tauri-smoke
+    # Master: always. PRs: only when Tauri, native smoke, or this workflow file changed.
+    # always() is required so a skipped gate on master push does not skip this job.
+    if: |
+      always() && !cancelled() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/master') ||
+        (
+          github.event_name == 'pull_request' &&
+          needs.changes-tauri-smoke.result == 'success' &&
+          needs.changes-tauri-smoke.outputs.tauri == 'true'
+        )
+      )
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux Tauri & WebDriver dependencies
