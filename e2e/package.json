@@ -1,0 +1,20 @@
+{
+  "name": "lexicon-e2e",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:frontend": "playwright test --project=frontend",
+    "test:extension": "playwright test --project=extension",
+    "test:website": "playwright test --project=website",
+    "test:fullstack": "playwright test --project=fullstack",
+    "test:visual": "playwright test --project=visual",
+    "test:tauri": "node tests/tauri/native-smoke.mjs",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.0",
+    "@types/node": "^22.0.0"
+  }
+}
