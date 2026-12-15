@@ -127,3 +127,83 @@ jobs:
         run: mkdir -p lexicon-backend jre models
       - run: cargo check
       - run: cargo test
+
+  e2e-playwright:
+    name: e2e-playwright
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            frontend/package-lock.json
+            e2e/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install backend Python dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Install Playwright and Chromium
+        working-directory: e2e
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Type-check E2E sources
+        working-directory: e2e
+        run: npx tsc --noEmit
+      # global-setup.ts builds the unpacked Chrome extension before every run.
+      - name: Run Playwright E2E suites
+        working-directory: e2e
+        run: npx playwright test --project=frontend --project=extension --project=website --project=fullstack
+      - name: Upload Playwright reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
+  tauri-driver-smoke:
+    name: tauri-driver-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux Tauri & WebDriver dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+      - name: Build frontend dist
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Create placeholder sidecar resources
+        run: mkdir -p frontend/src-tauri/lexicon-backend frontend/src-tauri/jre frontend/src-tauri/models
+      # Plain `cargo build` leaves out Tauri's custom-protocol feature. The binary
+      # then loads devUrl (http://localhost:5173) instead of the embedded frontend/dist.
+      - name: Build Tauri debug binary
+        working-directory: frontend/src-tauri
+        run: cargo build --features tauri/custom-protocol
+      # dbus-run-session gives single-instance and the tray a session bus under xvfb.
+      - name: Run tauri-driver native smoke test
+        run: dbus-run-session -- xvfb-run -a node e2e/tests/tauri/native-smoke.mjs
