@@ -66,6 +66,30 @@ test.describe("Extension iframe coverage", () => {
         ).toBeVisible();
       });
     }
+
+    test("ignores untrusted iframe query parameters and non-numeric ports", async ({
+      extensionContext,
+      fixtureServer,
+    }) => {
+      const page = await extensionContext.newPage();
+      await page.route("https://evil.example/**", (route) => route.abort());
+      await page.goto(
+        `${fixtureServer.url}/iframe-host.html?inner=${encodeURIComponent("https://evil.example/evil.html")}&port=1234abc`,
+      );
+
+      await expect(
+        page.frameLocator("#editor-frame").locator("#frame-notes"),
+      ).toBeVisible();
+      await expect(page.locator("#editor-frame")).toHaveAttribute(
+        "src",
+        "./iframe-inner.html",
+      );
+      const childUrl = page
+        .frames()
+        .find((f) => f !== page.mainFrame())
+        ?.url();
+      expect(childUrl).toBe(`${fixtureServer.url}/iframe-inner.html`);
+    });
   });
 
   test.describe("cross-origin iframe (127.0.0.1 ↔ localhost)", () => {
@@ -100,10 +124,9 @@ test.describe("Extension iframe coverage", () => {
           },
         ]);
 
-        const innerUrl = `${crossOriginServer!.url}/iframe-inner.html`;
         const page = await extensionContext.newPage();
         await page.goto(
-          `${fixtureServer.url}/iframe-host.html?inner=${encodeURIComponent(innerUrl)}`,
+          `${fixtureServer.url}/iframe-host.html?port=${crossOriginServer!.port}`,
         );
 
         await expect

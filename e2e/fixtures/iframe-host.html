@@ -54,11 +54,14 @@
       <textarea id="host-notes" aria-label="Host notes textarea"></textarea>
     </label>
     <script>
-      // Cross-origin hosts set ?inner= to an absolute URL on another origin.
-      const params = new URLSearchParams(location.search);
-      const inner = params.get("inner");
-      if (inner) {
-        document.getElementById("editor-frame").src = inner;
+      // Cross-origin hosts pass only a validated numeric loopback port (?port=).
+      const rawPort = new URLSearchParams(location.search).get("port");
+      if (rawPort && /^\d{1,5}$/.test(rawPort)) {
+        const port = Math.trunc(Number.parseInt(rawPort, 10));
+        if (Number.isInteger(port) && port >= 1 && port <= 65535) {
+          document.getElementById("editor-frame").src =
+            `http://localhost:${port}/iframe-inner.html`;
+        }
       }
     </script>
   </body>
