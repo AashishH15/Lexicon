@@ -504,7 +504,7 @@ export default function ModelManager({
             bytes_done: s.active_download.bytes_done || 0,
             bytes_total: s.active_download.bytes_total || 0,
           });
-          startPolling();
+          startPolling(dlKey);
         }
       })
       .catch(() => {
@@ -569,7 +569,7 @@ export default function ModelManager({
         bytes_total: activeDownload.bytesTotal,
       });
       if (!pollRef.current) {
-        startPolling();
+        startPolling(activeDownload.modelKey || modelKey);
       }
     } else if (activeDownload.isComplete) {
       stopPolling();
@@ -660,11 +660,12 @@ export default function ModelManager({
     }
   }
 
-  function startPolling() {
+  function startPolling(pollKey = modelKey) {
+    const targetKey = pollKey || modelKey;
     stopPolling();
     pollRef.current = setInterval(async () => {
       try {
-        const st = await getModelStatus(modelKey);
+        const st = await getModelStatus(targetKey);
         setProgress({ bytes_done: st.bytes_done, bytes_total: st.bytes_total });
         if (st.state === "ready") {
           stopPolling();
@@ -673,7 +674,7 @@ export default function ModelManager({
           if (onPreferenceChange) {
             onPreferenceChange({
               backend: "bundled",
-              model_key: modelKey,
+              model_key: targetKey,
               lmstudio_url: lmStudioUrl,
               lmstudio_api_key: lmStudioApiKeyForSave(),
             });
@@ -804,7 +805,7 @@ export default function ModelManager({
     setPhase("downloading");
     setProgress({ bytes_done: 0, bytes_total: 0 });
     setReclaimMessage("");
-    startPolling();
+    startPolling(modelKey);
     onStartDownload?.(modelKey);
     window.dispatchEvent(
       new CustomEvent("lexicon:model-download-start", { detail: { modelKey } })
@@ -867,7 +868,7 @@ export default function ModelManager({
     setReclaimMessage("");
     setPhase("downloading");
     setProgress({ bytes_done: 0, bytes_total: 0 });
-    startPolling();
+    startPolling(targetKey);
     onStartDownload?.(targetKey);
     window.dispatchEvent(
       new CustomEvent("lexicon:model-download-start", { detail: { modelKey: targetKey } })
