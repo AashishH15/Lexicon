@@ -1,0 +1,214 @@
+import type { APIRequestContext } from "@playwright/test";
+import { expect, test, type FullstackEnv } from "../../fixtures/fullstack";
+
+// Chrome derives this ID from the `key` field in extension/chrome/manifest.json.
+// backend/main.py pins the same origin in EXTENSION_ORIGINS.
+const PINNED_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg";
+
+async function fetchBearerToken(
+  request: APIRequestContext,
+  env: FullstackEnv,
+): Promise<string> {
+  const res = await request.post(`${env.backendUrl}/auth/handshake`, {
+    headers: { Origin: env.frontendUrl },
+  });
+  expect(res.status()).toBe(200);
+  return ((await res.json()) as { token: string }).token;
+}
+
+test.describe("Full-Stack Backend + Frontend Integration", () => {
+  test("rejects bad tokens and untrusted handshake origins, and accepts trusted callers", async ({
+    request,
+    fullstackEnv,
+  }) => {
+    const { backendUrl } = fullstackEnv;
+
+    // Public probes stay open without a token.
+    expect((await request.get(`${backendUrl}/health`)).status()).toBe(200);
+    expect((await request.get(`${backendUrl}/extension/ping`)).status()).toBe(200);
+
+    // A wrong token is not the same as a missing token.
+    const badToken = await request.get(`${backendUrl}/dictionary`, {
+      headers: { Authorization: "Bearer not-the-real-token" },
+    });
+    expect(badToken.status()).toBe(401);
+
+    // The handshake must refuse origins outside the allow list, including no origin.
+    const evilHandshake = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(evilHandshake.status()).toBe(403);
+    expect(await evilHandshake.text()).not.toMatch(/"token"/);
+    const noOriginHandshake = await request.post(`${backendUrl}/auth/handshake`);
+    expect(noOriginHandshake.status()).toBe(403);
+
+    // The pinned Chrome extension origin gets a token and a matching CORS header.
+    const extHandshake = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: PINNED_EXTENSION_ORIGIN },
+    });
+    expect(extHandshake.status()).toBe(200);
+    expect(extHandshake.headers()["access-control-allow-origin"]).toBe(
+      PINNED_EXTENSION_ORIGIN,
+    );
+
+    // A valid token reaches a protected endpoint.
+    const token = await fetchBearerToken(request, fullstackEnv);
+    const ok = await request.get(`${backendUrl}/dictionary`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(ok.status()).toBe(200);
+  });
+
+  test("applies dictionary words to /grammar/check through the real pipeline", async ({
+    request,
+    fullstackEnv,
+  }) => {
+    const { backendUrl } = fullstackEnv;
+    const headers = { Authorization: `Bearer ${await fetchBearerToken(request, fullstackEnv)}` };
+    const check = async () => {
+      const res = await request.post(`${backendUrl}/grammar/check`, {
+        headers,
+        data: { text: "An errror here.", language: "en-US" },
+      });
+      expect(res.status()).toBe(200);
+      return ((await res.json()) as { matches: unknown[] }).matches;
+    };
+
+    expect(await check()).toHaveLength(1);
+
+    const add = await request.post(`${backendUrl}/dictionary/add`, {
+      headers,
+      data: { word: "errror" },
+    });
+    expect(add.status()).toBe(200);
+    expect(await check()).toHaveLength(0);
+
+    const remove = await request.post(`${backendUrl}/dictionary/remove`, {
+      headers,
+      data: { word: "errror" },
+    });
+    expect(remove.status()).toBe(200);
+    expect(await check()).toHaveLength(1);
+  });
+
+  test("enforces bearer auth and strict loopback CORS on real FastAPI server", async ({
+    request,
+    fullstackEnv,
+  }) => {
+    const unauthRes = await request.post(`${fullstackEnv.backendUrl}/grammar/check`, {
+      data: { text: "Hello errror", language: "en-US" },
+    });
+    expect(unauthRes.status()).toBe(401);
+
+    const handshakeRes = await request.post(
+      `${fullstackEnv.backendUrl}/auth/handshake`,
+      {
+        headers: { Origin: fullstackEnv.frontendUrl },
+      },
+    );
+    expect(handshakeRes.status()).toBe(200);
+    expect(handshakeRes.headers()["access-control-allow-origin"]).toBe(
+      fullstackEnv.frontendUrl,
+    );
+    const handshakeJson = (await handshakeRes.json()) as {
+      ok?: boolean;
+      token?: string;
+    };
+    expect(handshakeJson.ok).toBe(true);
+    expect(typeof handshakeJson.token).toBe("string");
+
+    const preflightRes = await request.fetch(
+      `${fullstackEnv.backendUrl}/dictionary/add`,
+      {
+        method: "OPTIONS",
+        headers: {
+          Origin: fullstackEnv.frontendUrl,
+          "Access-Control-Request-Method": "POST",
+        },
+      },
+    );
+    expect(preflightRes.status()).toBeLessThan(400);
+    expect(preflightRes.headers()["access-control-allow-origin"]).toBe(
+      fullstackEnv.frontendUrl,
+    );
+
+    const evilRes = await request.get(`${fullstackEnv.backendUrl}/health`, {
+      headers: { Origin: "https://evil.example" },
+    });
+    expect(evilRes.headers()["access-control-allow-origin"]).not.toBe(
+      "https://evil.example",
+    );
+  });
+
+  test("persists dictionary words and AI tier preference across reload against real daemon", async ({
+    page,
+    fullstackEnv,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(fullstackEnv.frontendUrl);
+
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+
+    const rewriteBtn = page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Rewrite$/ });
+    await expect(rewriteBtn).toBeEnabled();
+
+    // Open Settings -> Your Dictionary -> add a custom word
+    await page.locator('button[aria-label="Open settings"]').click();
+    const settingsDialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(settingsDialog).toBeVisible();
+
+    await settingsDialog.getByRole("button", { name: "Your Dictionary" }).click();
+    await settingsDialog
+      .locator('input[aria-label="Add a word to the dictionary"]')
+      .fill("kubernetese2e");
+    await settingsDialog
+      .locator('button[aria-label="Add word to dictionary"]')
+      .click();
+    await expect(settingsDialog).toContainText("kubernetese2e");
+
+    // Switch tier preference in Lex's Engine tab
+    await settingsDialog.getByRole("button", { name: "Lex's Engine" }).click();
+    const fastTierCard = settingsDialog
+      .locator('[role="button"][aria-pressed]')
+      .filter({ has: page.getByTestId("vram-recommend-0.8b") });
+    await fastTierCard.click();
+    await expect(fastTierCard).toHaveAttribute("aria-pressed", "true");
+
+    await settingsDialog
+      .locator('button[aria-label="Close settings"]')
+      .click();
+
+    await page.reload();
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+    await expect(
+      page.locator('button[aria-label="Lex\'s Engine settings"]'),
+    ).toContainText(/light/i);
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    await settingsDialog.getByRole("button", { name: "Your Dictionary" }).click();
+    await expect(settingsDialog).toContainText("kubernetese2e");
+    await settingsDialog
+      .locator('button[aria-label="Close settings"]')
+      .click();
+
+    // Verify live FastAPI /grammar/check endpoint works end-to-end
+    await editor.click();
+    await page.keyboard.type("An errror with They is present.");
+    await page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Proofread/ })
+      .click();
+
+    await expect(page.locator('[data-lex-status="issues"]')).toBeVisible();
+    await expect(
+      page.locator('button[aria-label="Accept replacement"]'),
+    ).toHaveCount(2);
+  });
+});

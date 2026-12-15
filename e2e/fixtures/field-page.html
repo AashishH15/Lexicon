@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lexicon Extension Test Page</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f7f6f3;
+        --surface: #ffffff;
+        --text: #1c1b18;
+        --border: #d5d2c8;
+      }
+      body.dark {
+        color-scheme: dark;
+        --bg: #141416;
+        --surface: #1e1e22;
+        --text: #f3f3f4;
+        --border: #3a3a42;
+      }
+      body {
+        margin: 0;
+        padding: 40px;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .stack {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+        max-width: 680px;
+      }
+      label {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      textarea,
+      input[type="text"],
+      [contenteditable="true"] {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 12px 14px;
+        font: 15px/1.5 system-ui, -apple-system, sans-serif;
+        color: var(--text);
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        outline: none;
+      }
+      textarea {
+        min-height: 110px;
+      }
+      [contenteditable="true"] {
+        min-height: 90px;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="stack">
+      <h1>Extension Field Sandbox</h1>
+      <label>
+        Notes (textarea)
+        <textarea id="notes" aria-label="Notes textarea"></textarea>
+      </label>
+      <label>
+        Subject (text input)
+        <input id="subject" type="text" aria-label="Subject input" />
+      </label>
+      <label>
+        Rich body (contenteditable)
+        <div id="rich-box" contenteditable="true" role="textbox" aria-label="Rich text box"></div>
+      </label>
+      <div id="event-log" data-input-count="0" style="font-size: 12px; opacity: 0.7"></div>
+    </main>
+    <script>
+      if (new URLSearchParams(location.search).get("theme") === "dark") {
+        document.body.classList.add("dark");
+      }
+      const log = document.getElementById("event-log");
+      let inputCount = 0;
+      for (const el of document.querySelectorAll("textarea, input, [contenteditable='true']")) {
+        el.addEventListener("input", () => {
+          inputCount += 1;
+          log.dataset.inputCount = String(inputCount);
+          log.dataset.lastTarget = el.id;
+        });
+      }
+    </script>
+  </body>
+</html>
