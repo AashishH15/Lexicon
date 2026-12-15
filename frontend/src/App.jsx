@@ -2181,11 +2181,13 @@ export default function App() {
   async function runGrammarCheck(
     silent = false,
     ignoreOverride = null,
-    forceFullScan = false
+    forceFullScan = false,
+    languageOverride = null
   ) {
     if (!editor) {
       return;
     }
+    const effectiveLanguage = languageOverride ?? language;
     const run = grammarRunRef.current?.start();
     if (!run) {
       return;
@@ -2202,14 +2204,14 @@ export default function App() {
         globalGrammarCache.clear();
         rawMatches = await checkGrammar(
           text,
-          language,
+          effectiveLanguage,
           ignore,
           run.signal
         );
       } else {
         const scan = await scanGrammarWindows({
           text,
-          language,
+          language: effectiveLanguage,
           ignore,
           cache: globalGrammarCache,
           checkGrammar,
@@ -4634,6 +4636,8 @@ export default function App() {
       <Suspense fallback={null}>
         {aiSetupOpen && (
           <AiSetupModal
+            language={language}
+            onLanguageChange={handleLanguageChange}
             typographyPreset={typographyPreset}
             onTypographyPresetChange={handleTypographyPresetChange}
             paperTexture={paperTexture}
@@ -4657,14 +4661,17 @@ export default function App() {
               setAiSetupOpen(false);
               refreshAiConfigured();
             }}
-            onFinish={({ loadSample = false } = {}) => {
+            onFinish={({ loadSample = false, language: selectedLanguage } = {}) => {
               localStorage.setItem("lexicon:aiSetupDone", "true");
+              if (selectedLanguage && selectedLanguage !== language) {
+                handleLanguageChange(selectedLanguage);
+              }
               setAiSetupOpen(false);
               refreshAiConfigured();
               if (loadSample && editor) {
                 editor.commands.setContent(SAMPLE_DOC_HTML);
                 setTimeout(() => {
-                  runGrammarCheck(false, null, true);
+                  runGrammarCheck(false, null, true, selectedLanguage ?? language);
                 }, 150);
               }
             }}

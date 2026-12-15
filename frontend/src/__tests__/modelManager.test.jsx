@@ -1026,4 +1026,131 @@ describe("ModelManager Memory Residency and Eager Switching", () => {
       vi.useRealTimers();
     }
   });
+
+  it("polls resumed active_download model_key instead of stale initial modelKey closure", async () => {
+    vi.useFakeTimers();
+    const onPref = vi.fn().mockResolvedValue({});
+    try {
+      api.getAiStatus.mockResolvedValueOnce({
+        ollama_available: false,
+        lmstudio_available: false,
+        models_ready: { "2b": false, "0.8b": false, quality: false },
+        model_key: "2b",
+        preference: { backend: "bundled", model_key: "2b", device: "gpu" },
+        active_download: {
+          model_key: "0.8b",
+          state: "downloading",
+          bytes_done: 400000000,
+          bytes_total: 1150000000,
+        },
+      });
+      api.getModelStatus
+        .mockResolvedValueOnce({
+          state: "downloading",
+          bytes_done: 600000000,
+          bytes_total: 1150000000,
+        })
+        .mockResolvedValueOnce({
+          state: "ready",
+          bytes_done: 1150000000,
+          bytes_total: 1150000000,
+        });
+
+      await act(async () => {
+        root.render(
+          <ModelManager
+            mode="settings"
+            initialStatus={{
+              models_ready: { "2b": false, "0.8b": false },
+              model_key: "2b",
+              preference: { backend: "bundled", model_key: "2b" },
+            }}
+            onPreferenceChange={onPref}
+          />
+        );
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(api.getModelStatus).toHaveBeenCalledWith("0.8b");
+      expect(api.getModelStatus).not.toHaveBeenCalledWith("2b");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(onPref).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend: "bundled",
+          model_key: "0.8b",
+        })
+      );
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it("polls activeDownload.modelKey explicitly when activeDownload prop transitions tier", async () => {
+    vi.useFakeTimers();
+    try {
+      api.getAiStatus.mockResolvedValue({
+        ollama_available: false,
+        lmstudio_available: false,
+        models_ready: { "2b": false, "0.8b": false, quality: false },
+        model_key: "2b",
+        preference: { backend: "bundled", model_key: "2b" },
+      });
+      api.getModelStatus.mockResolvedValue({
+        state: "downloading",
+        bytes_done: 1000000000,
+        bytes_total: 16500000000,
+      });
+
+      await act(async () => {
+        root.render(
+          <ModelManager
+            mode="settings"
+            initialStatus={{
+              models_ready: { "2b": false, "0.8b": false, quality: false },
+              model_key: "2b",
+            }}
+            onPreferenceChange={vi.fn()}
+          />
+        );
+      });
+
+      await act(async () => {
+        root.render(
+          <ModelManager
+            mode="settings"
+            initialStatus={{
+              models_ready: { "2b": false, "0.8b": false, quality: false },
+              model_key: "2b",
+            }}
+            activeDownload={{
+              isDownloading: true,
+              modelKey: "quality",
+              bytesDone: 500000000,
+              bytesTotal: 16500000000,
+            }}
+            onPreferenceChange={vi.fn()}
+          />
+        );
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(api.getModelStatus).toHaveBeenCalledWith("quality");
+      expect(api.getModelStatus).not.toHaveBeenCalledWith("2b");
+    } finally {
+      await act(async () => {
+        root.unmount();
+      });
+      vi.useRealTimers();
+    }
+  });
 });
