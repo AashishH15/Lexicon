@@ -1,13 +1,26 @@
+import io
+import os
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import ai_prefs  # noqa: E402
+import gpu_manager  # noqa: E402
 import inference  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_hardware_cache():
+    """Clear cached static hardware probes between tests."""
+    inference.invalidate_hardware_cache()
+    yield
+    inference.invalidate_hardware_cache()
 
 
 def test_detect_gpu_hardware_with_nvidia_smi():
@@ -636,3 +649,263 @@ def test_get_hardware_diagnostics_supported_engine_activates_offload():
             assert gpu["cuda_available"] is True
             assert gpu["package_required"] is None
 
+
+
+def test_get_hardware_diagnostics_caches_static_probes_and_invalidates():
+    mock_nv = {
+        "count": 1,
+        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "vram_gb": 12.0,
+        "backend": "CUDA",
+        "device_id": 0,
+        "cuda_available": True,
+    }
+    platform_probe_attr = {
+        "win32": "_detect_windows_accelerators",
+        "darwin": "_detect_macos_accelerators",
+    }.get(sys.platform, "_detect_linux_accelerators")
+
+    inference.invalidate_hardware_cache()
+    with (
+        patch.object(inference, "_query_nvidia_gpu", return_value=mock_nv) as nv_mock,
+        patch.object(inference, platform_probe_attr) as plat_mock,
+        patch.object(inference, "_cpu_name", return_value="Mock Ryzen 9") as cpu_mock,
+        patch.object(
+            inference,
+            "detect_cpu_instruction_features",
+            return_value=(["AVX", "AVX2"], True),
+        ) as feat_mock,
+        patch.object(inference, "is_engine_gpu_supported", return_value=True),
+        patch.object(
+            inference,
+            "load_prefs",
+            return_value={"device": "gpu", "limit_vram_offload": True},
+        ),
+        patch.object(gpu_manager, "get_available_packages", return_value=[]),
+    ):
+        diag1 = inference.get_hardware_diagnostics()
+        diag2 = inference.get_hardware_diagnostics()
+
+        assert diag1 == diag2
+        assert nv_mock.call_count == 1
+        assert plat_mock.call_count == 1
+        assert cpu_mock.call_count == 1
+        assert feat_mock.call_count == 1
+
+        inference.invalidate_hardware_cache()
+        diag3 = inference.get_hardware_diagnostics()
+
+        assert diag3["cpu"]["name"] == "Mock Ryzen 9"
+        assert nv_mock.call_count == 2
+        assert plat_mock.call_count == 2
+        assert cpu_mock.call_count == 2
+        assert feat_mock.call_count == 2
+
+
+def test_get_hardware_diagnostics_reflects_dynamic_prefs_while_cached():
+    mock_nv = {
+        "count": 1,
+        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "vram_gb": 12.0,
+        "backend": "CUDA",
+        "device_id": 0,
+        "cuda_available": True,
+    }
+    inference.invalidate_hardware_cache()
+    with (
+        patch.object(inference, "_query_nvidia_gpu", return_value=mock_nv) as nv_mock,
+        patch.object(
+            inference,
+            "detect_all_accelerators",
+            return_value={
+                "dedicated": [
+                    {
+                        "name": "NVIDIA GeForce RTX 4070 SUPER",
+                        "vendor": "NVIDIA",
+                        "type": "dedicated",
+                        "vram_gb": 12.0,
+                        "supported": True,
+                        "active": True,
+                    }
+                ],
+                "integrated": [],
+                "npu": [],
+            },
+        ),
+        patch.object(inference, "_cpu_name", return_value="Mock CPU") as cpu_mock,
+        patch.object(
+            inference,
+            "detect_cpu_instruction_features",
+            return_value=(["AVX2"], True),
+        ),
+        patch.object(
+            inference,
+            "is_engine_gpu_supported",
+            side_effect=[True, False],
+        ),
+        patch.object(
+            inference,
+            "load_prefs",
+            side_effect=[
+                {"device": "gpu", "limit_vram_offload": True},
+                {"device": "cpu", "limit_vram_offload": False},
+            ],
+        ),
+        patch.object(gpu_manager, "get_available_packages", return_value=[]),
+    ):
+        diag1 = inference.get_hardware_diagnostics()
+        diag2 = inference.get_hardware_diagnostics()
+
+        assert diag1["device"] == "gpu"
+        assert diag1["limit_vram_offload"] is True
+        assert diag1["gpu"]["offload_supported"] is True
+        assert diag1["gpu"]["package_required"] is None
+
+        assert diag2["device"] == "cpu"
+        assert diag2["limit_vram_offload"] is False
+        assert diag2["gpu"]["offload_supported"] is False
+        assert diag2["gpu"]["package_required"] == "cuda"
+
+        assert nv_mock.call_count == 1
+        assert cpu_mock.call_count == 1
+
+
+def test_get_hardware_diagnostics_cache_isolates_caller_mutation():
+    mock_nv = {
+        "count": 0,
+        "name": None,
+        "vram_gb": 0.0,
+        "backend": "None",
+        "device_id": 0,
+        "cuda_available": False,
+    }
+    inference.invalidate_hardware_cache()
+    with (
+        patch.object(inference, "_query_nvidia_gpu", return_value=mock_nv),
+        patch.object(
+            inference,
+            "detect_all_accelerators",
+            return_value={"dedicated": [], "integrated": [], "npu": []},
+        ),
+        patch.object(inference, "_cpu_name", return_value="Mock CPU"),
+        patch.object(
+            inference,
+            "detect_cpu_instruction_features",
+            return_value=(["AVX2"], True),
+        ),
+        patch.object(inference, "is_engine_gpu_supported", return_value=False),
+        patch.object(inference, "load_prefs", return_value={"device": "cpu"}),
+        patch.object(gpu_manager, "get_available_packages", return_value=[]),
+    ):
+        diag1 = inference.get_hardware_diagnostics()
+        diag1["accelerators"]["dedicated"].append({"name": "Tampered"})
+        diag1["cpu"]["features"].append("FAKE")
+
+        diag2 = inference.get_hardware_diagnostics()
+        assert diag2["accelerators"]["dedicated"] == []
+        assert "FAKE" not in diag2["cpu"]["features"]
+
+
+def test_gpu_summary_from_diagnostics_matches_detect_gpu_hardware():
+    mock_nv = {
+        "count": 1,
+        "name": "NVIDIA GeForce RTX 4070 SUPER",
+        "vram_gb": 12.0,
+        "backend": "CUDA",
+        "device_id": 0,
+        "cuda_available": True,
+    }
+    inference.invalidate_hardware_cache()
+    with (
+        patch.object(inference, "_query_nvidia_gpu", return_value=mock_nv) as nv_mock,
+        patch.object(
+            inference,
+            "detect_all_accelerators",
+            return_value={"dedicated": [], "integrated": [], "npu": []},
+        ),
+        patch.object(inference, "_cpu_name", return_value="Mock CPU") as cpu_mock,
+        patch.object(
+            inference,
+            "detect_cpu_instruction_features",
+            return_value=(["AVX2"], True),
+        ),
+        patch.object(inference, "is_engine_gpu_supported", return_value=True),
+        patch.object(inference, "load_prefs", return_value={"device": "gpu"}),
+        patch.object(gpu_manager, "get_available_packages", return_value=[]),
+    ):
+        diag = inference.get_hardware_diagnostics()
+        summary = inference.detect_gpu_hardware()
+
+        assert inference.gpu_summary_from_diagnostics(diag) == summary
+        assert nv_mock.call_count == 1
+        assert cpu_mock.call_count == 1
+
+
+def test_gpu_manager_install_and_uninstall_invalidate_hardware_cache(tmp_path):
+    class DummyResp:
+        def __init__(self, payload: bytes):
+            self._buf = io.BytesIO(payload)
+            self.headers = {"Content-Length": str(len(payload))}
+
+        def read(self, size: int = -1) -> bytes:
+            return self._buf.read(size)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    mock_nv = {
+        "count": 0,
+        "name": None,
+        "vram_gb": 0.0,
+        "backend": "None",
+        "device_id": 0,
+        "cuda_available": False,
+    }
+    pkg_spec = {
+        "id": "vulkan",
+        "url": "https://example.invalid/vulkan.whl",
+        "download_size_bytes": 16,
+        "extracted_size_bytes": 32,
+    }
+
+    gpu_manager.PACKAGE_STATUS.clear()
+    inference.invalidate_hardware_cache()
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(inference, "_query_nvidia_gpu", return_value=mock_nv) as nv_mock,
+            patch.object(
+                inference,
+                "detect_all_accelerators",
+                return_value={"dedicated": [], "integrated": [], "npu": []},
+            ),
+            patch.object(inference, "_cpu_name", return_value="Mock CPU"),
+            patch.object(
+                inference,
+                "detect_cpu_instruction_features",
+                return_value=(["AVX2"], True),
+            ),
+            patch.object(inference, "is_engine_gpu_supported", return_value=False),
+            patch.object(inference, "load_prefs", return_value={"device": "cpu"}),
+            patch("urllib.request.urlopen", return_value=DummyResp(b"dummy-whl-bytes")),
+            patch.object(gpu_manager, "_extract_whl_libraries", return_value=1),
+            patch.object(gpu_manager, "configure_engine_library_path"),
+        ):
+            inference.get_hardware_diagnostics()
+            inference.get_hardware_diagnostics()
+            assert nv_mock.call_count == 1
+
+            status = gpu_manager._download_and_install_locked("vulkan", pkg_spec)
+            assert status["state"] == "ready"
+            inference.get_hardware_diagnostics()
+            assert nv_mock.call_count == 2
+
+            assert gpu_manager.uninstall_package("vulkan") is True
+            inference.get_hardware_diagnostics()
+            assert nv_mock.call_count == 3
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        inference.invalidate_hardware_cache()

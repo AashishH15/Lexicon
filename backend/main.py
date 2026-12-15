@@ -44,10 +44,11 @@ from inference import (
     InferenceUnavailable,
     LMStudioBackend,
     OllamaBackend,
-    detect_gpu_hardware,
     get_backend,
     get_hardware_diagnostics,
     get_loaded_bundled_model_info,
+    gpu_summary_from_diagnostics,
+    invalidate_hardware_cache,
     load_bundled_model,
     reload_bundled_engine,
     unload_active_backend,
@@ -449,6 +450,8 @@ def ai_status():
                 upgrade_info = alt_info
                 break
 
+    diag = get_hardware_diagnostics()
+
     return {
         "ollama_available": ollama_available,
         "ollama_models": ollama_models,
@@ -474,8 +477,8 @@ def ai_status():
         "tier_upgrades": tier_upgrades,
         "active_download": active_model_download(),
         "active_gpu_download": gpu_manager.active_package_download(),
-        "gpu_info": detect_gpu_hardware(),
-        "hardware": get_hardware_diagnostics(),
+        "gpu_info": gpu_summary_from_diagnostics(diag),
+        "hardware": diag,
     }
 
 
@@ -549,6 +552,7 @@ def ai_gpu_packages_uninstall(request: GpuPackageActionRequest):
         return JSONResponse(status_code=400, content={"error": "unknown_package"})
     success = gpu_manager.uninstall_package(package_id)
     reload_bundled_engine()
+    invalidate_hardware_cache()
     return {"success": success, "package": package_id}
 
 
@@ -573,6 +577,7 @@ def ai_gpu_packages_activate(request: GpuPackageActionRequest):
         proofreading_language=current.get("proofreading_language", "en-US"),
     )
     reload_bundled_engine()
+    invalidate_hardware_cache()
     return {"success": True, "active_package": package_id}
 
 

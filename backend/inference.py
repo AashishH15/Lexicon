@@ -11,6 +11,7 @@ Backend selection is also delayed until the app needs a backend.
 The HTTP endpoint is defined in ``main.py``.
 """
 
+import copy
 import json
 import os
 import platform
@@ -724,7 +725,7 @@ def _detect_linux_accelerators(results: dict, nv_info: dict) -> None:
         pass
 
 
-def detect_all_accelerators() -> dict:
+def detect_all_accelerators(nv_info: dict | None = None) -> dict:
     """Find dedicated GPUs, integrated GPUs, and NPUs across platforms."""
     results = {
         "dedicated": [],
@@ -732,7 +733,8 @@ def detect_all_accelerators() -> dict:
         "npu": [],
     }
 
-    nv_info = _query_nvidia_gpu()
+    if nv_info is None:
+        nv_info = _query_nvidia_gpu()
 
     if sys.platform == "win32":
         _detect_windows_accelerators(results, nv_info)
@@ -975,20 +977,59 @@ def _recommended_tier(vram_gb: float, ram_gb: float, gpu_count: int, device_pref
     }
 
 
+_HARDWARE_PROBE_LOCK = Lock()
+_HARDWARE_PROBE_CACHE: dict | None = None
+
+
+def invalidate_hardware_cache() -> None:
+    """Clear cached static hardware probe results."""
+    global _HARDWARE_PROBE_CACHE
+    with _HARDWARE_PROBE_LOCK:
+        _HARDWARE_PROBE_CACHE = None
+
+
+def _probe_static_hardware() -> dict:
+    """Probe static CPU, memory, and accelerator state once under lock."""
+    global _HARDWARE_PROBE_CACHE
+    with _HARDWARE_PROBE_LOCK:
+        if _HARDWARE_PROBE_CACHE is not None:
+            return copy.deepcopy(_HARDWARE_PROBE_CACHE)
+
+        arch = _normalize_arch()
+        simd, probed = detect_cpu_instruction_features()
+        features = [arch, *simd]
+        nv_info = _query_nvidia_gpu()
+        accelerators = detect_all_accelerators(nv_info=nv_info)
+
+        try:
+            import psutil
+
+            ram_gb = round(psutil.virtual_memory().total / (1024**3), 2)
+        except Exception:
+            ram_gb = 16.0
+
+        snapshot = {
+            "cpu_name": _cpu_name(),
+            "arch": arch,
+            "features": features,
+            "probed": probed,
+            "ram_gb": ram_gb,
+            "accelerators": accelerators,
+            "nv_info": nv_info,
+        }
+        _HARDWARE_PROBE_CACHE = snapshot
+        return copy.deepcopy(snapshot)
+
+
 def get_hardware_diagnostics() -> dict:
     """Return CPU, RAM, and GPU info for the Hardware tab."""
-    arch = _normalize_arch()
-    simd, probed = detect_cpu_instruction_features()
-    features = [arch, *simd]
-    accelerators = detect_all_accelerators()
-    nv_info = _query_nvidia_gpu()
-
-    try:
-        import psutil
-
-        ram_gb = round(psutil.virtual_memory().total / (1024**3), 2)
-    except Exception:
-        ram_gb = 16.0
+    probe = _probe_static_hardware()
+    arch = probe["arch"]
+    features = probe["features"]
+    probed = probe["probed"]
+    ram_gb = probe["ram_gb"]
+    accelerators = probe["accelerators"]
+    nv_info = probe["nv_info"]
 
     active_gpu = resolve_active_compute_gpu(accelerators, nv_info, ram_gb=ram_gb)
 
@@ -1032,7 +1073,7 @@ def get_hardware_diagnostics() -> dict:
     )
     return {
         "cpu": {
-            "name": _cpu_name(),
+            "name": probe["cpu_name"],
             "arch": arch,
             "features": features,
             "compatible": cpu_is_compatible(arch, features, probed),
@@ -1049,9 +1090,8 @@ def get_hardware_diagnostics() -> dict:
     }
 
 
-def detect_gpu_hardware() -> dict:
-    """Backward-compatible helper returning basic GPU status."""
-    diag = get_hardware_diagnostics()
+def gpu_summary_from_diagnostics(diag: dict) -> dict:
+    """Build basic GPU status summary from hardware diagnostics."""
     gpu = diag["gpu"]
     return {
         "has_gpu": gpu["count"] > 0,
@@ -1062,6 +1102,11 @@ def detect_gpu_hardware() -> dict:
         "recommended_tier": diag["recommended_tier"],
         "accelerators": diag.get("accelerators"),
     }
+
+
+def detect_gpu_hardware() -> dict:
+    """Backward-compatible helper returning basic GPU status."""
+    return gpu_summary_from_diagnostics(get_hardware_diagnostics())
 
 
 class InferenceBackend:

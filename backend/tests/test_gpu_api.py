@@ -9,6 +9,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import gpu_manager  # noqa: E402
+import inference  # noqa: E402
 from main import app  # noqa: E402
 
 
@@ -133,3 +135,75 @@ def test_ai_gpu_packages_activate_accepts_cpu(client):
         assert resp.json()["active_package"] == "cpu"
         mock_pref.assert_called_once_with("cpu")
 
+
+
+@pytest.fixture(autouse=True)
+def _reset_hardware_cache():
+    """Clear cached static hardware probes between tests."""
+    inference.invalidate_hardware_cache()
+    yield
+    inference.invalidate_hardware_cache()
+
+
+def test_ai_status_computes_hardware_diagnostics_once(client):
+    sample_diag = {
+        "cpu": {
+            "name": "Mock CPU",
+            "arch": "x86_64",
+            "features": ["x86_64", "AVX2"],
+            "compatible": True,
+        },
+        "memory": {"ram_gb": 32.0, "vram_gb": 12.0},
+        "gpu": {
+            "count": 1,
+            "name": "NVIDIA GeForce RTX 4070 SUPER",
+            "vendor": "NVIDIA",
+            "vram_gb": 12.0,
+            "backend": "CUDA",
+            "device_id": 0,
+            "cuda_available": True,
+            "offload_supported": True,
+            "engine_supported": True,
+            "package_required": None,
+            "available_packages": [],
+        },
+        "accelerators": {"dedicated": [], "integrated": [], "npu": []},
+        "device": "gpu",
+        "limit_vram_offload": True,
+        "recommended_tier": "quality",
+    }
+
+    with (
+        patch("main.get_hardware_diagnostics", return_value=sample_diag) as main_diag,
+        patch(
+            "inference.get_hardware_diagnostics",
+            wraps=inference.get_hardware_diagnostics,
+        ) as inf_diag,
+    ):
+        resp = client.get("/ai/status")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert main_diag.call_count == 1
+        assert inf_diag.call_count == 0
+        assert body["hardware"] == sample_diag
+        assert body["gpu_info"] == inference.gpu_summary_from_diagnostics(sample_diag)
+
+
+def test_gpu_package_endpoints_invalidate_hardware_cache(client):
+    with (
+        patch(
+            "main.invalidate_hardware_cache",
+            wraps=inference.invalidate_hardware_cache,
+        ) as inv_mock,
+        patch.object(gpu_manager, "uninstall_package", return_value=True),
+        patch.object(gpu_manager, "set_preferred_backend"),
+        patch.object(gpu_manager, "configure_engine_library_path"),
+        patch("main.reload_bundled_engine"),
+    ):
+        resp_uninst = client.post("/ai/gpu/packages/uninstall", json={"package": "vulkan"})
+        assert resp_uninst.status_code == 200
+        assert inv_mock.call_count == 1
+
+        resp_act = client.post("/ai/gpu/packages/activate", json={"package": "vulkan"})
+        assert resp_act.status_code == 200
+        assert inv_mock.call_count == 2

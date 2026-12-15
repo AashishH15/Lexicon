@@ -430,6 +430,15 @@ def _free_disk_bytes(target_dir: Path) -> int:
         return 10 * 1024 * 1024 * 1024
 
 
+def _invalidate_hardware_cache() -> None:
+    """Clear cached hardware probes in any loaded inference module."""
+    # Avoid importing inference here because it imports gpu_manager at module load.
+    for mod_name in ("inference", "backend.inference"):
+        mod = sys.modules.get(mod_name)
+        if mod is not None:
+            mod.invalidate_hardware_cache()
+
+
 def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
     """Download wheel archive and extract libraries while caller holds download lock."""
     if _is_cancelled(canonical_id):
@@ -535,6 +544,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
 
         # Update environment to prioritize the newly installed package
         configure_engine_library_path(has_nvidia=(canonical_id == "cuda"))
+        _invalidate_hardware_cache()
 
     except Exception as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
@@ -645,6 +655,7 @@ def uninstall_package(package_id: str) -> bool:
             set_preferred_backend(None)
 
         reset_cancellation(canonical_id)
+        _invalidate_hardware_cache()
         PACKAGE_STATUS[canonical_id] = {
             "package": canonical_id,
             "state": "idle",
