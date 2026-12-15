@@ -1,0 +1,168 @@
+import { expect, mockTauriIpc, test } from "../../fixtures/frontend";
+import { buildSampleDocxBuffer, readZipEntries } from "../../fixtures/zip";
+
+test.describe("Frontend Import, Export & Print Pipelines", () => {
+  test("imports a .docx file and exports valid .docx and .epub ZIP archives", async ({
+    page,
+    viteServer,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+
+    const docxInput = buildSampleDocxBuffer(
+      "Imported Doc Title",
+      "Imported paragraph text for E2E verification.",
+    );
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    const fileInput = page.locator('input[type="file"]');
+    await fileInput.setInputFiles({
+      name: "e2e-import.docx",
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      buffer: docxInput,
+    });
+    await page.getByRole("button", { name: "Import File", exact: true }).click();
+
+    await expect(editor).toContainText("Imported Doc Title");
+    await expect(editor).toContainText(
+      "Imported paragraph text for E2E verification.",
+    );
+
+    // Export as DOCX and validate ZIP structure
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as DOCX…" }).click();
+    const docxDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Generate .docx" }).click();
+    const docxDownload = await docxDownloadPromise;
+    expect(docxDownload.suggestedFilename()).toMatch(/\.docx$/i);
+    const docxStream = await docxDownload.createReadStream();
+    const docxChunks: Buffer[] = [];
+    for await (const chunk of docxStream) {
+      docxChunks.push(Buffer.from(chunk));
+    }
+    const docxFiles = readZipEntries(Buffer.concat(docxChunks));
+    expect(docxFiles.has("[Content_Types].xml")).toBe(true);
+    expect(docxFiles.has("word/document.xml")).toBe(true);
+    const exportedDocXml = docxFiles.get("word/document.xml")!.toString("utf8");
+    expect(exportedDocXml).toContain(
+      "Imported paragraph text for E2E verification.",
+    );
+
+    // Export as EPUB and validate ZIP structure
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as EPUB…" }).click();
+    await page.getByLabel("Book Title").fill("E2E Novel");
+    const epubDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Generate .epub" }).click();
+    const epubDownload = await epubDownloadPromise;
+    expect(epubDownload.suggestedFilename()).toMatch(/\.epub$/i);
+    const epubStream = await epubDownload.createReadStream();
+    const epubChunks: Buffer[] = [];
+    for await (const chunk of epubStream) {
+      epubChunks.push(Buffer.from(chunk));
+    }
+    const epubFiles = readZipEntries(Buffer.concat(epubChunks));
+    expect(epubFiles.get("mimetype")?.toString("utf8")).toBe(
+      "application/epub+zip",
+    );
+    expect(epubFiles.has("META-INF/container.xml")).toBe(true);
+    const xhtmlContents = [...epubFiles.entries()]
+      .filter(([name]) => name.endsWith(".xhtml") || name.endsWith(".html"))
+      .map(([, buf]) => buf.toString("utf8"));
+    expect(xhtmlContents.length).toBeGreaterThan(0);
+    expect(
+      xhtmlContents.some((content) =>
+        content.includes("Imported paragraph text for E2E verification."),
+      ),
+    ).toBe(true);
+  });
+
+  test("renders public/print.html via Tauri preview bridge and invokes ready/save/cancel commands", async ({
+    page,
+    viteServer,
+  }) => {
+    const tauri = await mockTauriIpc(page);
+    await page.goto(`${viteServer.url}/print.html`);
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          __LEXICON_SET_PRINT_HTML__: (html: string) => Promise<void>;
+        }
+      ).__LEXICON_SET_PRINT_HTML__(
+        "<h1>Sample Print Title</h1><p>Printed body from Lexicon.</p>",
+      ),
+    );
+
+    const toolbar = page.locator('[role="toolbar"][aria-label="PDF preview actions"]');
+    await expect(toolbar).toBeVisible();
+    await expect(page.locator("h1")).toContainText("Sample Print Title");
+    await expect(page.locator("body")).toContainText(
+      "Printed body from Lexicon.",
+    );
+
+    await expect
+      .poll(() => tauri.invokes.map((i) => i.cmd))
+      .toContain("native_pdf_preview_ready");
+
+    // The mocked save command returns no "started" value, so the toolbar re-enables.
+    await toolbar.getByRole("button", { name: "Save PDF" }).click();
+    await expect
+      .poll(() => tauri.invokes.map((i) => i.cmd))
+      .toContain("native_pdf_save");
+
+    const cancel = toolbar.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeEnabled();
+    await cancel.click();
+    await expect
+      .poll(() => tauri.invokes.map((i) => i.cmd))
+      .toContain("native_pdf_cancel");
+  });
+
+  test.describe("Windows native PDF export", () => {
+    // The app picks the native renderer only for a Tauri window on Windows.
+    test.use({
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    });
+
+    test("sends clean document HTML without proofreading marks to native_pdf_export", async ({
+      page,
+      viteServer,
+    }) => {
+      const tauri = await mockTauriIpc(page);
+      await page.addInitScript(() => {
+        localStorage.setItem("lexicon:aiSetupDone", "true");
+      });
+      await page.goto(viteServer.url);
+
+      const editor = page.locator(".ProseMirror");
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await page.keyboard.type("Print this errror exactly once.");
+      await page
+        .locator('nav[aria-label="Tool actions"] button')
+        .filter({ hasText: /^Proofread/ })
+        .click();
+      // A visible mark proves the live editor has decorations to strip.
+      await expect(editor.locator(".lex-error").first()).toBeVisible();
+
+      await page.locator('button[aria-label="Import / Export"]').click();
+      await page.getByRole("button", { name: "Export as PDF…" }).click();
+      await page.getByRole("button", { name: "Print / Save as PDF" }).click();
+
+      await expect
+        .poll(() => tauri.invokes.map((i) => i.cmd))
+        .toContain("native_pdf_export");
+      const call = tauri.invokes.find((i) => i.cmd === "native_pdf_export");
+      const html = String((call?.args as { html?: string })?.html ?? "");
+      expect(html).toContain("Print this errror exactly once.");
+      expect(html).not.toContain("lex-error");
+    });
+  });
+});
