@@ -164,4 +164,81 @@ describe("OnboardingModal Dynamic GPU Acceleration Step", () => {
 
     window.removeEventListener("lexicon:gpu-download-start", eventListener);
   });
+
+  it("uses lexicon:language over dead lexicon:settings and does not write lexicon:settings", async () => {
+    api.getGpuPackages.mockResolvedValue({ packages: [] });
+    localStorage.setItem("lexicon:language", "de-DE");
+    localStorage.setItem("lexicon:settings", JSON.stringify({ language: "fr", liveProofread: false }));
+    const onLanguageChange = vi.fn();
+    const onFinish = vi.fn();
+
+    await act(async () => {
+      root.render(
+        <OnboardingModal
+          onClose={vi.fn()}
+          onLanguageChange={onLanguageChange}
+          onFinish={onFinish}
+        />
+      );
+    });
+
+    // Advance to Step 2 (Language & Typography)
+    const step1Continue = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("Continue")
+    );
+    await act(async () => {
+      step1Continue.click();
+    });
+
+    // Must ignore dead lexicon:settings ("fr") and display "de-DE" ("German (Germany)")
+    expect(container.textContent).toContain("German");
+
+    // Clear legacy lexicon:settings to prove selecting a language no longer writes it
+    localStorage.removeItem("lexicon:settings");
+
+    const pickerBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("German")
+    );
+    expect(pickerBtn).toBeTruthy();
+    await act(async () => {
+      pickerBtn.click();
+    });
+
+    const ukBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("English (United Kingdom)")
+    );
+    expect(ukBtn).toBeTruthy();
+    await act(async () => {
+      ukBtn.click();
+    });
+
+    expect(localStorage.getItem("lexicon:language")).toBe("en-GB");
+    expect(localStorage.getItem("lexicon:settings")).toBeNull();
+    expect(onLanguageChange).toHaveBeenCalledWith("en-GB");
+
+    // Step 2 -> 3 -> 4 -> 5 ("You're Ready to Write!")
+    for (let i = 0; i < 2; i++) {
+      const btn = Array.from(container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Continue")
+      );
+      await act(async () => {
+        btn.click();
+      });
+    }
+    const skipAi = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Skip AI Setup")
+    );
+    await act(async () => {
+      skipAi.click();
+    });
+
+    const sampleBtn = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Start Writing with Sample Draft")
+    );
+    await act(async () => {
+      sampleBtn.click();
+    });
+
+    expect(onFinish).toHaveBeenCalledWith({ loadSample: true, language: "en-GB" });
+  });
 });

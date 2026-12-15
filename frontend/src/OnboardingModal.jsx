@@ -39,6 +39,8 @@ export default function OnboardingModal({
   onConfigured,
   onPreferenceChange,
   onFinish,
+  language: activeLanguageProp,
+  onLanguageChange,
   typographyPreset: activePresetProp,
   onTypographyPresetChange,
   paperTexture: activeTextureProp,
@@ -50,22 +52,11 @@ export default function OnboardingModal({
 }) {
   const [step, setStep] = useState(1);
   const [language, setLanguage] = useState(() => {
+    if (activeLanguageProp) return activeLanguageProp;
     try {
-      const saved = JSON.parse(localStorage.getItem("lexicon:settings"));
-      return saved?.language || SETTINGS_DEFAULTS.language;
+      return localStorage.getItem("lexicon:language") || SETTINGS_DEFAULTS.language;
     } catch {
       return SETTINGS_DEFAULTS.language;
-    }
-  });
-
-  const [liveProofread, setLiveProofread] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("lexicon:settings"));
-      return saved?.liveProofread !== undefined
-        ? saved.liveProofread
-        : SETTINGS_DEFAULTS.liveProofread;
-    } catch {
-      return SETTINGS_DEFAULTS.liveProofread;
     }
   });
 
@@ -160,30 +151,14 @@ export default function OnboardingModal({
     }
   }
 
-  function saveSettings(newLang, newLive) {
+  function handleLanguageChange(code) {
+    setLanguage(code);
     try {
-      const saved = JSON.parse(localStorage.getItem("lexicon:settings")) || {};
-      const updated = {
-        ...SETTINGS_DEFAULTS,
-        ...saved,
-        language: newLang,
-        liveProofread: newLive,
-      };
-      localStorage.setItem("lexicon:settings", JSON.stringify(updated));
+      localStorage.setItem("lexicon:language", code);
     } catch {
       // Ignore storage errors
     }
-  }
-
-  function handleLanguageChange(code) {
-    setLanguage(code);
-    localStorage.setItem("lexicon:language", code);
-    saveSettings(code, liveProofread);
-  }
-
-  function handleLiveProofreadToggle(val) {
-    setLiveProofread(val);
-    saveSettings(language, val);
+    onLanguageChange?.(code);
   }
 
   function completeOnboarding(loadSample = false) {
