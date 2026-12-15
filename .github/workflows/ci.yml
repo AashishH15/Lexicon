@@ -182,7 +182,8 @@ jobs:
       - name: Install Linux Tauri & WebDriver dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev webkit2gtk-driver xvfb
+          # Ubuntu renamed webkit2gtk-driver -> webkitgtk-webdriver (WPE/WebKitGTK driver).
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libssl-dev libayatana-appindicator3-dev librsvg2-dev webkitgtk-webdriver xvfb
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
