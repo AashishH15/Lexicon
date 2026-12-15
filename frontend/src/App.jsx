@@ -3528,6 +3528,11 @@ export default function App() {
       pos: continueDocPosRef.current,
       text: out.text,
     });
+    // Sidebar Continue leaves DOM focus on the button. Tab/Escape only reach
+    // ContinueGhost while .ProseMirror is focused. view.focus() restores that
+    // without a selection change — a click would fire selectionSet and clear
+    // the ghost.
+    editor.view.focus();
   }
   requestContinueRef.current = requestContinue;
 
