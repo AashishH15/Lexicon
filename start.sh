@@ -24,7 +24,7 @@ if [ ! -f "backend/lt/LanguageTool-6.8/languagetool-server.jar" ]; then
 fi
 
 echo ">> Starting backend on http://localhost:8000 ..."
-uvicorn main:app --reload --port 8000 &
+(cd backend && exec uvicorn main:app --reload --port 8000) &
 BACKEND_PID=$!
 
 # --- Frontend ---
