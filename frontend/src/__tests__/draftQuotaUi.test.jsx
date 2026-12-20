@@ -139,4 +139,29 @@ describe("App storage quota alert UI (#24A)", () => {
     }
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+
+  it("shows a visible alert when saving document history fails without crashing", async () => {
+    const origSetItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (k, v) {
+      if (k === "lexicon:document_history") {
+        throw new DOMException("Quota exceeded", "QuotaExceededError");
+      }
+      return origSetItem.call(this, k, v);
+    });
+
+    await act(async () => {
+      root.render(<App />);
+    });
+
+    for (let i = 0; i < 20; i++) {
+      if (container.querySelector('[role="alert"]')) break;
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 20));
+      });
+    }
+
+    const alertEl = container.querySelector('[role="alert"]');
+    expect(alertEl).not.toBeNull();
+    expect(alertEl.textContent).toMatch(/draft history|history/i);
+  });
 });

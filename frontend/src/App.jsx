@@ -92,15 +92,20 @@ import {
 import {
   DOCUMENT_HISTORY_STORAGE_KEY,
   DOCUMENT_STORAGE_KEY,
+  TRANSFORM_HISTORY_STORAGE_KEY,
   loadDocumentHistory,
   loadOverflowDocumentDraft,
   loadSyncDocumentDraft,
   loadSyncDocumentHistory,
+  loadSyncTransformHistory,
+  loadTransformHistory,
   mergeDocumentHistory,
+  mergeTransformHistory,
   safeLocalStorageRemove,
   safeLocalStorageSet,
   saveDocumentDraft,
   saveDocumentHistory,
+  saveTransformHistory,
 } from "./draftStorage.js";
 import {
   checkGrammar,
@@ -282,7 +287,7 @@ const focusModeKey = "lexicon:focusMode";
 const lineSpacingKey = "lexicon:lineSpacing";
 const proseScanKey = "lexicon:proseScanEnabled";
 const documentHistoryKey = DOCUMENT_HISTORY_STORAGE_KEY;
-const transformHistoryKey = "lexicon:transform_history";
+const transformHistoryKey = TRANSFORM_HISTORY_STORAGE_KEY;
 const docxAuthorKey = "lexicon:docxAuthor";
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || "v0.7.0";
 
@@ -368,15 +373,6 @@ function loadDictionary() {
   return loadDictionaryCache();
 }
 
-function loadHistory(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
 function loadPanelWidth(key, fallback, min, max) {
   const v = parseInt(localStorage.getItem(key), 10);
   if (Number.isNaN(v)) return fallback;
@@ -448,10 +444,25 @@ export default function App() {
     loadSyncDocumentHistory
   );
   const [historyHydrated, setHistoryHydrated] = useState(false);
-  const [storageWarning, setStorageWarning] = useState(null);
-  const [transformHistory, setTransformHistory] = useState(() =>
-    loadHistory(transformHistoryKey)
+  const [storageWarnings, setStorageWarnings] = useState({
+    draft: null,
+    documentHistory: null,
+    transformHistory: null,
+  });
+  const storageWarning =
+    storageWarnings.draft ||
+    storageWarnings.documentHistory ||
+    storageWarnings.transformHistory;
+  const setStorageWarningSlot = useCallback((slot, message) => {
+    setStorageWarnings((prev) =>
+      prev[slot] === message ? prev : { ...prev, [slot]: message }
+    );
+  }, []);
+  const [transformHistory, setTransformHistory] = useState(
+    loadSyncTransformHistory
   );
+  const [transformHistoryHydrated, setTransformHistoryHydrated] =
+    useState(false);
   const [autoDraftMode, setAutoDraftMode] = useState(() => {
     const saved = localStorage.getItem("lexicon:auto_draft_mode");
     return saved !== null ? saved === "true" : true;
@@ -668,7 +679,10 @@ export default function App() {
   const isHydratingDocRef = useRef(false);
   const userEditedDocRef = useRef(false);
   const draftSaveGenRef = useRef(0);
+  const docHistorySaveGenRef = useRef(0);
+  const transformHistorySaveGenRef = useRef(0);
   const historyClearedBeforeHydrateRef = useRef(false);
+  const transformHistoryClearedBeforeHydrateRef = useRef(false);
   const placeholderRef = useRef(
     PLACEHOLDER_PROMPTS[Math.floor(Math.random() * PLACEHOLDER_PROMPTS.length)]
   );
@@ -1226,20 +1240,21 @@ export default function App() {
         return;
       }
       if (result.ok) {
-        setStorageWarning(null);
+        setStorageWarningSlot("draft", null);
         return;
       }
       console.warn(
         "Could not persist document draft to browser storage:",
         result.error
       );
-      setStorageWarning(
+      setStorageWarningSlot(
+        "draft",
         result.isQuotaExceeded
           ? "Storage quota exceeded (large embedded images can fill browser storage). Your changes stay in this session, but may not survive reload — export your document or remove large images."
           : "Could not save your draft to browser storage. Export your document to avoid losing changes."
       );
     });
-  }, []);
+  }, [setStorageWarningSlot]);
 
   const editor = useEditor({
     extensions: [
@@ -1667,8 +1682,8 @@ export default function App() {
     };
   }, [editor]);
 
-  // Hydrate draft snapshots from IndexedDB so multi-MB history never starves
-  // localStorage quota.
+  // Hydrate draft snapshots and AI generation history from IndexedDB so
+  // multi-MB history never starves localStorage quota.
   useEffect(() => {
     let cancelled = false;
     loadDocumentHistory().then((stored) => {
@@ -1685,6 +1700,21 @@ export default function App() {
         );
       }
       setHistoryHydrated(true);
+    });
+    loadTransformHistory().then((stored) => {
+      if (cancelled) {
+        return;
+      }
+      if (
+        !transformHistoryClearedBeforeHydrateRef.current &&
+        Array.isArray(stored) &&
+        stored.length > 0
+      ) {
+        setTransformHistory((prev) =>
+          mergeTransformHistory(prev, stored, MAX_HISTORY_ITEMS)
+        );
+      }
+      setTransformHistoryHydrated(true);
     });
     return () => {
       cancelled = true;
@@ -2690,14 +2720,52 @@ export default function App() {
     if (!historyHydrated) {
       return;
     }
-    saveDocumentHistory(documentHistory).catch(() => {});
-  }, [documentHistory, historyHydrated]);
+    const saveGen = ++docHistorySaveGenRef.current;
+    saveDocumentHistory(documentHistory).then((result) => {
+      if (saveGen !== docHistorySaveGenRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setStorageWarningSlot("documentHistory", null);
+        return;
+      }
+      console.warn(
+        "Could not persist draft history to browser storage:",
+        result.error
+      );
+      setStorageWarningSlot(
+        "documentHistory",
+        result.isQuotaExceeded
+          ? "Storage quota exceeded while saving draft history. New snapshots stay in this session, but may not survive reload."
+          : "Could not save draft history to browser storage."
+      );
+    });
+  }, [documentHistory, historyHydrated, setStorageWarningSlot]);
   useEffect(() => {
-    safeLocalStorageSet(
-      transformHistoryKey,
-      JSON.stringify(transformHistory)
-    );
-  }, [transformHistory]);
+    if (!transformHistoryHydrated) {
+      return;
+    }
+    const saveGen = ++transformHistorySaveGenRef.current;
+    saveTransformHistory(transformHistory).then((result) => {
+      if (saveGen !== transformHistorySaveGenRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setStorageWarningSlot("transformHistory", null);
+        return;
+      }
+      console.warn(
+        "Could not persist AI generation history to browser storage:",
+        result.error
+      );
+      setStorageWarningSlot(
+        "transformHistory",
+        result.isQuotaExceeded
+          ? "Storage quota exceeded while saving AI generation history. New generations stay in this session, but may not survive reload."
+          : "Could not save AI generation history to browser storage."
+      );
+    });
+  }, [transformHistory, transformHistoryHydrated, setStorageWarningSlot]);
   useEffect(() => {
     safeLocalStorageSet("lexicon:auto_draft_mode", String(autoDraftMode));
   }, [autoDraftMode]);
@@ -4136,10 +4204,18 @@ export default function App() {
       confirmLabel: "Restore Draft",
       variant: "warning",
       onConfirm: () => {
-        userEditedDocRef.current = true;
-        editor.commands.setContent(draft.html);
-        persistDocumentDraft(draft.html);
-        setDocText(draft.text);
+        try {
+          userEditedDocRef.current = true;
+          editor.commands.setContent(draft.html);
+          persistDocumentDraft(draft.html);
+          setDocText(draft.text ?? editor.getText());
+        } catch (error) {
+          console.warn("Could not restore draft snapshot:", error);
+          setStorageWarningSlot(
+            "draft",
+            "Could not restore this draft snapshot because its saved content is invalid. Your current document was not changed."
+          );
+        }
       },
     });
   }
@@ -4202,6 +4278,7 @@ export default function App() {
   }
 
   function handleClearTransforms() {
+    transformHistoryClearedBeforeHydrateRef.current = true;
     setTransformHistory((prev) => prev.filter((t) => t.locked));
   }
 
@@ -4453,7 +4530,13 @@ export default function App() {
               </div>
               <button
                 type="button"
-                onClick={() => setStorageWarning(null)}
+                onClick={() =>
+                  setStorageWarnings({
+                    draft: null,
+                    documentHistory: null,
+                    transformHistory: null,
+                  })
+                }
                 className="shrink-0 rounded p-0.5 text-amber-800 transition-colors hover:bg-amber-200/60 hover:text-amber-950"
                 aria-label="Dismiss storage warning"
               >

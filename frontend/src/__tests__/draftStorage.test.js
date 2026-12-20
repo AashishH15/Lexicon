@@ -3,15 +3,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DOCUMENT_HISTORY_STORAGE_KEY,
   DOCUMENT_STORAGE_KEY,
+  TRANSFORM_HISTORY_STORAGE_KEY,
   isQuotaExceededError,
   loadDocumentHistory,
   loadOverflowDocumentDraft,
   loadSyncDocumentDraft,
+  loadTransformHistory,
   mergeDocumentHistory,
+  mergeTransformHistory,
   resetDraftStorageForTests,
   safeLocalStorageSet,
   saveDocumentDraft,
   saveDocumentHistory,
+  saveTransformHistory,
 } from "../draftStorage.js";
 
 function createMemoryIdb({ failWrites = false, failOpen = false } = {}) {
@@ -328,6 +332,66 @@ describe("draftStorage (#24A)", () => {
     );
     expect(merged).toHaveLength(21);
     expect(merged.some((d) => d.id === 21)).toBe(true);
+  });
+
+  it("stores transformHistory in IndexedDB, migrates legacy localStorage, and reports quota failures", async () => {
+    const idb = createMemoryIdb();
+    const legacy = [
+      {
+        id: 1,
+        type: "transform",
+        tool: "Rewrite",
+        sourceText: "Old source",
+        resultText: "Old result",
+        from: 1,
+        to: 11,
+        timestamp: 10,
+      },
+    ];
+    localStorage.setItem(TRANSFORM_HISTORY_STORAGE_KEY, JSON.stringify(legacy));
+
+    const migrated = await loadTransformHistory({ idbFactory: idb });
+    expect(migrated).toEqual(legacy);
+    expect(localStorage.getItem(TRANSFORM_HISTORY_STORAGE_KEY)).toBeNull();
+
+    const updated = [
+      {
+        id: 2,
+        type: "transform",
+        tool: "Summary",
+        sourceText: "A".repeat(1024),
+        resultText: "B".repeat(1024),
+        from: 0,
+        to: 1024,
+        timestamp: 20,
+      },
+      ...legacy,
+    ];
+    const saveRes = await saveTransformHistory(updated, { idbFactory: idb });
+    expect(saveRes.ok).toBe(true);
+    expect(saveRes.backend).toBe("indexeddb");
+    expect(localStorage.getItem(TRANSFORM_HISTORY_STORAGE_KEY)).toBeNull();
+    expect(await loadTransformHistory({ idbFactory: idb })).toEqual(updated);
+
+    const merged = mergeTransformHistory(
+      [
+        { id: 3, tool: "Rewrite", sourceText: "S3", resultText: "R3" },
+        { id: 4, tool: "Rewrite", sourceText: "S4", resultText: "R4" },
+      ],
+      [{ id: 2, tool: "Summary", sourceText: "S2", resultText: "R2", locked: true }],
+      3
+    );
+    expect(merged.map((e) => e.id)).toEqual([2, 3, 4]);
+
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Full", "QuotaExceededError");
+    });
+    const failingIdb = createMemoryIdb({ failWrites: true });
+    const failRes = await saveTransformHistory(updated, {
+      idbFactory: failingIdb,
+    });
+    expect(failRes.ok).toBe(false);
+    expect(failRes.isQuotaExceeded).toBe(true);
   });
 
   it("safeLocalStorageSet never throws on quota errors", () => {

@@ -5,6 +5,7 @@
 
 export const DOCUMENT_STORAGE_KEY = "lexicon:document";
 export const DOCUMENT_HISTORY_STORAGE_KEY = "lexicon:document_history";
+export const TRANSFORM_HISTORY_STORAGE_KEY = "lexicon:transform_history";
 export const INLINE_DRAFT_CHAR_LIMIT = 256 * 1024;
 
 const IDB_NAME = "lexicon_storage";
@@ -336,10 +337,9 @@ export async function saveDocumentDraft(
   });
 }
 
-/** Read legacy document history synchronously from localStorage. */
-export function loadSyncDocumentHistory() {
+function loadSyncHistoryList(key) {
   try {
-    const raw = safeLocalStorageGet(DOCUMENT_HISTORY_STORAGE_KEY);
+    const raw = safeLocalStorageGet(key);
     if (!raw) {
       return [];
     }
@@ -350,44 +350,31 @@ export function loadSyncDocumentHistory() {
   }
 }
 
-/**
- * Load document history from IndexedDB, migrating legacy localStorage snapshots
- * so repeated base64 snapshots do not exhaust the 5 MB origin quota.
- */
-export async function loadDocumentHistory({ idbFactory } = {}) {
-  return enqueueKey(DOCUMENT_HISTORY_STORAGE_KEY, async () => {
-    const res = await idbGet(DOCUMENT_HISTORY_STORAGE_KEY, idbFactory);
+async function loadHistoryList(key, { idbFactory } = {}) {
+  return enqueueKey(key, async () => {
+    const res = await idbGet(key, idbFactory);
     if (res.ok && Array.isArray(res.result?.value)) {
-      safeLocalStorageRemove(DOCUMENT_HISTORY_STORAGE_KEY);
+      safeLocalStorageRemove(key);
       return res.result.value;
     }
 
-    const legacy = loadSyncDocumentHistory();
+    const legacy = loadSyncHistoryList(key);
     if (legacy.length > 0) {
-      const migrated = await idbPut(
-        DOCUMENT_HISTORY_STORAGE_KEY,
-        legacy,
-        idbFactory
-      );
+      const migrated = await idbPut(key, legacy, idbFactory);
       if (migrated.ok) {
-        safeLocalStorageRemove(DOCUMENT_HISTORY_STORAGE_KEY);
+        safeLocalStorageRemove(key);
       }
     }
     return legacy;
   });
 }
 
-/** Save document history to IndexedDB with safe localStorage fallback. */
-export async function saveDocumentHistory(entries, { idbFactory } = {}) {
+async function saveHistoryList(key, entries, { idbFactory } = {}) {
   const list = Array.isArray(entries) ? entries : [];
-  return enqueueKey(DOCUMENT_HISTORY_STORAGE_KEY, async () => {
-    const idbRes = await idbPut(
-      DOCUMENT_HISTORY_STORAGE_KEY,
-      list,
-      idbFactory
-    );
+  return enqueueKey(key, async () => {
+    const idbRes = await idbPut(key, list, idbFactory);
     if (idbRes.ok) {
-      safeLocalStorageRemove(DOCUMENT_HISTORY_STORAGE_KEY);
+      safeLocalStorageRemove(key);
       return {
         ok: true,
         backend: "indexeddb",
@@ -398,10 +385,7 @@ export async function saveDocumentHistory(entries, { idbFactory } = {}) {
 
     try {
       const serialized = JSON.stringify(list);
-      const lsRes = safeLocalStorageSet(
-        DOCUMENT_HISTORY_STORAGE_KEY,
-        serialized
-      );
+      const lsRes = safeLocalStorageSet(key, serialized);
       return {
         ok: lsRes.ok,
         backend: lsRes.ok ? "localStorage" : "none",
@@ -420,14 +404,11 @@ export async function saveDocumentHistory(entries, { idbFactory } = {}) {
   });
 }
 
-/**
- * Merge session snapshots created before hydration with stored snapshots while
- * keeping locked items pinned first and enforcing maxItems.
- */
-export function mergeDocumentHistory(
+function mergeHistoryLists(
   sessionEntries,
   storedEntries,
-  maxItems = 20
+  maxItems = 20,
+  { dedupeTopHtml = false } = {}
 ) {
   const seen = new Set();
   const locked = [];
@@ -443,6 +424,7 @@ export function mergeDocumentHistory(
         locked.push(entry);
       } else {
         if (
+          dedupeTopHtml &&
           list === sessionEntries &&
           unlocked.length === 0 &&
           Array.isArray(storedEntries) &&
@@ -457,4 +439,65 @@ export function mergeDocumentHistory(
 
   const remainingSlots = Math.max(1, maxItems - locked.length);
   return [...locked, ...unlocked.slice(0, remainingSlots)];
+}
+
+/** Read legacy document history synchronously from localStorage. */
+export function loadSyncDocumentHistory() {
+  return loadSyncHistoryList(DOCUMENT_HISTORY_STORAGE_KEY);
+}
+
+/**
+ * Load document history from IndexedDB, migrating legacy localStorage snapshots
+ * so repeated base64 snapshots do not exhaust the 5 MB origin quota.
+ */
+export function loadDocumentHistory(options) {
+  return loadHistoryList(DOCUMENT_HISTORY_STORAGE_KEY, options);
+}
+
+/** Save document history to IndexedDB with safe localStorage fallback. */
+export function saveDocumentHistory(entries, options) {
+  return saveHistoryList(DOCUMENT_HISTORY_STORAGE_KEY, entries, options);
+}
+
+/**
+ * Merge session draft snapshots created before hydration with stored snapshots
+ * while keeping locked items pinned first and preserving at least one open slot.
+ */
+export function mergeDocumentHistory(
+  sessionEntries,
+  storedEntries,
+  maxItems = 20
+) {
+  return mergeHistoryLists(sessionEntries, storedEntries, maxItems, {
+    dedupeTopHtml: true,
+  });
+}
+
+/** Read legacy AI transform history synchronously from localStorage. */
+export function loadSyncTransformHistory() {
+  return loadSyncHistoryList(TRANSFORM_HISTORY_STORAGE_KEY);
+}
+
+/** Load AI transform history from IndexedDB, migrating legacy localStorage data. */
+export function loadTransformHistory(options) {
+  return loadHistoryList(TRANSFORM_HISTORY_STORAGE_KEY, options);
+}
+
+/** Save AI transform history to IndexedDB with safe localStorage fallback. */
+export function saveTransformHistory(entries, options) {
+  return saveHistoryList(TRANSFORM_HISTORY_STORAGE_KEY, entries, options);
+}
+
+/**
+ * Merge session AI transform entries created before hydration with stored
+ * entries while keeping locked items pinned first and preserving one open slot.
+ */
+export function mergeTransformHistory(
+  sessionEntries,
+  storedEntries,
+  maxItems = 20
+) {
+  return mergeHistoryLists(sessionEntries, storedEntries, maxItems, {
+    dedupeTopHtml: false,
+  });
 }
