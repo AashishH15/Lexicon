@@ -1,0 +1,297 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { setZoomMock } = vi.hoisted(() => ({
+  setZoomMock: vi.fn(() => Promise.resolve()),
+}));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ setZoom: setZoomMock }),
+}));
+
+import {
+  UI_ZOOM_DEFAULT,
+  UI_ZOOM_MAX,
+  UI_ZOOM_MIN,
+  UI_ZOOM_STEP,
+  UI_ZOOM_STORAGE_KEY,
+  createWheelZoomAccumulator,
+  installUiZoom,
+  loadUiZoom,
+  normalizeUiZoom,
+  resetUiZoom,
+  saveUiZoom,
+  stepUiZoom,
+  subscribeUiZoom,
+  zoomShortcutAction,
+} from "../uiZoom.js";
+
+function makeKeyEvent(overrides = {}) {
+  return new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ...overrides,
+  });
+}
+
+describe("UI zoom persistence", () => {
+  let cleanup;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    setZoomMock.mockResolvedValue(undefined);
+    window.__TAURI_INTERNALS__ = {};
+    cleanup = null;
+  });
+
+  afterEach(() => {
+    if (cleanup) cleanup();
+    delete window.__TAURI_INTERNALS__;
+  });
+
+  it("loads 100% when no zoom is stored", () => {
+    expect(loadUiZoom()).toBe(UI_ZOOM_DEFAULT);
+  });
+
+  it("loads and saves the stored zoom percentage", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    expect(loadUiZoom()).toBe(150);
+
+    expect(saveUiZoom(180)).toBe(180);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("180");
+  });
+
+  it("normalizes invalid values to the default and clamps to 50-300%", () => {
+    expect(normalizeUiZoom("")).toBe(UI_ZOOM_DEFAULT);
+    expect(normalizeUiZoom("not-a-number")).toBe(UI_ZOOM_DEFAULT);
+    expect(normalizeUiZoom(null)).toBe(UI_ZOOM_DEFAULT);
+    expect(normalizeUiZoom(Number.NaN)).toBe(UI_ZOOM_DEFAULT);
+    expect(normalizeUiZoom(10)).toBe(UI_ZOOM_MIN);
+    expect(normalizeUiZoom(999)).toBe(UI_ZOOM_MAX);
+    expect(normalizeUiZoom(125.6)).toBe(126);
+
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "bogus");
+    expect(loadUiZoom()).toBe(UI_ZOOM_DEFAULT);
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "25");
+    expect(loadUiZoom()).toBe(UI_ZOOM_MIN);
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "450");
+    expect(loadUiZoom()).toBe(UI_ZOOM_MAX);
+  });
+
+  it("steps zoom by 10% within the 50-300% bounds", () => {
+    expect(UI_ZOOM_STEP).toBe(10);
+    expect(stepUiZoom(100, 1)).toBe(110);
+    expect(stepUiZoom(100, -1)).toBe(90);
+    expect(stepUiZoom(300, 1)).toBe(300);
+    expect(stepUiZoom(50, -1)).toBe(50);
+  });
+
+  it("maps Ctrl/Cmd plus, minus, and zero to zoom actions", () => {
+    expect(zoomShortcutAction(makeKeyEvent({ key: "=", ctrlKey: true }))).toBe(
+      "in",
+    );
+    expect(zoomShortcutAction(makeKeyEvent({ key: "+", metaKey: true }))).toBe(
+      "in",
+    );
+    expect(zoomShortcutAction(makeKeyEvent({ key: "-", ctrlKey: true }))).toBe(
+      "out",
+    );
+    expect(zoomShortcutAction(makeKeyEvent({ key: "0", ctrlKey: true }))).toBe(
+      "reset",
+    );
+    expect(zoomShortcutAction(makeKeyEvent({ key: "=" }))).toBeNull();
+    expect(zoomShortcutAction(makeKeyEvent({ key: "a", ctrlKey: true }))).toBeNull();
+    expect(
+      zoomShortcutAction(
+        makeKeyEvent({ key: "=", ctrlKey: true, altKey: true }),
+      ),
+    ).toBeNull();
+  });
+
+  it("accumulates small trackpad wheel deltas and throttles repeated steps", () => {
+    const wheel = createWheelZoomAccumulator();
+    for (let i = 0; i < 7; i++) {
+      expect(wheel.push(-5, 0)).toBe(0);
+    }
+    expect(wheel.push(-5, 0)).toBe(1);
+    expect(wheel.push(-100, 20)).toBe(0);
+    expect(wheel.push(-100, 100)).toBe(1);
+    expect(wheel.push(100, 200)).toBe(-1);
+    expect(wheel.push(0, 300)).toBe(0);
+  });
+
+  it("applies the saved zoom on startup", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    cleanup = installUiZoom();
+
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenCalledWith(1.5);
+  });
+
+  it("owns desktop keyboard and Ctrl+wheel zoom and persists each change", () => {
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    const zoomIn = makeKeyEvent({ key: "=", ctrlKey: true });
+    window.dispatchEvent(zoomIn);
+    expect(zoomIn.defaultPrevented).toBe(true);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("110");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.1);
+
+    const zoomOut = makeKeyEvent({ key: "-", ctrlKey: true });
+    window.dispatchEvent(zoomOut);
+    expect(zoomOut.defaultPrevented).toBe(true);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1);
+
+    const wheel = new WheelEvent("wheel", {
+      deltaY: -100,
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("110");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.1);
+
+    const reset = makeKeyEvent({ key: "0", metaKey: true });
+    window.dispatchEvent(reset);
+    expect(reset.defaultPrevented).toBe(true);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1);
+  });
+
+  it("notifies subscribers of user zoom changes but not startup restore", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+
+    expect(events).toEqual([]);
+
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(events.at(-1)).toEqual({
+      percent: 160,
+      atMin: false,
+      atMax: false,
+    });
+
+    window.dispatchEvent(makeKeyEvent({ key: "0", ctrlKey: true }));
+    expect(events.at(-1)).toEqual({
+      percent: UI_ZOOM_DEFAULT,
+      atMin: false,
+      atMax: false,
+    });
+
+    unsubscribe();
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(events).toHaveLength(2);
+  });
+
+  it("notifies subscribers when a shortcut hits the min or max cap", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "290");
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(events.at(-1)).toEqual({
+      percent: UI_ZOOM_MAX,
+      atMin: false,
+      atMax: true,
+    });
+
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(events.at(-1)).toEqual({
+      percent: UI_ZOOM_MAX,
+      atMin: false,
+      atMax: true,
+    });
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+    cleanup();
+    setZoomMock.mockClear();
+
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "60");
+    const minEvents = [];
+    const unsubscribeMin = subscribeUiZoom((detail) =>
+      minEvents.push(detail),
+    );
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    window.dispatchEvent(makeKeyEvent({ key: "-", ctrlKey: true }));
+    window.dispatchEvent(makeKeyEvent({ key: "-", ctrlKey: true }));
+    expect(minEvents.at(-1)).toEqual({
+      percent: UI_ZOOM_MIN,
+      atMin: true,
+      atMax: false,
+    });
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    unsubscribeMin();
+  });
+
+  it("resets the active zoom to 100% and keeps shortcuts in sync", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "220");
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    expect(resetUiZoom()).toBe(true);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1);
+    expect(events.at(-1)).toEqual({
+      percent: UI_ZOOM_DEFAULT,
+      atMin: false,
+      atMax: false,
+    });
+
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("110");
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.1);
+    unsubscribe();
+  });
+
+  it("ignores resetUiZoom outside an installed Tauri controller", () => {
+    expect(resetUiZoom()).toBe(false);
+
+    delete window.__TAURI_INTERNALS__;
+    cleanup = installUiZoom();
+    expect(resetUiZoom()).toBe(false);
+    expect(setZoomMock).not.toHaveBeenCalled();
+  });
+
+  it("does not intercept mouse wheel without Ctrl/Cmd", () => {
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    const wheel = new WheelEvent("wheel", {
+      deltaY: -100,
+      bubbles: true,
+      cancelable: true,
+    });
+    window.dispatchEvent(wheel);
+
+    expect(wheel.defaultPrevented).toBe(false);
+    expect(setZoomMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
+  });
+
+  it("leaves browser zoom untouched outside the Tauri runtime", () => {
+    delete window.__TAURI_INTERNALS__;
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    cleanup = installUiZoom();
+
+    const zoomIn = makeKeyEvent({ key: "=", ctrlKey: true });
+    window.dispatchEvent(zoomIn);
+
+    expect(zoomIn.defaultPrevented).toBe(false);
+    expect(setZoomMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
+  });
+});

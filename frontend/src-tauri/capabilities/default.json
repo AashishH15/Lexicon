@@ -3,5 +3,11 @@
   "identifier": "main-capability",
   "description": "Permissions for the Lexicon desktop window.",
   "windows": ["main", "lexicon-pdf-preview"],
-  "permissions": ["core:default", "process:default", "updater:default", "opener:default"]
+  "permissions": [
+    "core:default",
+    "process:default",
+    "updater:default",
+    "opener:default",
+    "core:webview:allow-set-webview-zoom"
+  ]
 }

@@ -39,6 +39,7 @@ import DiffPopover from "./DiffPopover.jsx";
 import ConfirmModal from "./ConfirmModal.jsx";
 import TemplateGalleryModal from "./TemplateGalleryModal.jsx";
 import ModelDownloadDock from "./ModelDownloadDock.jsx";
+import UiZoomToast from "./UiZoomToast.jsx";
 import { SETTINGS_DEFAULTS } from "./Settings.jsx";
 const Settings = lazy(() => import("./Settings.jsx"));
 const AiSetupModal = lazy(() => import("./AiSetupModal.jsx"));
@@ -157,6 +158,7 @@ import {
   loadPaperTexture,
   loadReadingMode,
 } from "./appearanceSettings.js";
+import { installUiZoom } from "./uiZoom.js";
 import {
   GrammarHighlight,
   buildTextWithMap,
@@ -3172,6 +3174,10 @@ export default function App() {
     matchesRef.current = grammarMatches;
   }, [grammarMatches]);
 
+  // The desktop webview has no zoom getter, so the frontend owns desktop zoom
+  // shortcuts and restores the saved percentage on launch.
+  useEffect(() => installUiZoom(), []);
+
   useEffect(() => {
     const handleKeyDown = (event) => {
       if (event.repeat) return;
@@ -4951,6 +4957,7 @@ export default function App() {
         onConfirm={confirmConfig?.onConfirm}
         onClose={() => setConfirmConfig(null)}
       />
+      <UiZoomToast />
     </div>
   );
 }

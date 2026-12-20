@@ -1675,6 +1675,58 @@
     z-index: 50;
   }
 
+  /* Timers in UiZoomToast.jsx match these 180ms animations. The fill-free
+     entry lets the closing transition run and reverse on hover. */
+  .lex-zoom-toast {
+    transform: translateX(-50%);
+    animation: lex-zoom-toast-in 180ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition:
+      opacity 180ms ease,
+      transform 180ms ease;
+  }
+
+  .lex-zoom-toast[data-closing="true"] {
+    opacity: 0;
+    transform: translate(-50%, -2px);
+  }
+
+  /* Dark Slate needs its own elevation and hover contrast. */
+  .lex-app-shell[data-paper-texture="dark-slate"] .lex-zoom-toast {
+    box-shadow:
+      0 14px 36px -12px rgba(0, 0, 0, 0.7),
+      0 2px 8px rgba(0, 0, 0, 0.35);
+  }
+
+  .lex-app-shell[data-paper-texture="dark-slate"]
+    .lex-zoom-toast
+    .hover\:text-ink:hover {
+    color: #edece8;
+  }
+
+  @keyframes lex-zoom-toast-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 6px);
+    }
+
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lex-zoom-toast {
+      animation: none;
+      transition: opacity 180ms linear;
+      transform: translateX(-50%);
+    }
+
+    .lex-zoom-toast[data-closing="true"] {
+      transform: translateX(-50%);
+    }
+  }
+
   .lex-fade-scroll {
     -webkit-mask-image: linear-gradient(to bottom,
         transparent 0,
