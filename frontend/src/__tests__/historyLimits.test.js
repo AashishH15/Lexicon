@@ -15,9 +15,9 @@ function makeEntries(count, { locked = false, startId = 1 } = {}) {
   }));
 }
 
-describe("historyLimits (#24 20 locked + 5 latest unlocked)", () => {
-  it("allows 20 locked items and reserves 5 unlocked slots", () => {
-    expect(MAX_HISTORY_ITEMS).toBe(20);
+describe("historyLimits (#24 25 total, up to 20 locked)", () => {
+  it("caps total history at 25 with up to 20 locked and 5 unlocked reserved", () => {
+    expect(MAX_HISTORY_ITEMS).toBe(25);
     expect(MAX_LOCKED_HISTORY_ITEMS).toBe(20);
     expect(MIN_UNLOCKED_HISTORY_ITEMS).toBe(5);
   });
@@ -25,7 +25,6 @@ describe("historyLimits (#24 20 locked + 5 latest unlocked)", () => {
   it("keeps 20 locked items plus the 5 latest unlocked entries", () => {
     const list = [
       ...makeEntries(20, { locked: true, startId: 1 }),
-      // Newest-first unlocked entries: 105, 104, 103, 102, 101
       ...[105, 104, 103, 102, 101].map((id) => ({
         id,
         html: `<p>Unlocked ${id}</p>`,
@@ -42,6 +41,40 @@ describe("historyLimits (#24 20 locked + 5 latest unlocked)", () => {
     expect(next.filter((e) => !e.locked).map((e) => e.id)).toEqual([
       106, 105, 104, 103, 102,
     ]);
+  });
+
+  it("keeps 25 total when 10 items are locked (10 locked + 15 unlocked)", () => {
+    const unlockedNewestFirst = Array.from({ length: 15 }, (_, i) => ({
+      id: 215 - i,
+      html: `<p>Unlocked ${215 - i}</p>`,
+      locked: false,
+    }));
+    const list = [
+      ...makeEntries(10, { locked: true, startId: 1 }),
+      ...unlockedNewestFirst,
+    ];
+    const next = capHistory(
+      list,
+      { id: 216, html: "<p>Newest 216</p>", locked: false },
+      MAX_HISTORY_ITEMS
+    );
+    expect(next).toHaveLength(25);
+    expect(next.filter((e) => e.locked)).toHaveLength(10);
+    expect(next.filter((e) => !e.locked)).toHaveLength(15);
+    expect(next.filter((e) => !e.locked)[0].id).toBe(216);
+    expect(next.some((e) => e.id === 201)).toBe(false);
+  });
+
+  it("trims unlocked items cleanly to 25 when nothing is locked", () => {
+    const unlocked25 = makeEntries(25, { locked: false, startId: 1 });
+    const next = capHistory(
+      unlocked25,
+      { id: 26, html: "<p>New 26</p>", locked: false },
+      MAX_HISTORY_ITEMS
+    );
+    expect(next).toHaveLength(25);
+    expect(next[0].id).toBe(26);
+    expect(next.some((e) => e.id === 25)).toBe(false);
   });
 
   it("keeps all legacy locked items plus 5 latest unlocked when locked exceeds 20", () => {
@@ -62,38 +95,6 @@ describe("historyLimits (#24 20 locked + 5 latest unlocked)", () => {
     expect(next.filter((e) => e.locked)).toHaveLength(22);
     expect(next.filter((e) => !e.locked).map((e) => e.id)).toEqual([
       206, 205, 204, 203, 202,
-    ]);
-  });
-
-  it("trims unlocked items cleanly to 20 when nothing is locked", () => {
-    const unlocked20 = makeEntries(20, { locked: false, startId: 1 });
-    const next = capHistory(
-      unlocked20,
-      { id: 21, html: "<p>New 21</p>", locked: false },
-      MAX_HISTORY_ITEMS
-    );
-    expect(next).toHaveLength(20);
-    expect(next[0].id).toBe(21);
-    expect(next.some((e) => e.id === 20)).toBe(false);
-  });
-
-  it("keeps 5 unlocked slots even when 17 entries are locked", () => {
-    const list = [
-      ...makeEntries(17, { locked: true, startId: 1 }),
-      ...[304, 303, 302, 301].map((id) => ({
-        id,
-        html: `<p>Unlocked ${id}</p>`,
-        locked: false,
-      })),
-    ];
-    const next = capHistory(
-      list,
-      { id: 305, html: "<p>Newest 305</p>", locked: false },
-      MAX_HISTORY_ITEMS
-    );
-    expect(next).toHaveLength(22);
-    expect(next.filter((e) => !e.locked).map((e) => e.id)).toEqual([
-      305, 304, 303, 302, 301,
     ]);
   });
 

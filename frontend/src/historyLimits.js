@@ -1,7 +1,7 @@
-// Shared history cap and lock-limit helpers. Allowing 20 locked items while
-// reserving 5 unlocked slots ensures recent changes are never dropped silently.
+// Shared history cap and lock-limit helpers. Total history holds 25 entries:
+// up to 20 locked plus at least 5 latest unlocked, or up to 25 unlocked.
 
-export const MAX_HISTORY_ITEMS = 20;
+export const MAX_HISTORY_ITEMS = 25;
 export const MAX_LOCKED_HISTORY_ITEMS = 20;
 export const MIN_UNLOCKED_HISTORY_ITEMS = 5;
 

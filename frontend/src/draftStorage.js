@@ -3,7 +3,7 @@
 // (typically containing base64 images) and draft history overflow to
 // IndexedDB so the 5 MB localStorage quota never drops edits silently.
 
-import { unlockedSlotsFor } from "./historyLimits.js";
+import { MAX_HISTORY_ITEMS, unlockedSlotsFor } from "./historyLimits.js";
 
 export const DOCUMENT_STORAGE_KEY = "lexicon:document";
 export const DOCUMENT_HISTORY_STORAGE_KEY = "lexicon:document_history";
@@ -409,7 +409,7 @@ async function saveHistoryList(key, entries, { idbFactory } = {}) {
 function mergeHistoryLists(
   sessionEntries,
   storedEntries,
-  maxItems = 20,
+  maxItems = MAX_HISTORY_ITEMS,
   { dedupeTopHtml = false } = {}
 ) {
   const seen = new Set();
@@ -468,7 +468,7 @@ export function saveDocumentHistory(entries, options) {
 export function mergeDocumentHistory(
   sessionEntries,
   storedEntries,
-  maxItems = 20
+  maxItems = MAX_HISTORY_ITEMS
 ) {
   return mergeHistoryLists(sessionEntries, storedEntries, maxItems, {
     dedupeTopHtml: true,
@@ -497,7 +497,7 @@ export function saveTransformHistory(entries, options) {
 export function mergeTransformHistory(
   sessionEntries,
   storedEntries,
-  maxItems = 20
+  maxItems = MAX_HISTORY_ITEMS
 ) {
   return mergeHistoryLists(sessionEntries, storedEntries, maxItems, {
     dedupeTopHtml: false,

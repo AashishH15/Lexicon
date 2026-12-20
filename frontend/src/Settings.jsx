@@ -33,6 +33,7 @@ import {
   Warning,
 } from "@phosphor-icons/react";
 import {
+  MAX_HISTORY_ITEMS,
   MAX_LOCKED_HISTORY_ITEMS,
   MIN_UNLOCKED_HISTORY_ITEMS,
 } from "./historyLimits.js";
@@ -1657,10 +1658,10 @@ export default function Settings({
                             &ldquo;Save Draft.&rdquo;
                           </p>
                           <p className="mt-1 font-sans text-[11px] leading-snug text-muted">
-                            Up to 20 recent save points are kept (plus up to{" "}
-                            {MAX_LOCKED_HISTORY_ITEMS} locked, always keeping at
-                            least {MIN_UNLOCKED_HISTORY_ITEMS} recent unlocked
-                            saves).
+                            Up to {MAX_HISTORY_ITEMS} save points are kept (at
+                            most {MAX_LOCKED_HISTORY_ITEMS} locked, so at least{" "}
+                            {MIN_UNLOCKED_HISTORY_ITEMS} recent unlocked saves
+                            always stay available).
                           </p>
                         </div>
                       </div>

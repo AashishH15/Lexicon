@@ -330,11 +330,18 @@ describe("draftStorage (#24A)", () => {
       html: `<p>Session ${id}</p>`,
       locked: false,
     }));
-    const merged = mergeDocumentHistory(session6, locked20, 20);
+    const merged = mergeDocumentHistory(session6, locked20);
     expect(merged).toHaveLength(25);
     expect(merged.filter((d) => !d.locked).map((d) => d.id)).toEqual([
       26, 25, 24, 23, 22,
     ]);
+
+    const allUnlocked30 = Array.from({ length: 30 }, (_, i) => ({
+      id: 300 - i,
+      html: `<p>Draft ${300 - i}</p>`,
+      locked: false,
+    }));
+    expect(mergeDocumentHistory(allUnlocked30, [])).toHaveLength(25);
   });
 
   it("stores transformHistory in IndexedDB, migrates legacy localStorage, and reports quota failures", async () => {
