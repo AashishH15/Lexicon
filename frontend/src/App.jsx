@@ -86,7 +86,27 @@ import {
   ArrowLineLeft,
   ArrowSquareLeft,
   ArrowSquareRight,
+  Warning,
+  X,
 } from "@phosphor-icons/react";
+import {
+  DOCUMENT_HISTORY_STORAGE_KEY,
+  DOCUMENT_STORAGE_KEY,
+  TRANSFORM_HISTORY_STORAGE_KEY,
+  loadDocumentHistory,
+  loadOverflowDocumentDraft,
+  loadSyncDocumentDraft,
+  loadSyncDocumentHistory,
+  loadSyncTransformHistory,
+  loadTransformHistory,
+  mergeDocumentHistory,
+  mergeTransformHistory,
+  safeLocalStorageRemove,
+  safeLocalStorageSet,
+  saveDocumentDraft,
+  saveDocumentHistory,
+  saveTransformHistory,
+} from "./draftStorage.js";
 import {
   checkGrammar,
   getAiStatus,
@@ -175,6 +195,13 @@ import {
   removeTransformCard,
   shiftTransformCards,
 } from "./transformCards.js";
+import { resolveTransformRange } from "./transformRelocate.js";
+import {
+  MAX_HISTORY_ITEMS,
+  MAX_LOCKED_HISTORY_ITEMS,
+  capHistory,
+  toggleHistoryLock,
+} from "./historyLimits.js";
 import {
   createLatestWinsCoordinator,
   scanGrammarWindows,
@@ -254,16 +281,15 @@ function categoryLabel(match) {
   return "Grammar";
 }
 
-const storageKey = "lexicon:document";
+const storageKey = DOCUMENT_STORAGE_KEY;
 const languageKey = "lexicon:language";
 const fontSizeKey = "lexicon:fontSize";
 const focusModeKey = "lexicon:focusMode";
 const lineSpacingKey = "lexicon:lineSpacing";
 const proseScanKey = "lexicon:proseScanEnabled";
-const documentHistoryKey = "lexicon:document_history";
-const transformHistoryKey = "lexicon:transform_history";
+const documentHistoryKey = DOCUMENT_HISTORY_STORAGE_KEY;
+const transformHistoryKey = TRANSFORM_HISTORY_STORAGE_KEY;
 const docxAuthorKey = "lexicon:docxAuthor";
-const MAX_HISTORY_ITEMS = 20;
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || "v0.7.0";
 
 const PLACEHOLDER_PROMPTS = [
@@ -278,13 +304,6 @@ const PLACEHOLDER_PROMPTS = [
   "The best draft is the one you actually start.",
   "No pressure. Just put something down.",
 ];
-
-function capHistory(list, newEntry, max) {
-  const locked = list.filter((e) => e.locked);
-  const unlocked = [newEntry, ...list.filter((e) => !e.locked)];
-  const trimmed = unlocked.slice(0, Math.max(0, max - locked.length));
-  return [...locked, ...trimmed];
-}
 
 const SAMPLE_DOC_HTML = `
 <h1>Welcome to Lexicon</h1>
@@ -309,8 +328,7 @@ const RIGHT_MAX = 450;
 const RIGHT_COLLAPSE = 100;
 
 function loadContent() {
-  const saved = localStorage.getItem(storageKey);
-  return saved ?? "<p></p>";
+  return loadSyncDocumentDraft();
 }
 
 function loadLanguage() {
@@ -354,15 +372,6 @@ function loadPanelOpen(key) {
 
 function loadDictionary() {
   return loadDictionaryCache();
-}
-
-function loadHistory(key) {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
 }
 
 function loadPanelWidth(key, fallback, min, max) {
@@ -432,12 +441,29 @@ export default function App() {
   const [paperTexture, setPaperTexture] = useState(loadPaperTexture);
   const [readingMode, setReadingMode] = useState(loadReadingMode);
   const [userDictionary, setUserDictionary] = useState(loadDictionary);
-  const [documentHistory, setDocumentHistory] = useState(() =>
-    loadHistory(documentHistoryKey)
+  const [documentHistory, setDocumentHistory] = useState(
+    loadSyncDocumentHistory
   );
-  const [transformHistory, setTransformHistory] = useState(() =>
-    loadHistory(transformHistoryKey)
+  const [historyHydrated, setHistoryHydrated] = useState(false);
+  const [storageWarnings, setStorageWarnings] = useState({
+    draft: null,
+    documentHistory: null,
+    transformHistory: null,
+  });
+  const storageWarning =
+    storageWarnings.draft ||
+    storageWarnings.documentHistory ||
+    storageWarnings.transformHistory;
+  const setStorageWarningSlot = useCallback((slot, message) => {
+    setStorageWarnings((prev) =>
+      prev[slot] === message ? prev : { ...prev, [slot]: message }
+    );
+  }, []);
+  const [transformHistory, setTransformHistory] = useState(
+    loadSyncTransformHistory
   );
+  const [transformHistoryHydrated, setTransformHistoryHydrated] =
+    useState(false);
   const [autoDraftMode, setAutoDraftMode] = useState(() => {
     const saved = localStorage.getItem("lexicon:auto_draft_mode");
     return saved !== null ? saved === "true" : true;
@@ -651,6 +677,13 @@ export default function App() {
   const runIdRef = useRef(0);
   const historyTimerRef = useRef(null);
   const lastSnapshotHtmlRef = useRef("");
+  const isHydratingDocRef = useRef(false);
+  const userEditedDocRef = useRef(false);
+  const draftSaveGenRef = useRef(0);
+  const docHistorySaveGenRef = useRef(0);
+  const transformHistorySaveGenRef = useRef(0);
+  const historyClearedBeforeHydrateRef = useRef(false);
+  const transformHistoryClearedBeforeHydrateRef = useRef(false);
   const placeholderRef = useRef(
     PLACEHOLDER_PROMPTS[Math.floor(Math.random() * PLACEHOLDER_PROMPTS.length)]
   );
@@ -1201,6 +1234,29 @@ export default function App() {
     return () => clearInterval(interval);
   }, [backendOffline]);
 
+  const persistDocumentDraft = useCallback((html) => {
+    const saveGen = ++draftSaveGenRef.current;
+    saveDocumentDraft(html).then((result) => {
+      if (saveGen !== draftSaveGenRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setStorageWarningSlot("draft", null);
+        return;
+      }
+      console.warn(
+        "Could not persist document draft to browser storage:",
+        result.error
+      );
+      setStorageWarningSlot(
+        "draft",
+        result.isQuotaExceeded
+          ? "Storage quota exceeded (large embedded images can fill browser storage). Your changes stay in this session, but may not survive reload — export your document or remove large images."
+          : "Could not save your draft to browser storage. Export your document to avoid losing changes."
+      );
+    });
+  }, [setStorageWarningSlot]);
+
   const editor = useEditor({
     extensions: [
       // ContinueGhost first so its Tab accept wins over list indent
@@ -1448,16 +1504,15 @@ export default function App() {
     },
     content: loadContent(),
     onUpdate: ({ editor, transaction }) => {
+      if (isHydratingDocRef.current) {
+        return;
+      }
+      if (transaction?.docChanged) {
+        userEditedDocRef.current = true;
+      }
       const text = editor.getText();
       const html = editor.getHTML();
-      try {
-        localStorage.setItem(storageKey, html);
-      } catch (err) {
-        console.warn(
-          "Could not save document draft to localStorage (quota exceeded):",
-          err
-        );
-      }
+      persistDocumentDraft(html);
       setDocText(text);
       setToneResult(detectTone(text));
       // A pending ghost never survives an edit. Cancel the flight and
@@ -1596,6 +1651,76 @@ export default function App() {
       unlisten?.();
     };
   }, [editor]);
+
+  // Hydrate oversized drafts saved in IndexedDB (e.g., drafts with large
+  // base64 images) once the editor mounts, without clobbering newer typing.
+  useEffect(() => {
+    if (!editor) return undefined;
+    let cancelled = false;
+    loadOverflowDocumentDraft().then((savedHtml) => {
+      if (
+        cancelled ||
+        !savedHtml ||
+        userEditedDocRef.current ||
+        editor.isDestroyed
+      ) {
+        return;
+      }
+      isHydratingDocRef.current = true;
+      try {
+        editor.commands.setContent(savedHtml, { emitUpdate: false });
+        const text = editor.getText();
+        setDocText(text);
+        setToneResult(detectTone(text));
+        wasNotEmptyRef.current = text.trim().length > 0;
+        lastSnapshotHtmlRef.current = editor.getHTML();
+      } finally {
+        isHydratingDocRef.current = false;
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [editor]);
+
+  // Hydrate draft snapshots and AI generation history from IndexedDB so
+  // multi-MB history never starves localStorage quota.
+  useEffect(() => {
+    let cancelled = false;
+    loadDocumentHistory().then((stored) => {
+      if (cancelled) {
+        return;
+      }
+      if (
+        !historyClearedBeforeHydrateRef.current &&
+        Array.isArray(stored) &&
+        stored.length > 0
+      ) {
+        setDocumentHistory((prev) =>
+          mergeDocumentHistory(prev, stored, MAX_HISTORY_ITEMS)
+        );
+      }
+      setHistoryHydrated(true);
+    });
+    loadTransformHistory().then((stored) => {
+      if (cancelled) {
+        return;
+      }
+      if (
+        !transformHistoryClearedBeforeHydrateRef.current &&
+        Array.isArray(stored) &&
+        stored.length > 0
+      ) {
+        setTransformHistory((prev) =>
+          mergeTransformHistory(prev, stored, MAX_HISTORY_ITEMS)
+        );
+      }
+      setTransformHistoryHydrated(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Force re-highlight code blocks once lowlight languages are registered
   useEffect(() => {
@@ -2590,31 +2715,65 @@ export default function App() {
     focusError(editor, match.id, match.category, match.engine);
   }
 
-  // Persist history to localStorage whenever it changes.
+  // Persist history whenever it changes. Wait for IndexedDB hydration so an
+  // empty initial state cannot overwrite saved snapshots on startup.
   useEffect(() => {
-    try {
-      localStorage.setItem(documentHistoryKey, JSON.stringify(documentHistory));
-    } catch {
-      // Storage full or unavailable — silently ignore.
+    if (!historyHydrated) {
+      return;
     }
-  }, [documentHistory]);
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        transformHistoryKey,
-        JSON.stringify(transformHistory)
+    const saveGen = ++docHistorySaveGenRef.current;
+    saveDocumentHistory(documentHistory).then((result) => {
+      if (saveGen !== docHistorySaveGenRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setStorageWarningSlot("documentHistory", null);
+        return;
+      }
+      console.warn(
+        "Could not persist draft history to browser storage:",
+        result.error
       );
-    } catch {
-      // Storage full or unavailable — silently ignore.
-    }
-  }, [transformHistory]);
+      setStorageWarningSlot(
+        "documentHistory",
+        result.isQuotaExceeded
+          ? "Storage quota exceeded while saving draft history. New snapshots stay in this session, but may not survive reload."
+          : "Could not save draft history to browser storage."
+      );
+    });
+  }, [documentHistory, historyHydrated, setStorageWarningSlot]);
   useEffect(() => {
-    localStorage.setItem("lexicon:auto_draft_mode", String(autoDraftMode));
+    if (!transformHistoryHydrated) {
+      return;
+    }
+    const saveGen = ++transformHistorySaveGenRef.current;
+    saveTransformHistory(transformHistory).then((result) => {
+      if (saveGen !== transformHistorySaveGenRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setStorageWarningSlot("transformHistory", null);
+        return;
+      }
+      console.warn(
+        "Could not persist AI generation history to browser storage:",
+        result.error
+      );
+      setStorageWarningSlot(
+        "transformHistory",
+        result.isQuotaExceeded
+          ? "Storage quota exceeded while saving AI generation history. New generations stay in this session, but may not survive reload."
+          : "Could not save AI generation history to browser storage."
+      );
+    });
+  }, [transformHistory, transformHistoryHydrated, setStorageWarningSlot]);
+  useEffect(() => {
+    safeLocalStorageSet("lexicon:auto_draft_mode", String(autoDraftMode));
   }, [autoDraftMode]);
 
   function handleLanguageChange(nextLanguage) {
     setLanguage(nextLanguage);
-    localStorage.setItem(languageKey, nextLanguage);
+    safeLocalStorageSet(languageKey, nextLanguage);
     // Share with the extension through the backend. Best effort; the
     // local setting applies to this app regardless.
     setProofreadingLanguage(nextLanguage).catch(() => {});
@@ -2622,12 +2781,12 @@ export default function App() {
 
   function handleFontSizeChange(nextSize) {
     setFontSize(nextSize);
-    localStorage.setItem(fontSizeKey, String(nextSize));
+    safeLocalStorageSet(fontSizeKey, String(nextSize));
   }
 
   function handleFocusModeChange(next) {
     setFocusMode(next);
-    localStorage.setItem(focusModeKey, String(next));
+    safeLocalStorageSet(focusModeKey, String(next));
     // Leaving Focus Mode restores the user's normal open/collapsed preference
     // and clears any transient peek.
     if (!next) {
@@ -2638,22 +2797,18 @@ export default function App() {
 
   function handleProseScanChange(next) {
     setProseScanEnabled(next);
-    localStorage.setItem(proseScanKey, String(next));
+    safeLocalStorageSet(proseScanKey, String(next));
   }
 
   function handleBetaOptInChange(next) {
     setBetaOptIn(next);
-    try {
-      localStorage.setItem("lexicon:betaOptIn", String(next));
-    } catch {
-      // storage unavailable — keep the in-memory value for this session
-    }
+    safeLocalStorageSet("lexicon:betaOptIn", String(next));
   }
 
   function handleToggleLeftPanel() {
     setLeftPanelOpen((open) => {
       const next = !open;
-      localStorage.setItem(leftPanelKey, String(next));
+      safeLocalStorageSet(leftPanelKey, String(next));
       return next;
     });
   }
@@ -2661,7 +2816,7 @@ export default function App() {
   function handleToggleRightPanel() {
     setRightPanelOpen((open) => {
       const next = !open;
-      localStorage.setItem(rightPanelKey, String(next));
+      safeLocalStorageSet(rightPanelKey, String(next));
       return next;
     });
   }
@@ -2722,20 +2877,20 @@ export default function App() {
           if (side === "left") {
             setLeftPanelOpen(false);
             setLeftWidth(reset);
-            localStorage.setItem(leftWidthKey, String(reset));
+            safeLocalStorageSet(leftWidthKey, String(reset));
           } else {
             setRightPanelOpen(false);
             setRightWidth(reset);
-            localStorage.setItem(rightWidthKey, String(reset));
+            safeLocalStorageSet(rightWidthKey, String(reset));
           }
         } else {
           const final = latest;
           if (side === "left") {
             setLeftWidth(final);
-            localStorage.setItem(leftWidthKey, String(final));
+            safeLocalStorageSet(leftWidthKey, String(final));
           } else {
             setRightWidth(final);
-            localStorage.setItem(rightWidthKey, String(final));
+            safeLocalStorageSet(rightWidthKey, String(final));
           }
         }
       };
@@ -2775,31 +2930,27 @@ export default function App() {
 
   function handleLineSpacingChange(next) {
     setLineSpacing(next);
-    localStorage.setItem(lineSpacingKey, String(next));
+    safeLocalStorageSet(lineSpacingKey, String(next));
   }
 
   function handleTypographyPresetChange(next) {
     setTypographyPreset(next);
-    localStorage.setItem(typographyPresetKey, next);
+    safeLocalStorageSet(typographyPresetKey, next);
   }
 
   function handlePaperTextureChange(next) {
     setPaperTexture(next);
-    localStorage.setItem(paperTextureKey, next);
+    safeLocalStorageSet(paperTextureKey, next);
   }
 
   function handleReadingModeChange(next) {
     setReadingMode(next);
-    localStorage.setItem(readingModeKey, next);
+    safeLocalStorageSet(readingModeKey, next);
   }
 
   function handleDocxAuthorChange(next) {
     setDocxAuthor(next);
-    try {
-      localStorage.setItem(docxAuthorKey, next);
-    } catch {
-      // storage unavailable — keep the in-memory value for this session
-    }
+    safeLocalStorageSet(docxAuthorKey, next);
   }
 
   function handleShortcutChange(actionId, shortcut) {
@@ -2956,7 +3107,7 @@ export default function App() {
 
   function handleResetAllShortcuts() {
     setShortcuts(getDefaultShortcutBindings());
-    localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
+    safeLocalStorageRemove(SHORTCUTS_STORAGE_KEY);
   }
 
   function handleResetDefaults() {
@@ -2966,14 +3117,13 @@ export default function App() {
     setContinueAuto(false);
     setContinueTemperature(CONTINUE_TEMPERATURE_DEFAULT);
     setContinueIdleSeconds(loadContinueIdleSeconds());
-    try {
-      localStorage.setItem(CONTINUE_LENGTH_KEY, "auto");
-      localStorage.setItem(CONTINUE_AUTO_KEY, "false");
-      localStorage.setItem(CONTINUE_TEMPERATURE_KEY, CONTINUE_TEMPERATURE_DEFAULT);
-      localStorage.setItem(CONTINUE_IDLE_KEY, "10");
-    } catch {
-      // Storage full. Session values already reset above.
-    }
+    safeLocalStorageSet(CONTINUE_LENGTH_KEY, "auto");
+    safeLocalStorageSet(CONTINUE_AUTO_KEY, "false");
+    safeLocalStorageSet(
+      CONTINUE_TEMPERATURE_KEY,
+      CONTINUE_TEMPERATURE_DEFAULT
+    );
+    safeLocalStorageSet(CONTINUE_IDLE_KEY, "10");
     setFontSize(SETTINGS_DEFAULTS.fontSize);
     setFocusMode(SETTINGS_DEFAULTS.focusMode);
     setLineSpacing(SETTINGS_DEFAULTS.lineSpacing);
@@ -2984,17 +3134,17 @@ export default function App() {
     setPaperTexture(SETTINGS_DEFAULTS.paperTexture);
     setReadingMode(SETTINGS_DEFAULTS.readingMode);
     setShortcuts(getDefaultShortcutBindings());
-    localStorage.removeItem(languageKey);
-    localStorage.removeItem(fontSizeKey);
-    localStorage.removeItem(focusModeKey);
-    localStorage.removeItem(lineSpacingKey);
-    localStorage.removeItem(proseScanKey);
-    localStorage.removeItem("lexicon:betaOptIn");
-    localStorage.removeItem(docxAuthorKey);
-    localStorage.removeItem(typographyPresetKey);
-    localStorage.removeItem(paperTextureKey);
-    localStorage.removeItem(readingModeKey);
-    localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
+    safeLocalStorageRemove(languageKey);
+    safeLocalStorageRemove(fontSizeKey);
+    safeLocalStorageRemove(focusModeKey);
+    safeLocalStorageRemove(lineSpacingKey);
+    safeLocalStorageRemove(proseScanKey);
+    safeLocalStorageRemove("lexicon:betaOptIn");
+    safeLocalStorageRemove(docxAuthorKey);
+    safeLocalStorageRemove(typographyPresetKey);
+    safeLocalStorageRemove(paperTextureKey);
+    safeLocalStorageRemove(readingModeKey);
+    safeLocalStorageRemove(SHORTCUTS_STORAGE_KEY);
   }
 
   useEffect(() => {
@@ -3785,28 +3935,74 @@ export default function App() {
     return doc.body.innerHTML;
   }
 
-  function applyTransformResult(card, mode = "replace") {
-    if (!editor || !card) {
-      return;
-    }
-    const { from, to, text } = card;
-    let html = marked.parse(text);
+  function toTransformHtml(rawText) {
+    let html = marked.parse(rawText);
     if (/<table/i.test(html)) {
       html = normalizeTableCells(html);
     }
+    return html;
+  }
+
+  function promptStaleTransformInsert(resolved, html, onInserted = null) {
+    const isAmbiguous = resolved.status === "ambiguous";
+    setConfirmConfig({
+      title: isAmbiguous
+        ? "Multiple Matches Found"
+        : "Original Passage Not Found",
+      message: isAmbiguous
+        ? `The original text appears ${resolved.matchCount} times in this draft, so Lexicon cannot tell which copy to replace. Insert this result at the current cursor position instead?`
+        : "The original passage has changed or been removed since this generation was created. Insert this result at the current cursor position instead?",
+      confirmLabel: "Insert at Cursor",
+      cancelLabel: "Cancel",
+      variant: "warning",
+      onConfirm: () => {
+        editor.chain().focus().insertContent(html).run();
+        onInserted?.();
+      },
+    });
+  }
+
+  function applyTransformResult(card, mode = "replace") {
+    if (!editor || !card || typeof card.text !== "string") {
+      return;
+    }
+    const { from, to, text, sourceText } = card;
+    const html = toTransformHtml(text);
     // Later cards hold pre-edit ranges. Measure the real doc delta so
     // the next apply lands instead of writing into shifted text.
     const before = editor.state.doc.content.size;
+    let insertBoundary = 0;
     if (mode === "top") {
       editor.chain().focus().insertContentAt(0, html + "<p></p>").run();
-    } else if (mode === "below") {
-      editor.chain().focus().insertContentAt(to, "<p></p>" + html).run();
     } else {
-      editor.chain().focus().insertContentAt({ from, to }, html).run();
+      const resolved = resolveTransformRange(editor.state.doc, {
+        from,
+        to,
+        sourceText,
+      });
+      if (resolved.status === "missing" || resolved.status === "ambiguous") {
+        promptStaleTransformInsert(resolved, html, () =>
+          dismissTransformResult(card)
+        );
+        return;
+      }
+      insertBoundary = resolved.to;
+      if (mode === "below") {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(resolved.to, "<p></p>" + html)
+          .run();
+      } else {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt({ from: resolved.from, to: resolved.to }, html)
+          .run();
+      }
     }
     const delta = editor.state.doc.content.size - before;
     setTransformResults((prev) => {
-      const insertBoundary = mode === "top" ? 0 : to;
       const next = shiftTransformCards(prev, card, delta, insertBoundary);
       if (next.length === 0) {
         setActiveTool("");
@@ -4009,24 +4205,39 @@ export default function App() {
       confirmLabel: "Restore Draft",
       variant: "warning",
       onConfirm: () => {
-        editor.commands.setContent(draft.html);
-        localStorage.setItem(storageKey, draft.html);
-        setDocText(draft.text);
+        try {
+          userEditedDocRef.current = true;
+          editor.commands.setContent(draft.html);
+          persistDocumentDraft(draft.html);
+          setDocText(draft.text ?? editor.getText());
+        } catch (error) {
+          console.warn("Could not restore draft snapshot:", error);
+          setStorageWarningSlot(
+            "draft",
+            "Could not restore this draft snapshot because its saved content is invalid. Your current document was not changed."
+          );
+        }
       },
     });
   }
 
   function handleReapplyTransform(entry) {
-    if (!editor || !entry) return;
-    let html = marked.parse(entry.resultText);
-    if (/<table/i.test(html)) {
-      html = normalizeTableCells(html);
+    if (!editor || !entry || typeof entry.resultText !== "string") return;
+    const html = toTransformHtml(entry.resultText);
+    const resolved = resolveTransformRange(editor.state.doc, {
+      from: entry.from,
+      to: entry.to,
+      sourceText: entry.sourceText,
+    });
+    if (resolved.status === "exact" || resolved.status === "relocated") {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: resolved.from, to: resolved.to }, html)
+        .run();
+      return;
     }
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: entry.from, to: entry.to }, html)
-      .run();
+    promptStaleTransformInsert(resolved, html);
   }
 
   function handleManualSave() {
@@ -4052,21 +4263,23 @@ export default function App() {
 
   function handleToggleDraftLock(id) {
     setDocumentHistory((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, locked: !d.locked } : d))
+      toggleHistoryLock(prev, id, MAX_LOCKED_HISTORY_ITEMS).list
     );
   }
 
   function handleToggleTransformLock(id) {
     setTransformHistory((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, locked: !t.locked } : t))
+      toggleHistoryLock(prev, id, MAX_LOCKED_HISTORY_ITEMS).list
     );
   }
 
   function handleClearDrafts() {
+    historyClearedBeforeHydrateRef.current = true;
     setDocumentHistory((prev) => prev.filter((d) => d.locked));
   }
 
   function handleClearTransforms() {
+    transformHistoryClearedBeforeHydrateRef.current = true;
     setTransformHistory((prev) => prev.filter((t) => t.locked));
   }
 
@@ -4302,24 +4515,55 @@ export default function App() {
           />
         </button>
 
-        <section className="relative flex-1 min-w-0 px-6 pt-4 pb-6">
-          <Editor
-            editor={editor}
-            fontSize={fontSize}
-            lineSpacing={lineSpacing}
-            typographyPreset={typographyPreset}
-            paperTexture={paperTexture}
-            readingMode={readingMode}
-            clarityScore={clarityScore}
-            clarityGrade={clarityGradeLabel}
-            clarityDensity={clarityDensity}
-            grammarMatches={grammarMatches}
-            emptyDoc={emptyDoc}
-            proofreadActive={activeTool === "Proofread"}
-            toneResult={toneResult}
-            onExpress={openExpress}
-            onExpand={expandSelection}
-          />
+        <section className="relative flex flex-1 flex-col min-w-0 min-h-0 px-6 pt-4 pb-6">
+          {storageWarning && (
+            <div
+              role="alert"
+              className="lex-no-print mb-3 shrink-0 flex items-start justify-between gap-3 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3.5 py-2.5 text-xs text-amber-900 shadow-xs"
+            >
+              <div className="flex items-start gap-2">
+                <Warning
+                  size={16}
+                  weight="bold"
+                  className="mt-0.5 shrink-0 text-amber-700"
+                />
+                <p className="font-sans leading-snug">{storageWarning}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setStorageWarnings({
+                    draft: null,
+                    documentHistory: null,
+                    transformHistory: null,
+                  })
+                }
+                className="shrink-0 rounded p-0.5 text-amber-800 transition-colors hover:bg-amber-200/60 hover:text-amber-950"
+                aria-label="Dismiss storage warning"
+              >
+                <X size={14} weight="bold" />
+              </button>
+            </div>
+          )}
+          <div className="min-h-0 flex-1">
+            <Editor
+              editor={editor}
+              fontSize={fontSize}
+              lineSpacing={lineSpacing}
+              typographyPreset={typographyPreset}
+              paperTexture={paperTexture}
+              readingMode={readingMode}
+              clarityScore={clarityScore}
+              clarityGrade={clarityGradeLabel}
+              clarityDensity={clarityDensity}
+              grammarMatches={grammarMatches}
+              emptyDoc={emptyDoc}
+              proofreadActive={activeTool === "Proofread"}
+              toneResult={toneResult}
+              onExpress={openExpress}
+              onExpand={expandSelection}
+            />
+          </div>
           {transformRunning && (
             <div className="pointer-events-none absolute right-12 top-3 z-10">
               <div className="flex items-center gap-2.5 rounded-full border border-hairline bg-white/90 px-3 py-1.5 shadow-sm backdrop-blur">
@@ -4667,7 +4911,7 @@ export default function App() {
               refreshAiConfigured();
             }}
             onFinish={({ loadSample = false, language: selectedLanguage } = {}) => {
-              localStorage.setItem("lexicon:aiSetupDone", "true");
+              safeLocalStorageSet("lexicon:aiSetupDone", "true");
               if (selectedLanguage && selectedLanguage !== language) {
                 handleLanguageChange(selectedLanguage);
               }
