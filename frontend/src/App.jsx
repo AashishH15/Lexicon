@@ -190,6 +190,7 @@ import {
   removeTransformCard,
   shiftTransformCards,
 } from "./transformCards.js";
+import { resolveTransformRange } from "./transformRelocate.js";
 import {
   createLatestWinsCoordinator,
   scanGrammarWindows,
@@ -3868,28 +3869,74 @@ export default function App() {
     return doc.body.innerHTML;
   }
 
-  function applyTransformResult(card, mode = "replace") {
-    if (!editor || !card) {
-      return;
-    }
-    const { from, to, text } = card;
-    let html = marked.parse(text);
+  function toTransformHtml(rawText) {
+    let html = marked.parse(rawText);
     if (/<table/i.test(html)) {
       html = normalizeTableCells(html);
     }
+    return html;
+  }
+
+  function promptStaleTransformInsert(resolved, html, onInserted = null) {
+    const isAmbiguous = resolved.status === "ambiguous";
+    setConfirmConfig({
+      title: isAmbiguous
+        ? "Multiple Matches Found"
+        : "Original Passage Not Found",
+      message: isAmbiguous
+        ? `The original text appears ${resolved.matchCount} times in this draft, so Lexicon cannot tell which copy to replace. Insert this result at the current cursor position instead?`
+        : "The original passage has changed or been removed since this generation was created. Insert this result at the current cursor position instead?",
+      confirmLabel: "Insert at Cursor",
+      cancelLabel: "Cancel",
+      variant: "warning",
+      onConfirm: () => {
+        editor.chain().focus().insertContent(html).run();
+        onInserted?.();
+      },
+    });
+  }
+
+  function applyTransformResult(card, mode = "replace") {
+    if (!editor || !card || typeof card.text !== "string") {
+      return;
+    }
+    const { from, to, text, sourceText } = card;
+    const html = toTransformHtml(text);
     // Later cards hold pre-edit ranges. Measure the real doc delta so
     // the next apply lands instead of writing into shifted text.
     const before = editor.state.doc.content.size;
+    let insertBoundary = 0;
     if (mode === "top") {
       editor.chain().focus().insertContentAt(0, html + "<p></p>").run();
-    } else if (mode === "below") {
-      editor.chain().focus().insertContentAt(to, "<p></p>" + html).run();
     } else {
-      editor.chain().focus().insertContentAt({ from, to }, html).run();
+      const resolved = resolveTransformRange(editor.state.doc, {
+        from,
+        to,
+        sourceText,
+      });
+      if (resolved.status === "missing" || resolved.status === "ambiguous") {
+        promptStaleTransformInsert(resolved, html, () =>
+          dismissTransformResult(card)
+        );
+        return;
+      }
+      insertBoundary = resolved.to;
+      if (mode === "below") {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt(resolved.to, "<p></p>" + html)
+          .run();
+      } else {
+        editor
+          .chain()
+          .focus()
+          .insertContentAt({ from: resolved.from, to: resolved.to }, html)
+          .run();
+      }
     }
     const delta = editor.state.doc.content.size - before;
     setTransformResults((prev) => {
-      const insertBoundary = mode === "top" ? 0 : to;
       const next = shiftTransformCards(prev, card, delta, insertBoundary);
       if (next.length === 0) {
         setActiveTool("");
@@ -4101,16 +4148,22 @@ export default function App() {
   }
 
   function handleReapplyTransform(entry) {
-    if (!editor || !entry) return;
-    let html = marked.parse(entry.resultText);
-    if (/<table/i.test(html)) {
-      html = normalizeTableCells(html);
+    if (!editor || !entry || typeof entry.resultText !== "string") return;
+    const html = toTransformHtml(entry.resultText);
+    const resolved = resolveTransformRange(editor.state.doc, {
+      from: entry.from,
+      to: entry.to,
+      sourceText: entry.sourceText,
+    });
+    if (resolved.status === "exact" || resolved.status === "relocated") {
+      editor
+        .chain()
+        .focus()
+        .insertContentAt({ from: resolved.from, to: resolved.to }, html)
+        .run();
+      return;
     }
-    editor
-      .chain()
-      .focus()
-      .insertContentAt({ from: entry.from, to: entry.to }, html)
-      .run();
+    promptStaleTransformInsert(resolved, html);
   }
 
   function handleManualSave() {
