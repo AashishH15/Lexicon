@@ -32,7 +32,10 @@ import {
   ArrowRight,
   Warning,
 } from "@phosphor-icons/react";
-import { MAX_LOCKED_HISTORY_ITEMS } from "./historyLimits.js";
+import {
+  MAX_LOCKED_HISTORY_ITEMS,
+  MIN_UNLOCKED_HISTORY_ITEMS,
+} from "./historyLimits.js";
 import Toggle from "./Toggle.jsx";
 import LanguageDropdown from "./LanguageDropdown.jsx";
 import ModelManager from "./ModelManager.jsx";
@@ -1654,9 +1657,10 @@ export default function Settings({
                             &ldquo;Save Draft.&rdquo;
                           </p>
                           <p className="mt-1 font-sans text-[11px] leading-snug text-muted">
-                            Up to 20 save points are kept (at most{" "}
-                            {MAX_LOCKED_HISTORY_ITEMS} locked so new saves
-                            always have room).
+                            Up to 20 recent save points are kept (plus up to{" "}
+                            {MAX_LOCKED_HISTORY_ITEMS} locked, always keeping at
+                            least {MIN_UNLOCKED_HISTORY_ITEMS} recent unlocked
+                            saves).
                           </p>
                         </div>
                       </div>
@@ -1730,8 +1734,8 @@ export default function Settings({
                         />
                         <span>
                           {count > MAX_LOCKED_HISTORY_ITEMS
-                            ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). New saves are still kept, but unlock some entries before locking more.`
-                            : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached so at least 1 slot remains for new saves. Unlock an entry to lock another.`}
+                            ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves are still kept, but unlock some entries before locking more.`
+                            : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached. Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves remain kept. Unlock an entry to lock another.`}
                         </span>
                       </div>
                     );

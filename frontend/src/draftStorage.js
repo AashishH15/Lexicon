@@ -3,6 +3,8 @@
 // (typically containing base64 images) and draft history overflow to
 // IndexedDB so the 5 MB localStorage quota never drops edits silently.
 
+import { unlockedSlotsFor } from "./historyLimits.js";
+
 export const DOCUMENT_STORAGE_KEY = "lexicon:document";
 export const DOCUMENT_HISTORY_STORAGE_KEY = "lexicon:document_history";
 export const TRANSFORM_HISTORY_STORAGE_KEY = "lexicon:transform_history";
@@ -437,7 +439,7 @@ function mergeHistoryLists(
     }
   }
 
-  const remainingSlots = Math.max(1, maxItems - locked.length);
+  const remainingSlots = unlockedSlotsFor(maxItems, locked.length);
   return [...locked, ...unlocked.slice(0, remainingSlots)];
 }
 

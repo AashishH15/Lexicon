@@ -81,7 +81,7 @@ async function seedIndexedDbDraftHistory(page: Page, drafts: unknown[]) {
 }
 
 test.describe("History lock limit (#24)", () => {
-  test("keeps a new draft snapshot and warns when legacy data has 20 locked drafts", async ({
+  test("keeps 5 latest unlocked drafts and warns when 20 drafts are locked", async ({
     page,
     viteServer,
   }) => {
@@ -89,12 +89,12 @@ test.describe("History lock limit (#24)", () => {
       localStorage.setItem("lexicon:auto_draft_mode", "false");
     });
     const editor = await openEditorReady(page, viteServer.url);
-    await seedIndexedDbDraftHistory(page, makeDrafts(20, 0));
+    await seedIndexedDbDraftHistory(page, makeDrafts(20, 5));
     await page.reload();
     await expect(editor).toBeVisible();
 
     await editor.click();
-    await page.keyboard.type("Twenty-first saved snapshot");
+    await page.keyboard.type("Twenty-sixth saved snapshot");
 
     await page.locator('button[aria-label="Open settings"]').click();
     const dialog = page.locator(
@@ -103,19 +103,23 @@ test.describe("History lock limit (#24)", () => {
     await dialog.getByRole("button", { name: "History & Drafts" }).click();
     await dialog.getByRole("button", { name: "Save current draft" }).click();
 
-    await expect(dialog).toContainText("Twenty-first saved snapshot");
-    await expect(dialog.locator('[role="status"]')).toContainText(/20 drafts are locked/i);
-    await expect(
-      dialog.locator('button[aria-label="Lock this draft"]'),
-    ).toBeDisabled();
+    await expect(dialog).toContainText("Twenty-sixth saved snapshot");
+    await expect(dialog.locator('[role="status"]')).toContainText(
+      /20 locked drafts/i,
+    );
+    const lockButtons = dialog.locator('button[aria-label="Lock this draft"]');
+    await expect(lockButtons).toHaveCount(5);
+    for (let i = 0; i < 5; i++) {
+      await expect(lockButtons.nth(i)).toBeDisabled();
+    }
   });
 
-  test("caps locked drafts at 19 and re-enables locking after an unlock", async ({
+  test("caps locked drafts at 20 and re-enables locking after an unlock", async ({
     page,
     viteServer,
   }) => {
     await openEditorReady(page, viteServer.url);
-    await seedIndexedDbDraftHistory(page, makeDrafts(19, 1));
+    await seedIndexedDbDraftHistory(page, makeDrafts(20, 1));
     await page.reload();
 
     await page.locator('button[aria-label="Open settings"]').click();
@@ -124,7 +128,9 @@ test.describe("History lock limit (#24)", () => {
     );
     await dialog.getByRole("button", { name: "History & Drafts" }).click();
 
-    await expect(dialog.locator('[role="status"]')).toContainText(/19 locked drafts/i);
+    await expect(dialog.locator('[role="status"]')).toContainText(
+      /20 locked drafts/i,
+    );
     const lockButton = dialog.locator('button[aria-label="Lock this draft"]');
     await expect(lockButton).toBeDisabled();
 
@@ -135,7 +141,7 @@ test.describe("History lock limit (#24)", () => {
     await expect(dialog.locator('[role="status"]')).toHaveCount(0);
   });
 
-  test("caps locked AI generations at 19 and re-enables locking after an unlock", async ({
+  test("caps locked AI generations at 20 and re-enables locking after an unlock", async ({
     page,
     viteServer,
   }) => {
@@ -145,7 +151,7 @@ test.describe("History lock limit (#24)", () => {
         "lexicon:transform_history",
         JSON.stringify(entries),
       );
-    }, makeTransforms(19, 1));
+    }, makeTransforms(20, 1));
 
     await page.goto(viteServer.url);
     await expect(page.locator(".ProseMirror")).toBeVisible();
@@ -158,7 +164,7 @@ test.describe("History lock limit (#24)", () => {
     await dialog.getByRole("button", { name: /AI Generations/ }).click();
 
     await expect(dialog.locator('[role="status"]')).toContainText(
-      /19 locked generations/i,
+      /20 locked generations/i,
     );
     const lockButton = dialog.locator('button[aria-label="Lock this generation"]');
     await expect(lockButton).toBeDisabled();

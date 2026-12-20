@@ -198,6 +198,7 @@ import {
 import { resolveTransformRange } from "./transformRelocate.js";
 import {
   MAX_HISTORY_ITEMS,
+  MAX_LOCKED_HISTORY_ITEMS,
   capHistory,
   toggleHistoryLock,
 } from "./historyLimits.js";
@@ -4262,13 +4263,13 @@ export default function App() {
 
   function handleToggleDraftLock(id) {
     setDocumentHistory((prev) =>
-      toggleHistoryLock(prev, id, MAX_HISTORY_ITEMS).list
+      toggleHistoryLock(prev, id, MAX_LOCKED_HISTORY_ITEMS).list
     );
   }
 
   function handleToggleTransformLock(id) {
     setTransformHistory((prev) =>
-      toggleHistoryLock(prev, id, MAX_HISTORY_ITEMS).list
+      toggleHistoryLock(prev, id, MAX_LOCKED_HISTORY_ITEMS).list
     );
   }
 

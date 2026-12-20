@@ -319,19 +319,22 @@ describe("draftStorage (#24A)", () => {
     expect(merged.map((d) => d.id)).toEqual([2, 3]);
   });
 
-  it("mergeDocumentHistory keeps newest session entry even when 20 stored entries are locked", () => {
+  it("mergeDocumentHistory keeps up to 5 latest unlocked entries when 20 stored entries are locked", () => {
     const locked20 = Array.from({ length: 20 }, (_, i) => ({
       id: i + 1,
       html: `<p>Locked ${i + 1}</p>`,
       locked: true,
     }));
-    const merged = mergeDocumentHistory(
-      [{ id: 21, html: "<p>New session</p>", locked: false }],
-      locked20,
-      20
-    );
-    expect(merged).toHaveLength(21);
-    expect(merged.some((d) => d.id === 21)).toBe(true);
+    const session6 = [26, 25, 24, 23, 22, 21].map((id) => ({
+      id,
+      html: `<p>Session ${id}</p>`,
+      locked: false,
+    }));
+    const merged = mergeDocumentHistory(session6, locked20, 20);
+    expect(merged).toHaveLength(25);
+    expect(merged.filter((d) => !d.locked).map((d) => d.id)).toEqual([
+      26, 25, 24, 23, 22,
+    ]);
   });
 
   it("stores transformHistory in IndexedDB, migrates legacy localStorage, and reports quota failures", async () => {
