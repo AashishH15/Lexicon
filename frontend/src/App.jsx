@@ -192,6 +192,11 @@ import {
 } from "./transformCards.js";
 import { resolveTransformRange } from "./transformRelocate.js";
 import {
+  MAX_HISTORY_ITEMS,
+  capHistory,
+  toggleHistoryLock,
+} from "./historyLimits.js";
+import {
   createLatestWinsCoordinator,
   scanGrammarWindows,
 } from "./grammarScan.js";
@@ -279,7 +284,6 @@ const proseScanKey = "lexicon:proseScanEnabled";
 const documentHistoryKey = DOCUMENT_HISTORY_STORAGE_KEY;
 const transformHistoryKey = "lexicon:transform_history";
 const docxAuthorKey = "lexicon:docxAuthor";
-const MAX_HISTORY_ITEMS = 20;
 const APP_VERSION = import.meta.env.VITE_APP_VERSION || "v0.7.0";
 
 const PLACEHOLDER_PROMPTS = [
@@ -294,13 +298,6 @@ const PLACEHOLDER_PROMPTS = [
   "The best draft is the one you actually start.",
   "No pressure. Just put something down.",
 ];
-
-function capHistory(list, newEntry, max) {
-  const locked = list.filter((e) => e.locked);
-  const unlocked = [newEntry, ...list.filter((e) => !e.locked)];
-  const trimmed = unlocked.slice(0, Math.max(0, max - locked.length));
-  return [...locked, ...trimmed];
-}
 
 const SAMPLE_DOC_HTML = `
 <h1>Welcome to Lexicon</h1>
@@ -4189,13 +4186,13 @@ export default function App() {
 
   function handleToggleDraftLock(id) {
     setDocumentHistory((prev) =>
-      prev.map((d) => (d.id === id ? { ...d, locked: !d.locked } : d))
+      toggleHistoryLock(prev, id, MAX_HISTORY_ITEMS).list
     );
   }
 
   function handleToggleTransformLock(id) {
     setTransformHistory((prev) =>
-      prev.map((t) => (t.id === id ? { ...t, locked: !t.locked } : t))
+      toggleHistoryLock(prev, id, MAX_HISTORY_ITEMS).list
     );
   }
 

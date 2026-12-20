@@ -30,7 +30,9 @@ import {
   CircleNotch,
   HardDrives,
   ArrowRight,
+  Warning,
 } from "@phosphor-icons/react";
+import { MAX_LOCKED_HISTORY_ITEMS } from "./historyLimits.js";
 import Toggle from "./Toggle.jsx";
 import LanguageDropdown from "./LanguageDropdown.jsx";
 import ModelManager from "./ModelManager.jsx";
@@ -789,6 +791,11 @@ export default function Settings({
   const hasDrafts = documentHistory.length > 0;
   const hasTransforms = transformHistory.length > 0;
   const hasAny = hasDrafts || hasTransforms;
+  const lockedDraftCount = documentHistory.filter((d) => d.locked).length;
+  const lockedTransformCount = transformHistory.filter((t) => t.locked).length;
+  const draftLockLimitReached = lockedDraftCount >= MAX_LOCKED_HISTORY_ITEMS;
+  const transformLockLimitReached =
+    lockedTransformCount >= MAX_LOCKED_HISTORY_ITEMS;
 
   const [highlightedKey, setHighlightedKey] = useState(null);
   const highlightTimerRef = useRef(null);
@@ -1647,7 +1654,9 @@ export default function Settings({
                             &ldquo;Save Draft.&rdquo;
                           </p>
                           <p className="mt-1 font-sans text-[11px] leading-snug text-muted">
-                            A maximum of 20 save points is kept at any time.
+                            Up to 20 save points are kept (at most{" "}
+                            {MAX_LOCKED_HISTORY_ITEMS} locked so new saves
+                            always have room).
                           </p>
                         </div>
                       </div>
@@ -1700,6 +1709,33 @@ export default function Settings({
                       </button>
                     )}
                   </div>
+
+                  {((historyTab === "drafts" && draftLockLimitReached) ||
+                    (historyTab === "transforms" &&
+                      transformLockLimitReached)) && (() => {
+                    const isDrafts = historyTab === "drafts";
+                    const count = isDrafts
+                      ? lockedDraftCount
+                      : lockedTransformCount;
+                    const label = isDrafts ? "drafts" : "generations";
+                    return (
+                      <div
+                        role="status"
+                        className="mt-2.5 flex items-start gap-2 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3 py-2 font-sans text-[11px] leading-snug text-amber-900"
+                      >
+                        <Warning
+                          size={14}
+                          weight="bold"
+                          className="mt-0.5 shrink-0 text-amber-700"
+                        />
+                        <span>
+                          {count > MAX_LOCKED_HISTORY_ITEMS
+                            ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). New saves are still kept, but unlock some entries before locking more.`
+                            : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached so at least 1 slot remains for new saves. Unlock an entry to lock another.`}
+                        </span>
+                      </div>
+                    );
+                  })()}
 
                   <div className="lex-scroll min-h-0 flex-1 overflow-y-auto pt-3">
                     {historyTab === "drafts" && (
@@ -1784,11 +1820,14 @@ export default function Settings({
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={
+                                        !draft.locked && draftLockLimitReached
+                                      }
                                       onClick={() =>
                                         onToggleDraftLock(draft.id)
                                       }
                                       className={
-                                        "flex items-center gap-1 rounded border px-2 py-1 font-sans text-[11px] transition-colors " +
+                                        "flex items-center gap-1 rounded border px-2 py-1 font-sans text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
                                         (draft.locked
                                           ? "border-pale-green-text/20 bg-pale-green text-pale-green-text"
                                           : "border-hairline bg-white text-muted hover:text-ink")
@@ -1801,7 +1840,9 @@ export default function Settings({
                                       title={
                                         draft.locked
                                           ? "Locked — survives clear and cap"
-                                          : "Lock to protect from clear and cap"
+                                          : draftLockLimitReached
+                                            ? `Lock limit reached (${MAX_LOCKED_HISTORY_ITEMS} max) — unlock an entry first`
+                                            : "Lock to protect from clear and cap"
                                       }
                                     >
                                       {draft.locked ? (
@@ -1905,11 +1946,15 @@ export default function Settings({
                                     </button>
                                     <button
                                       type="button"
+                                      disabled={
+                                        !entry.locked &&
+                                        transformLockLimitReached
+                                      }
                                       onClick={() =>
                                         onToggleTransformLock(entry.id)
                                       }
                                       className={
-                                        "flex items-center gap-1 rounded border px-2 py-1 font-sans text-[11px] transition-colors " +
+                                        "flex items-center gap-1 rounded border px-2 py-1 font-sans text-[11px] transition-colors disabled:cursor-not-allowed disabled:opacity-40 " +
                                         (entry.locked
                                           ? "border-pale-green-text/20 bg-pale-green text-pale-green-text"
                                           : "border-hairline bg-white text-muted hover:text-ink")
@@ -1922,7 +1967,9 @@ export default function Settings({
                                       title={
                                         entry.locked
                                           ? "Locked — survives clear and cap"
-                                          : "Lock to protect from clear and cap"
+                                          : transformLockLimitReached
+                                            ? `Lock limit reached (${MAX_LOCKED_HISTORY_ITEMS} max) — unlock an entry first`
+                                            : "Lock to protect from clear and cap"
                                       }
                                     >
                                       {entry.locked ? (

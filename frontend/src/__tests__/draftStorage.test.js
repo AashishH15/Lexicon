@@ -315,6 +315,21 @@ describe("draftStorage (#24A)", () => {
     expect(merged.map((d) => d.id)).toEqual([2, 3]);
   });
 
+  it("mergeDocumentHistory keeps newest session entry even when 20 stored entries are locked", () => {
+    const locked20 = Array.from({ length: 20 }, (_, i) => ({
+      id: i + 1,
+      html: `<p>Locked ${i + 1}</p>`,
+      locked: true,
+    }));
+    const merged = mergeDocumentHistory(
+      [{ id: 21, html: "<p>New session</p>", locked: false }],
+      locked20,
+      20
+    );
+    expect(merged).toHaveLength(21);
+    expect(merged.some((d) => d.id === 21)).toBe(true);
+  });
+
   it("safeLocalStorageSet never throws on quota errors", () => {
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
       throw new DOMException("Full", "QuotaExceededError");

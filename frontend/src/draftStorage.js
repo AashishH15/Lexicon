@@ -455,6 +455,6 @@ export function mergeDocumentHistory(
     }
   }
 
-  const remainingSlots = Math.max(0, maxItems - locked.length);
+  const remainingSlots = Math.max(1, maxItems - locked.length);
   return [...locked, ...unlocked.slice(0, remainingSlots)];
 }
