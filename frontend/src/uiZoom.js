@@ -1,14 +1,18 @@
 // Desktop UI zoom persistence. Tauri exposes setZoom but no zoom getter, so
-// the frontend owns the shortcuts, saves each change, and restores it at startup.
-// The browser build keeps native browser zoom and never installs these listeners.
+// the frontend owns the shortcuts, saves each manual change, and restores it
+// at startup. Auto mode fits a 1280px workspace on launch and on window state
+// changes. The browser build keeps native browser zoom and never installs
+// these listeners.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   safeLocalStorageGet,
   safeLocalStorageSet,
 } from "./draftStorage.js";
 
 export const UI_ZOOM_STORAGE_KEY = "lexicon:uiZoom";
+export const UI_ZOOM_MODE_STORAGE_KEY = "lexicon:uiZoomMode";
 export const UI_ZOOM_DEFAULT = 100;
 // WebView2 and WebKit accept 25%-500% native page zoom, but Safari's UI and
 // WebKit's own MiniBrowser expose 50%-300%. Lexicon uses that narrower range,
@@ -17,12 +21,26 @@ export const UI_ZOOM_MIN = 50;
 export const UI_ZOOM_MAX = 300;
 export const UI_ZOOM_STEP = 10;
 export const UI_INTERFACE_SIZE_PRESETS = [100, 110, 125, 150];
+export const UI_ZOOM_MODE_AUTO = "auto";
+export const UI_ZOOM_MODE_MANUAL = "manual";
+export const UI_ZOOM_DEFAULT_MODE = UI_ZOOM_MODE_MANUAL;
+export const UI_AUTO_ZOOM_TARGET_WIDTH = 1280;
+export const UI_AUTO_ZOOM_MIN = 100;
+export const UI_AUTO_ZOOM_MAX = 200;
+export const UI_AUTO_ZOOM_STEP = 10;
 
 const WHEEL_STEP_THRESHOLD = 40;
 const WHEEL_STEP_COOLDOWN_MS = 80;
 
 const zoomSubscribers = new Set();
 let activeZoomController = null;
+
+function normalizeUiZoomMode(value) {
+  if (value === UI_ZOOM_MODE_AUTO || value === UI_ZOOM_MODE_MANUAL) {
+    return value;
+  }
+  return null;
+}
 
 export function resetUiZoom() {
   if (!activeZoomController) return false;
@@ -35,8 +53,35 @@ export function resetUiZoom() {
 export function setUiZoom(percent) {
   if (activeZoomController) return activeZoomController.set(percent);
   const normalized = saveUiZoom(percent);
-  emitUiZoomChange(normalized);
+  saveUiZoomMode(UI_ZOOM_MODE_MANUAL);
+  emitUiZoomChange(normalized, UI_ZOOM_MODE_MANUAL);
   return normalized;
+}
+
+export async function setUiZoomMode(mode) {
+  const normalized = normalizeUiZoomMode(mode) || UI_ZOOM_DEFAULT_MODE;
+  if (activeZoomController) return activeZoomController.setMode(normalized);
+  saveUiZoomMode(normalized);
+  if (normalized === UI_ZOOM_MODE_MANUAL) {
+    const saved = saveUiZoom(loadUiZoom());
+    emitUiZoomChange(saved, normalized);
+    return { percent: saved, mode: normalized };
+  }
+  const detail = emitUiZoomChange(loadUiZoom(), normalized);
+  return { percent: detail.percent, mode: detail.mode };
+}
+
+export async function resetUiZoomToDefaults() {
+  if (activeZoomController) return activeZoomController.resetToDefaults();
+  saveUiZoom(UI_ZOOM_DEFAULT);
+  saveUiZoomMode(UI_ZOOM_DEFAULT_MODE);
+  const detail = emitUiZoomChange(loadUiZoom(), UI_ZOOM_DEFAULT_MODE);
+  return { percent: detail.percent, mode: detail.mode };
+}
+
+export function getUiZoomState() {
+  if (activeZoomController) return activeZoomController.getState();
+  return { percent: loadUiZoom(), mode: loadUiZoomMode() };
 }
 
 export function subscribeUiZoom(listener) {
@@ -47,11 +92,12 @@ export function subscribeUiZoom(listener) {
   };
 }
 
-function emitUiZoomChange(percent) {
+function emitUiZoomChange(percent, mode) {
   const detail = {
     percent,
     atMin: percent === UI_ZOOM_MIN,
     atMax: percent === UI_ZOOM_MAX,
+    mode,
   };
   for (const listener of zoomSubscribers) {
     try {
@@ -60,6 +106,7 @@ function emitUiZoomChange(percent) {
       console.warn("Lexicon could not update the UI zoom feedback:", error);
     }
   }
+  return detail;
 }
 
 function isTauriRuntime() {
@@ -85,6 +132,28 @@ export function saveUiZoom(percent) {
   const normalized = normalizeUiZoom(percent);
   safeLocalStorageSet(UI_ZOOM_STORAGE_KEY, String(normalized));
   return normalized;
+}
+
+export function loadUiZoomMode() {
+  const stored = normalizeUiZoomMode(
+    safeLocalStorageGet(UI_ZOOM_MODE_STORAGE_KEY),
+  );
+  return stored || UI_ZOOM_DEFAULT_MODE;
+}
+
+export function saveUiZoomMode(mode) {
+  const normalized = normalizeUiZoomMode(mode) || UI_ZOOM_DEFAULT_MODE;
+  safeLocalStorageSet(UI_ZOOM_MODE_STORAGE_KEY, normalized);
+  return normalized;
+}
+
+export function computeAutoZoom(logicalWidth) {
+  const width = Number(logicalWidth);
+  if (!Number.isFinite(width) || width <= 0) return UI_ZOOM_DEFAULT;
+  const raw = (UI_AUTO_ZOOM_TARGET_WIDTH / width) * 100;
+  const rounded =
+    Math.round(raw / UI_AUTO_ZOOM_STEP) * UI_AUTO_ZOOM_STEP;
+  return Math.min(UI_AUTO_ZOOM_MAX, Math.max(UI_AUTO_ZOOM_MIN, rounded));
 }
 
 export function stepUiZoom(percent, direction) {
@@ -149,7 +218,7 @@ function wheelDeltaPixels(event) {
 function applyNativeZoom(percent) {
   try {
     const result = getCurrentWebview().setZoom(percent / 100);
-    if (result && typeof result.catch === "function") {
+    if (result && typeof result.then === "function") {
       result.catch((error) => {
         console.warn("Lexicon could not apply the saved UI zoom:", error);
       });
@@ -163,24 +232,117 @@ export function installUiZoom() {
   if (!isTauriRuntime()) return () => {};
 
   let current = loadUiZoom();
-  const wheel = createWheelZoomAccumulator();
+  let mode = loadUiZoomMode();
+  let closed = false;
+  let autoRequestId = 0;
+  let revision = 0;
+  let windowStateSequence = 0;
+  let windowState = null;
+  let unlistenResize = null;
+  let appWindow = null;
+  try {
+    appWindow = getCurrentWindow();
+  } catch (error) {
+    console.warn("Lexicon could not access the desktop window:", error);
+  }
 
-  const commit = (next) => {
-    const normalized = normalizeUiZoom(next);
-    if (normalized !== current) {
-      current = normalized;
-      saveUiZoom(current);
-      applyNativeZoom(current);
+  const readLogicalWidth = async () => {
+    if (!appWindow) throw new Error("The window API is not available.");
+    const [size, scaleFactor] = await Promise.all([
+      appWindow.innerSize(),
+      appWindow.scaleFactor(),
+    ]);
+    const factor = Number(scaleFactor);
+    if (!Number.isFinite(factor) || factor <= 0) {
+      throw new Error("The window scale factor is invalid.");
     }
-    // Notify even when the percentage is unchanged so repeated presses at a
-    // cap re-show the feedback pill instead of looking ignored.
-    emitUiZoomChange(current);
+    const width =
+      size && typeof size.toLogical === "function"
+        ? Number(size.toLogical(factor).width)
+        : Number(size?.width) / factor;
+    if (!Number.isFinite(width) || width <= 0) {
+      throw new Error("The window width is invalid.");
+    }
+    return width;
+  };
+
+  const applyAuto = async ({ announce = false, forceApply = false } = {}) => {
+    const requestId = ++autoRequestId;
+    const expectedRevision = revision;
+    let logicalWidth;
+    try {
+      logicalWidth = await readLogicalWidth();
+    } catch (error) {
+      if (!closed) {
+        console.warn("Lexicon could not fit the interface to the window:", error);
+      }
+      return current;
+    }
+    if (
+      closed ||
+      requestId !== autoRequestId ||
+      expectedRevision !== revision ||
+      mode !== UI_ZOOM_MODE_AUTO
+    ) {
+      return current;
+    }
+    const next = computeAutoZoom(logicalWidth);
+    const changed = next !== current;
+    current = next;
+    if (forceApply || changed) applyNativeZoom(current);
+    if (announce && (changed || forceApply)) {
+      emitUiZoomChange(current, mode);
+    }
     return current;
   };
-  const reset = () => commit(UI_ZOOM_DEFAULT);
+
+  const commitManual = (next) => {
+    const normalized = normalizeUiZoom(next);
+    const previous = current;
+    const wasManual = mode === UI_ZOOM_MODE_MANUAL;
+    revision += 1;
+    autoRequestId += 1;
+    mode = UI_ZOOM_MODE_MANUAL;
+    current = normalized;
+    saveUiZoom(current);
+    saveUiZoomMode(mode);
+    if (!wasManual || current !== previous) applyNativeZoom(current);
+    emitUiZoomChange(current, mode);
+    return current;
+  };
+
+  const reset = () => commitManual(UI_ZOOM_DEFAULT);
+  const setMode = async (nextMode) => {
+    const normalized = normalizeUiZoomMode(nextMode) || UI_ZOOM_DEFAULT_MODE;
+    if (normalized === UI_ZOOM_MODE_AUTO) {
+      revision += 1;
+      mode = UI_ZOOM_MODE_AUTO;
+      saveUiZoomMode(mode);
+      await applyAuto({ announce: true, forceApply: true });
+      return getState();
+    }
+    const previousMode = mode;
+    revision += 1;
+    autoRequestId += 1;
+    mode = UI_ZOOM_MODE_MANUAL;
+    saveUiZoom(current);
+    saveUiZoomMode(mode);
+    if (previousMode !== UI_ZOOM_MODE_MANUAL) applyNativeZoom(current);
+    emitUiZoomChange(current, mode);
+    return getState();
+  };
+  const resetToDefaults = async () => {
+    if (UI_ZOOM_DEFAULT_MODE === UI_ZOOM_MODE_MANUAL) return reset();
+    saveUiZoom(UI_ZOOM_DEFAULT);
+    return setMode(UI_ZOOM_MODE_AUTO);
+  };
+  const getState = () => ({ percent: current, mode });
   const controller = {
     reset,
-    set: (next) => commit(next),
+    set: (next) => commitManual(next),
+    setMode,
+    resetToDefaults,
+    getState,
   };
   activeZoomController = controller;
 
@@ -190,22 +352,96 @@ export function installUiZoom() {
     event.preventDefault();
     event.stopImmediatePropagation();
     if (action === "reset") {
-      commit(UI_ZOOM_DEFAULT);
+      commitManual(UI_ZOOM_DEFAULT);
     } else {
-      commit(stepUiZoom(current, action === "in" ? 1 : -1));
+      commitManual(stepUiZoom(current, action === "in" ? 1 : -1));
     }
   };
 
+  const wheel = createWheelZoomAccumulator();
   const handleWheel = (event) => {
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     const direction = wheel.push(wheelDeltaPixels(event), performance.now());
     if (direction !== 0) {
-      commit(stepUiZoom(current, direction));
+      commitManual(stepUiZoom(current, direction));
     }
   };
 
-  applyNativeZoom(current);
+  const detachResizeListener = () => {
+    if (typeof unlistenResize !== "function") return;
+    const unlisten = unlistenResize;
+    unlistenResize = null;
+    try {
+      const result = unlisten();
+      if (result && typeof result.then === "function") {
+        result.catch((error) => {
+          console.warn("Lexicon could not remove the window resize listener:", error);
+        });
+      }
+    } catch (error) {
+      console.warn("Lexicon could not remove the window resize listener:", error);
+    }
+  };
+
+  if (mode === UI_ZOOM_MODE_AUTO) {
+    void applyAuto({ announce: false, forceApply: true });
+  } else {
+    applyNativeZoom(current);
+  }
+
+  if (appWindow) {
+    const refreshWindowState = async () => {
+      const sequence = ++windowStateSequence;
+      try {
+        const [maximized, fullscreen] = await Promise.all([
+          appWindow.isMaximized(),
+          appWindow.isFullscreen(),
+        ]);
+        if (closed || sequence !== windowStateSequence) return null;
+        const nextState = `${maximized ? "1" : "0"}:${fullscreen ? "1" : "0"}`;
+        const previousState = windowState;
+        windowState = nextState;
+        return { previousState, nextState };
+      } catch (error) {
+        if (!closed) {
+          console.warn(
+            "Lexicon could not read the window state for Auto zoom:",
+            error,
+          );
+        }
+        return null;
+      }
+    };
+
+    void refreshWindowState();
+    const handleResize = () => {
+      void (async () => {
+        const result = await refreshWindowState();
+        if (
+          !result ||
+          result.previousState === null ||
+          result.previousState === result.nextState
+        ) {
+          return;
+        }
+        if (closed || mode !== UI_ZOOM_MODE_AUTO) return;
+        await applyAuto({ announce: true, forceApply: false });
+      })();
+    };
+
+    Promise.resolve(appWindow.onResized(handleResize))
+      .then((unlisten) => {
+        unlistenResize = unlisten;
+        if (closed) detachResizeListener();
+      })
+      .catch((error) => {
+        if (!closed) {
+          console.warn("Lexicon could not listen for window resizes:", error);
+        }
+      });
+  }
+
   window.addEventListener("keydown", handleKeyDown, true);
   window.addEventListener("wheel", handleWheel, {
     passive: false,
@@ -213,8 +449,12 @@ export function installUiZoom() {
   });
 
   return () => {
+    closed = true;
+    autoRequestId += 1;
+    revision += 1;
     window.removeEventListener("keydown", handleKeyDown, true);
     window.removeEventListener("wheel", handleWheel, { capture: true });
+    detachResizeListener();
     if (activeZoomController === controller) activeZoomController = null;
   };
 }

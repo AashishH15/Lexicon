@@ -1,32 +1,82 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { setZoomMock } = vi.hoisted(() => ({
+const { setZoomMock, windowMock } = vi.hoisted(() => ({
   setZoomMock: vi.fn(() => Promise.resolve()),
+  windowMock: {
+    innerSize: vi.fn(),
+    scaleFactor: vi.fn(),
+    isMaximized: vi.fn(),
+    isFullscreen: vi.fn(),
+    onResized: vi.fn(),
+  },
 }));
 
 vi.mock("@tauri-apps/api/webview", () => ({
   getCurrentWebview: () => ({ setZoom: setZoomMock }),
 }));
 
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => windowMock,
+}));
+
 import {
+  UI_AUTO_ZOOM_MAX,
+  UI_AUTO_ZOOM_MIN,
+  UI_AUTO_ZOOM_TARGET_WIDTH,
   UI_INTERFACE_SIZE_PRESETS,
   UI_ZOOM_DEFAULT,
+  UI_ZOOM_DEFAULT_MODE,
   UI_ZOOM_MAX,
   UI_ZOOM_MIN,
+  UI_ZOOM_MODE_AUTO,
+  UI_ZOOM_MODE_MANUAL,
+  UI_ZOOM_MODE_STORAGE_KEY,
   UI_ZOOM_STEP,
   UI_ZOOM_STORAGE_KEY,
+  computeAutoZoom,
   createWheelZoomAccumulator,
+  getUiZoomState,
   installUiZoom,
   loadUiZoom,
+  loadUiZoomMode,
   normalizeUiZoom,
   resetUiZoom,
+  resetUiZoomToDefaults,
   saveUiZoom,
+  saveUiZoomMode,
   setUiZoom,
+  setUiZoomMode,
   stepUiZoom,
   subscribeUiZoom,
   zoomShortcutAction,
 } from "../uiZoom.js";
+
+function setMockWindow(
+  logicalWidth,
+  { scaleFactor = 1, maximized = false, fullscreen = false } = {},
+) {
+  windowMock.innerSize.mockResolvedValue({
+    width: logicalWidth * scaleFactor,
+    height: 800 * scaleFactor,
+  });
+  windowMock.scaleFactor.mockResolvedValue(scaleFactor);
+  windowMock.isMaximized.mockResolvedValue(maximized);
+  windowMock.isFullscreen.mockResolvedValue(fullscreen);
+}
+
+async function settleAsync() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function captureResizeHandler() {
+  const holder = { current: null };
+  windowMock.onResized.mockImplementation((handler) => {
+    holder.current = handler;
+    return Promise.resolve(() => {});
+  });
+  return holder;
+}
 
 function makeKeyEvent(overrides = {}) {
   return new KeyboardEvent("keydown", {
@@ -43,6 +93,8 @@ describe("UI zoom persistence", () => {
     localStorage.clear();
     vi.clearAllMocks();
     setZoomMock.mockResolvedValue(undefined);
+    setMockWindow(1280);
+    windowMock.onResized.mockResolvedValue(() => {});
     window.__TAURI_INTERNALS__ = {};
     cleanup = null;
   });
@@ -178,6 +230,7 @@ describe("UI zoom persistence", () => {
       percent: 160,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
 
     window.dispatchEvent(makeKeyEvent({ key: "0", ctrlKey: true }));
@@ -185,6 +238,7 @@ describe("UI zoom persistence", () => {
       percent: UI_ZOOM_DEFAULT,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
 
     unsubscribe();
@@ -204,6 +258,7 @@ describe("UI zoom persistence", () => {
       percent: UI_ZOOM_MAX,
       atMin: false,
       atMax: true,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
 
     window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
@@ -211,6 +266,7 @@ describe("UI zoom persistence", () => {
       percent: UI_ZOOM_MAX,
       atMin: false,
       atMax: true,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
     expect(setZoomMock).toHaveBeenCalledTimes(1);
 
@@ -232,6 +288,7 @@ describe("UI zoom persistence", () => {
       percent: UI_ZOOM_MIN,
       atMin: true,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
     expect(setZoomMock).toHaveBeenCalledTimes(1);
     unsubscribeMin();
@@ -251,6 +308,7 @@ describe("UI zoom persistence", () => {
       percent: UI_ZOOM_DEFAULT,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
 
     window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
@@ -315,6 +373,7 @@ describe("UI zoom persistence", () => {
       percent: 125,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
 
     expect(setUiZoom("150")).toBe(150);
@@ -327,6 +386,7 @@ describe("UI zoom persistence", () => {
       percent: 160,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
     unsubscribe();
   });
@@ -338,12 +398,236 @@ describe("UI zoom persistence", () => {
 
     expect(setUiZoom(110)).toBe(110);
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("110");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
     expect(setZoomMock).not.toHaveBeenCalled();
     expect(events.at(-1)).toEqual({
       percent: 110,
       atMin: false,
       atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
     });
     unsubscribe();
+  });
+
+  it("defaults to manual mode and persists an explicit auto or manual mode", () => {
+    expect(UI_ZOOM_DEFAULT_MODE).toBe(UI_ZOOM_MODE_MANUAL);
+    expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_MANUAL);
+
+    expect(saveUiZoomMode(UI_ZOOM_MODE_AUTO)).toBe(UI_ZOOM_MODE_AUTO);
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_AUTO,
+    );
+    expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_AUTO);
+
+    expect(saveUiZoomMode("invalid")).toBe(UI_ZOOM_MODE_MANUAL);
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_MANUAL);
+  });
+
+  it("computes auto zoom near a 1280px workspace in 10% steps from 100-200%", () => {
+    expect(UI_AUTO_ZOOM_TARGET_WIDTH).toBe(1280);
+    expect(UI_AUTO_ZOOM_MIN).toBe(100);
+    expect(UI_AUTO_ZOOM_MAX).toBe(200);
+    expect(computeAutoZoom(1920)).toBe(100);
+    expect(computeAutoZoom(1600)).toBe(100);
+    expect(computeAutoZoom(1280)).toBe(100);
+    expect(computeAutoZoom(1067)).toBe(120);
+    expect(computeAutoZoom(1024)).toBe(130);
+    expect(computeAutoZoom(1000)).toBe(130);
+    expect(computeAutoZoom(800)).toBe(160);
+    expect(computeAutoZoom(640)).toBe(200);
+    expect(computeAutoZoom(400)).toBe(200);
+    expect(computeAutoZoom(0)).toBe(UI_ZOOM_DEFAULT);
+    expect(computeAutoZoom(Number.NaN)).toBe(UI_ZOOM_DEFAULT);
+  });
+
+  it("fits to window using physical width and scale factor without saving zoom", async () => {
+    setMockWindow(1024, { scaleFactor: 2 });
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+    events.length = 0;
+
+    await setUiZoomMode(UI_ZOOM_MODE_AUTO);
+
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_AUTO,
+    );
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenCalledWith(1.3);
+    expect(events.at(-1)).toEqual({
+      percent: 130,
+      atMin: false,
+      atMax: false,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+    expect(getUiZoomState()).toEqual({
+      percent: 130,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+    unsubscribe();
+  });
+
+  it("switches Auto to Manual at the current fitted size", async () => {
+    setMockWindow(1024);
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+
+    await setUiZoomMode(UI_ZOOM_MODE_AUTO);
+    setZoomMock.mockClear();
+    await setUiZoomMode(UI_ZOOM_MODE_MANUAL);
+
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("130");
+    expect(setZoomMock).toHaveBeenCalledWith(1.3);
+    expect(events.at(-1)).toEqual({
+      percent: 130,
+      atMin: false,
+      atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
+    });
+    unsubscribe();
+  });
+
+  it("lets a manual shortcut override Auto and ignores later window transitions", async () => {
+    setMockWindow(1024);
+    const resize = captureResizeHandler();
+    cleanup = installUiZoom();
+    await vi.waitFor(() => expect(resize.current).toBeTypeOf("function"));
+
+    await setUiZoomMode(UI_ZOOM_MODE_AUTO);
+    setZoomMock.mockClear();
+
+    window.dispatchEvent(makeKeyEvent({ key: "-", ctrlKey: true }));
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("120");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.2);
+    setZoomMock.mockClear();
+
+    windowMock.innerSize.mockResolvedValue({ width: 3200, height: 1800 });
+    windowMock.isMaximized.mockResolvedValue(true);
+    resize.current({ payload: { width: 3200, height: 1800 } });
+    await settleAsync();
+
+    expect(setZoomMock).not.toHaveBeenCalled();
+    expect(getUiZoomState()).toEqual({
+      percent: 120,
+      mode: UI_ZOOM_MODE_MANUAL,
+    });
+
+    cleanup();
+    cleanup = installUiZoom();
+    expect(setZoomMock).toHaveBeenCalledWith(1.2);
+    expect(setZoomMock).not.toHaveBeenCalledWith(1.3);
+  });
+
+  it("recomputes Auto only on maximize and fullscreen state transitions", async () => {
+    localStorage.setItem(UI_ZOOM_MODE_STORAGE_KEY, UI_ZOOM_MODE_AUTO);
+    setMockWindow(1024);
+    const resize = captureResizeHandler();
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+    await vi.waitFor(() => expect(resize.current).toBeTypeOf("function"));
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
+    await settleAsync();
+    expect(events).toEqual([]);
+    setZoomMock.mockClear();
+
+    windowMock.innerSize.mockResolvedValue({ width: 1500, height: 900 });
+    resize.current({ payload: { width: 1500, height: 900 } });
+    await settleAsync();
+    expect(setZoomMock).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+
+    windowMock.innerSize.mockResolvedValue({ width: 1600, height: 900 });
+    windowMock.isMaximized.mockResolvedValue(true);
+    resize.current({ payload: { width: 1600, height: 900 } });
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1));
+    expect(events.at(-1)).toEqual({
+      percent: 100,
+      atMin: false,
+      atMax: false,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+
+    setZoomMock.mockClear();
+    windowMock.innerSize.mockResolvedValue({ width: 1800, height: 900 });
+    resize.current({ payload: { width: 1800, height: 900 } });
+    await settleAsync();
+    expect(setZoomMock).not.toHaveBeenCalled();
+
+    windowMock.innerSize.mockResolvedValue({ width: 1024, height: 800 });
+    windowMock.isMaximized.mockResolvedValue(false);
+    resize.current({ payload: { width: 1024, height: 800 } });
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
+
+    setZoomMock.mockClear();
+    windowMock.innerSize.mockResolvedValue({ width: 800, height: 600 });
+    windowMock.isFullscreen.mockResolvedValue(true);
+    resize.current({ payload: { width: 800, height: 600 } });
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.6));
+    unsubscribe();
+  });
+
+  it("applies Auto mode and fit controls outside Tauri without native zoom", async () => {
+    delete window.__TAURI_INTERNALS__;
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+
+    await setUiZoomMode(UI_ZOOM_MODE_AUTO);
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_AUTO,
+    );
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
+    expect(events.at(-1)).toEqual({
+      percent: 100,
+      atMin: false,
+      atMax: false,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+
+    await setUiZoomMode(UI_ZOOM_MODE_MANUAL);
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(events.at(-1)).toEqual({
+      percent: 100,
+      atMin: false,
+      atMax: false,
+      mode: UI_ZOOM_MODE_MANUAL,
+    });
+    expect(setZoomMock).not.toHaveBeenCalled();
+    unsubscribe();
+  });
+
+  it("resets interface zoom preferences to the default mode and 100%", async () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "180");
+    localStorage.setItem(UI_ZOOM_MODE_STORAGE_KEY, UI_ZOOM_MODE_AUTO);
+    cleanup = installUiZoom();
+
+    await resetUiZoomToDefaults();
+
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_DEFAULT_MODE,
+    );
+    expect(getUiZoomState()).toEqual({
+      percent: 100,
+      mode: UI_ZOOM_DEFAULT_MODE,
+    });
   });
 });

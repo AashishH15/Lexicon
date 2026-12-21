@@ -58,8 +58,13 @@ import { READING_MODES } from "./readingMode.js";
 import {
   UI_INTERFACE_SIZE_PRESETS,
   UI_ZOOM_DEFAULT,
-  loadUiZoom,
+  UI_ZOOM_DEFAULT_MODE,
+  UI_ZOOM_MODE_AUTO,
+  UI_ZOOM_MODE_MANUAL,
+  getUiZoomState,
+  resetUiZoomToDefaults,
   setUiZoom,
+  setUiZoomMode,
   subscribeUiZoom,
 } from "./uiZoom.js";
 import { setAiPreference, openExternalUrl } from "./api.js";
@@ -195,7 +200,17 @@ const SEARCH_INDEX = [
     label: "Interface Size",
     tab: "appearance",
     settingKey: "interface-size",
-    keywords: ["interface", "interface size", "ui", "zoom", "scale", "size"],
+    keywords: [
+      "interface",
+      "interface size",
+      "ui",
+      "zoom",
+      "scale",
+      "size",
+      "auto",
+      "fit",
+      "fit to window",
+    ],
   },
   {
     label: "Focus Mode",
@@ -566,12 +581,24 @@ export default function Settings({
   const panelRef = useRef(null);
   const searchRef = useRef(null);
   const resetMenuRef = useRef(null);
-  const [interfaceZoom, setInterfaceZoom] = useState(loadUiZoom);
+  const [interfaceZoomState, setInterfaceZoomState] =
+    useState(getUiZoomState);
+  const { percent: interfaceZoom, mode: interfaceMode } = interfaceZoomState;
 
   useEffect(() => {
-    setInterfaceZoom(loadUiZoom());
-    return subscribeUiZoom((detail) => setInterfaceZoom(detail.percent));
+    setInterfaceZoomState(getUiZoomState());
+    return subscribeUiZoom((detail) => {
+      setInterfaceZoomState({
+        percent: detail.percent,
+        mode: detail.mode ?? UI_ZOOM_MODE_MANUAL,
+      });
+    });
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setInterfaceZoomState(getUiZoomState());
+  }, [open]);
 
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
@@ -587,6 +614,7 @@ export default function Settings({
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&
     interfaceZoom === UI_ZOOM_DEFAULT &&
+    interfaceMode === UI_ZOOM_DEFAULT_MODE &&
     shortcutBindingsAreDefault(shortcuts);
 
   const updateBusy = ["checking", "installing"].includes(updateState?.status);
@@ -644,11 +672,15 @@ export default function Settings({
   }
 
   function handleInterfaceZoomChange(nextPercent) {
-    setInterfaceZoom(setUiZoom(nextPercent));
+    setUiZoom(nextPercent);
+  }
+
+  function handleInterfaceModeChange(nextMode) {
+    void setUiZoomMode(nextMode);
   }
 
   function handleResetAllDefaults() {
-    setUiZoom(UI_ZOOM_DEFAULT);
+    void resetUiZoomToDefaults();
     onResetDefaults?.();
   }
 
@@ -1337,6 +1369,41 @@ export default function Settings({
                       Scales menus and panels in the desktop app. It does not
                       change the editor Font Size.
                     </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <div
+                        role="group"
+                        aria-label="Interface zoom mode"
+                        className="inline-flex overflow-hidden rounded border border-hairline bg-canvas"
+                      >
+                        {[UI_ZOOM_MODE_AUTO, UI_ZOOM_MODE_MANUAL].map(
+                          (mode, i) => {
+                            const active = interfaceMode === mode;
+                            return (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => handleInterfaceModeChange(mode)}
+                                aria-pressed={active}
+                                className={
+                                  "px-3 py-1.5 font-mono text-[11px] uppercase leading-none tracking-widest transition-colors " +
+                                  (i > 0 ? "border-l border-hairline " : "") +
+                                  (active
+                                    ? "bg-pale-blue text-ink"
+                                    : "bg-transparent text-muted hover:text-ink")
+                                }
+                              >
+                                {mode === UI_ZOOM_MODE_AUTO ? "Auto" : "Manual"}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                      <span className="font-sans text-[11px] leading-snug text-muted">
+                        {interfaceMode === UI_ZOOM_MODE_AUTO
+                          ? "Fits a 1280px workspace on launch, maximize, and fullscreen."
+                          : "Uses the selected size. Shortcuts switch to Manual."}
+                      </span>
+                    </div>
                     <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
                       <span
                         className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-all duration-200 ease-out"

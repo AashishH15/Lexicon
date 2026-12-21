@@ -6,6 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import Settings, { SETTINGS_DEFAULTS } from "../Settings.jsx";
 import {
   UI_INTERFACE_SIZE_PRESETS,
+  UI_ZOOM_DEFAULT_MODE,
+  UI_ZOOM_MODE_AUTO,
+  UI_ZOOM_MODE_MANUAL,
+  UI_ZOOM_MODE_STORAGE_KEY,
   UI_ZOOM_STORAGE_KEY,
   setUiZoom,
 } from "../uiZoom.js";
@@ -126,7 +130,19 @@ async function clickTab(label) {
 function interfaceButtons() {
   const section = container.querySelector('[data-setting-key="interface-size"]');
   expect(section).not.toBeNull();
-  return Array.from(section.querySelectorAll("button"));
+  return Array.from(section.querySelectorAll("button")).filter((button) =>
+    /^\d+%$/.test(button.textContent.trim()),
+  );
+}
+
+function modeButton(label) {
+  const section = container.querySelector('[data-setting-key="interface-size"]');
+  expect(section).not.toBeNull();
+  const button = Array.from(section.querySelectorAll("button")).find(
+    (item) => item.textContent.trim() === label,
+  );
+  expect(button).toBeTruthy();
+  return button;
 }
 
 describe("Settings Appearance interface size", () => {
@@ -156,6 +172,9 @@ describe("Settings Appearance interface size", () => {
     });
 
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("125");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
     expect(localStorage.getItem("lexicon:fontSize")).toBeNull();
     expect(button125.getAttribute("aria-pressed")).toBe("true");
     expect(interfaceButtons()[0].getAttribute("aria-pressed")).toBe("false");
@@ -196,5 +215,49 @@ describe("Settings Appearance interface size", () => {
     });
     expect(onResetDefaults).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_DEFAULT_MODE,
+    );
+  });
+
+  it("switches between Auto and Manual and lets a preset return to Manual", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+    await clickTab("Appearance");
+
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("false");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      modeButton("Auto").click();
+    });
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_AUTO,
+    );
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("false");
+
+    await act(async () => {
+      modeButton("Manual").click();
+    });
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
+
+    await act(async () => {
+      modeButton("Auto").click();
+    });
+    const [, , button125] = interfaceButtons();
+    await act(async () => {
+      button125.click();
+    });
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("125");
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
   });
 });
