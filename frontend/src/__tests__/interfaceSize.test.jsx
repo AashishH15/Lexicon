@@ -33,10 +33,16 @@ import * as api from "../api.js";
 
 let container;
 let root;
+let originalScrollIntoView;
 
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  originalScrollIntoView = Object.getOwnPropertyDescriptor(
+    Element.prototype,
+    "scrollIntoView",
+  );
+  Element.prototype.scrollIntoView = vi.fn();
   api.getAiStatus.mockResolvedValue({
     ollama_available: false,
     lmstudio_available: false,
@@ -59,6 +65,15 @@ afterEach(async () => {
     root.unmount();
   });
   container.remove();
+  if (originalScrollIntoView) {
+    Object.defineProperty(
+      Element.prototype,
+      "scrollIntoView",
+      originalScrollIntoView,
+    );
+  } else {
+    delete Element.prototype.scrollIntoView;
+  }
 });
 
 function settingsProps(overrides = {}) {
@@ -262,5 +277,117 @@ describe("Settings Appearance interface size", () => {
       UI_ZOOM_MODE_MANUAL,
     );
     expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
+  });
+});
+
+function activePanelKeys() {
+  const heading = container.querySelector("h2");
+  expect(heading).not.toBeNull();
+  return Array.from(
+    heading.parentElement.querySelectorAll("[data-setting-key]"),
+  ).map((element) => element.getAttribute("data-setting-key"));
+}
+
+async function searchFor(query) {
+  const input = container.querySelector('input[aria-label="Search settings"]');
+  expect(input).not.toBeNull();
+  const setInputValue = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  ).set;
+  await act(async () => {
+    input.focus();
+  });
+  await act(async () => {
+    setInputValue.call(input, query);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function selectSearchResult(label) {
+  const result = Array.from(container.querySelectorAll("button")).find(
+    (button) => button.textContent.includes(label),
+  );
+  expect(result).toBeTruthy();
+  expect(result.textContent).toContain("Appearance");
+  await act(async () => {
+    result.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, cancelable: true }),
+    );
+  });
+}
+
+describe("Settings Appearance font and line spacing controls", () => {
+  it("no longer renders Font Size or Line Spacing in General", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+
+    expect(container.querySelector("h2").textContent.trim()).toBe("General");
+    expect(container.querySelector('[data-setting-key="font-size"]')).toBeNull();
+    expect(
+      container.querySelector('[data-setting-key="line-spacing"]'),
+    ).toBeNull();
+  });
+
+  it("orders compact typography controls directly below Interface Size", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+    await clickTab("Appearance");
+
+    expect(container.querySelector("h2").textContent.trim()).toBe(
+      "Appearance",
+    );
+    expect(activePanelKeys()).toEqual([
+      "interface-size",
+      "font-size",
+      "line-spacing",
+      "typography-preset",
+      "paper-texture",
+      "reading-mode",
+    ]);
+  });
+
+  it("jumps to Appearance and highlights Font Size from Settings search", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+    await searchFor("font size");
+    await selectSearchResult("Font Size");
+
+    expect(container.querySelector("h2").textContent.trim()).toBe(
+      "Appearance",
+    );
+    const control = container.querySelector('[data-setting-key="font-size"]');
+    expect(control).not.toBeNull();
+    expect(control.className).toContain("ring-2");
+    expect(control.className).toContain("bg-[rgba(31,108,159,0.22)]");
+    const lineSpacing = container.querySelector(
+      '[data-setting-key="line-spacing"]',
+    );
+    expect(lineSpacing).not.toBeNull();
+    expect(lineSpacing.className).not.toContain("ring-2");
+  });
+
+  it("jumps to Appearance and highlights Line Spacing from Settings search", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+    await searchFor("line spacing");
+    await selectSearchResult("Line Spacing");
+
+    expect(container.querySelector("h2").textContent.trim()).toBe(
+      "Appearance",
+    );
+    const control = container.querySelector(
+      '[data-setting-key="line-spacing"]',
+    );
+    expect(control).not.toBeNull();
+    expect(control.className).toContain("ring-2");
+    expect(control.className).toContain("bg-[rgba(31,108,159,0.22)]");
+    const fontSize = container.querySelector('[data-setting-key="font-size"]');
+    expect(fontSize).not.toBeNull();
+    expect(fontSize.className).not.toContain("ring-2");
   });
 });

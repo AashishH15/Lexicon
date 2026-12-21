@@ -192,7 +192,7 @@ const SEARCH_INDEX = [
   },
   {
     label: "Font Size",
-    tab: "general",
+    tab: "appearance",
     settingKey: "font-size",
     keywords: ["font", "font size", "text size", "size"],
   },
@@ -226,7 +226,7 @@ const SEARCH_INDEX = [
   },
   {
     label: "Line Spacing",
-    tab: "general",
+    tab: "appearance",
     settingKey: "line-spacing",
     keywords: ["line spacing", "spacing", "comfortable"],
   },
@@ -1245,80 +1245,6 @@ export default function Settings({
                     </div>
                   </div>
 
-                  <div
-                    data-setting-key="font-size"
-                    className={getHighlightClass("font-size")}
-                  >
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
-                      Font Size
-                    </p>
-                    <p className="mt-1 font-sans text-xs text-muted">
-                      Scales the text in the editor for comfortable reading.
-                    </p>
-                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
-                      <span
-                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
-                        style={{
-                          width: `${100 / FONT_SIZES.length}%`,
-                          transform: `translateX(${FONT_SIZES.indexOf(fontSize) * 100}%)`,
-                        }}
-                      />
-                      {FONT_SIZES.map((size, i) => (
-                        <button
-                          key={size}
-                          type="button"
-                          onClick={() => onFontSizeChange(size)}
-                          className={
-                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
-                            (i > 0 ? "border-l border-hairline " : "") +
-                            (fontSize === size
-                              ? "text-ink"
-                              : "bg-transparent text-muted hover:text-ink")
-                          }
-                        >
-                          {size}px
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div
-                    data-setting-key="line-spacing"
-                    className={getHighlightClass("line-spacing")}
-                  >
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
-                      Line Spacing
-                    </p>
-                    <p className="mt-1 font-sans text-xs text-muted">
-                      Adjust text row height for layout readability.
-                    </p>
-                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
-                      <span
-                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
-                        style={{
-                          width: `${100 / LINE_SPACINGS.length}%`,
-                          transform: `translateX(${LINE_SPACINGS.findIndex((o) => o.value === lineSpacing) * 100}%)`,
-                        }}
-                      />
-                      {LINE_SPACINGS.map((option, i) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => onLineSpacingChange(option.value)}
-                          className={
-                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
-                            (i > 0 ? "border-l border-hairline " : "") +
-                            (lineSpacing === option.value
-                              ? "text-ink"
-                              : "bg-transparent text-muted hover:text-ink")
-                          }
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
                   <div className="mt-6 flex items-center gap-2">
                     <span className="h-px flex-1 bg-hairline" />
                     <span className="font-mono text-[10px] uppercase tracking-widest text-muted">
@@ -1439,6 +1365,80 @@ export default function Settings({
                           </button>
                         );
                       })}
+                    </div>
+                  </div>
+
+                  <div
+                    data-setting-key="font-size"
+                    className={getHighlightClass("font-size")}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Font Size
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Scales the text in the editor for comfortable reading.
+                    </p>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
+                        style={{
+                          width: `${100 / FONT_SIZES.length}%`,
+                          transform: `translateX(${FONT_SIZES.indexOf(fontSize) * 100}%)`,
+                        }}
+                      />
+                      {FONT_SIZES.map((size, i) => (
+                        <button
+                          key={size}
+                          type="button"
+                          onClick={() => onFontSizeChange(size)}
+                          className={
+                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                            (i > 0 ? "border-l border-hairline " : "") +
+                            (fontSize === size
+                              ? "text-ink"
+                              : "bg-transparent text-muted hover:text-ink")
+                          }
+                        >
+                          {size}px
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div
+                    data-setting-key="line-spacing"
+                    className={getHighlightClass("line-spacing")}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Line Spacing
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Adjust text row height for layout readability.
+                    </p>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
+                        style={{
+                          width: `${100 / LINE_SPACINGS.length}%`,
+                          transform: `translateX(${LINE_SPACINGS.findIndex((o) => o.value === lineSpacing) * 100}%)`,
+                        }}
+                      />
+                      {LINE_SPACINGS.map((option, i) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => onLineSpacingChange(option.value)}
+                          className={
+                            "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                            (i > 0 ? "border-l border-hairline " : "") +
+                            (lineSpacing === option.value
+                              ? "text-ink"
+                              : "bg-transparent text-muted hover:text-ink")
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))}
                     </div>
                   </div>
 
