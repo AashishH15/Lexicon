@@ -192,6 +192,91 @@ test.describe("Auto interface zoom", () => {
     expect(zoomInvocations(tauri)).toHaveLength(zoomCallsAfterReload);
   });
 
+  test("new installs start in Auto and fit the window on launch", async ({
+    page,
+    viteServer,
+  }) => {
+    const tauri = await mockTauriIpc(
+      page,
+      {},
+      { window: { width: 2048, height: 1200, scaleFactor: 2 } },
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+
+    // 1024 logical px on first launch -> Auto fits a 1280px workspace at 130%.
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
+    ).toBeNull();
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    const dialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+    const section = dialog.locator('[data-setting-key="interface-size"]');
+    await expect(
+      section.getByRole("button", { name: "Auto", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      section.getByRole("button", { name: "Manual", exact: true }),
+    ).toHaveAttribute("aria-pressed", "false");
+
+    tauri.invokes.length = 0;
+    await page.reload();
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+  });
+
+  test("existing profiles with a saved zoom start in Manual and keep it", async ({
+    page,
+    viteServer,
+  }) => {
+    const tauri = await mockTauriIpc(
+      page,
+      {},
+      { window: { width: 1024, height: 800, scaleFactor: 1 } },
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+      localStorage.setItem("lexicon:uiZoom", "150");
+    });
+    await page.goto(viteServer.url);
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
+    expect(zoomInvocations(tauri)).not.toContain(1.3);
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
+    ).toBe("150");
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    const dialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+    const section = dialog.locator('[data-setting-key="interface-size"]');
+    await expect(
+      section.getByRole("button", { name: "Manual", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      section.getByRole("button", { name: "Auto", exact: true }),
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      section.getByRole("button", { name: "150%", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
   test("Settings Auto and Manual controls fit the window and presets return to Manual", async ({
     page,
     viteServer,
@@ -206,7 +291,7 @@ test.describe("Auto interface zoom", () => {
     });
     await page.goto(viteServer.url);
     await expect(page.locator(".ProseMirror")).toBeVisible();
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
 
     await page.locator('button[aria-label="Open settings"]').click();
     const dialog = page.locator(
@@ -226,8 +311,18 @@ test.describe("Auto interface zoom", () => {
       name: "Manual",
       exact: true,
     });
+    await expect(autoButton).toHaveAttribute("aria-pressed", "true");
+    await expect(manualButton).toHaveAttribute("aria-pressed", "false");
+
+    await manualButton.click();
     await expect(manualButton).toHaveAttribute("aria-pressed", "true");
     await expect(autoButton).toHaveAttribute("aria-pressed", "false");
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
+    ).toBe("130");
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
+    ).toBe("manual");
 
     await autoButton.click();
     await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
@@ -236,9 +331,6 @@ test.describe("Auto interface zoom", () => {
     expect(
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
     ).toBe("auto");
-    expect(
-      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
-    ).toBeNull();
 
     await section
       .getByRole("button", { name: "125%", exact: true })

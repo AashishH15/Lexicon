@@ -23,7 +23,7 @@ export const UI_ZOOM_STEP = 10;
 export const UI_INTERFACE_SIZE_PRESETS = [100, 110, 125, 150];
 export const UI_ZOOM_MODE_AUTO = "auto";
 export const UI_ZOOM_MODE_MANUAL = "manual";
-export const UI_ZOOM_DEFAULT_MODE = UI_ZOOM_MODE_MANUAL;
+export const UI_ZOOM_DEFAULT_MODE = UI_ZOOM_MODE_AUTO;
 export const UI_AUTO_ZOOM_TARGET_WIDTH = 1280;
 export const UI_AUTO_ZOOM_MIN = 100;
 export const UI_AUTO_ZOOM_MAX = 200;
@@ -138,7 +138,13 @@ export function loadUiZoomMode() {
   const stored = normalizeUiZoomMode(
     safeLocalStorageGet(UI_ZOOM_MODE_STORAGE_KEY),
   );
-  return stored || UI_ZOOM_DEFAULT_MODE;
+  if (stored) return stored;
+  // A saved zoom without a mode predates Auto. Keep it as Manual so an
+  // upgrade never replaces the user's chosen zoom.
+  if (safeLocalStorageGet(UI_ZOOM_STORAGE_KEY) !== null) {
+    return UI_ZOOM_MODE_MANUAL;
+  }
+  return UI_ZOOM_DEFAULT_MODE;
 }
 
 export function saveUiZoomMode(mode) {

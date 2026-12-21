@@ -159,6 +159,8 @@ describe("Settings Appearance interface size", () => {
     expect(
       buttons.map((button) => button.getAttribute("aria-pressed")),
     ).toEqual(["true", "false", "false", "false"]);
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("false");
   });
 
   it("applies a preset without changing the editor font size preference", async () => {
@@ -187,6 +189,8 @@ describe("Settings Appearance interface size", () => {
     });
     await clickTab("Appearance");
     expect(interfaceButtons()[3].getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => {
       setUiZoom(110);
@@ -226,15 +230,6 @@ describe("Settings Appearance interface size", () => {
     });
     await clickTab("Appearance");
 
-    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("false");
-    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
-
-    await act(async () => {
-      modeButton("Auto").click();
-    });
-    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
-      UI_ZOOM_MODE_AUTO,
-    );
     expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("true");
     expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("false");
 
@@ -246,10 +241,17 @@ describe("Settings Appearance interface size", () => {
     );
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
     expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => {
       modeButton("Auto").click();
     });
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_AUTO,
+    );
+    expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("true");
+    expect(modeButton("Manual").getAttribute("aria-pressed")).toBe("false");
+
     const [, , button125] = interfaceButtons();
     await act(async () => {
       button125.click();

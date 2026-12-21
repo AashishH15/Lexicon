@@ -411,8 +411,18 @@ describe("UI zoom persistence", () => {
     unsubscribe();
   });
 
-  it("defaults to manual mode and persists an explicit auto or manual mode", () => {
-    expect(UI_ZOOM_DEFAULT_MODE).toBe(UI_ZOOM_MODE_MANUAL);
+  it("starts new profiles in Auto mode and persists explicit mode changes", () => {
+    expect(UI_ZOOM_DEFAULT_MODE).toBe(UI_ZOOM_MODE_AUTO);
+    expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_AUTO);
+    expect(getUiZoomState()).toEqual({
+      percent: UI_ZOOM_DEFAULT,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+
+    expect(saveUiZoomMode(UI_ZOOM_MODE_MANUAL)).toBe(UI_ZOOM_MODE_MANUAL);
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_MODE_MANUAL,
+    );
     expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_MANUAL);
 
     expect(saveUiZoomMode(UI_ZOOM_MODE_AUTO)).toBe(UI_ZOOM_MODE_AUTO);
@@ -421,11 +431,47 @@ describe("UI zoom persistence", () => {
     );
     expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_AUTO);
 
-    expect(saveUiZoomMode("invalid")).toBe(UI_ZOOM_MODE_MANUAL);
+    expect(saveUiZoomMode("invalid")).toBe(UI_ZOOM_DEFAULT_MODE);
     expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
-      UI_ZOOM_MODE_MANUAL,
+      UI_ZOOM_DEFAULT_MODE,
     );
+    expect(loadUiZoomMode()).toBe(UI_ZOOM_DEFAULT_MODE);
+  });
+
+  it("starts existing profiles with a saved zoom in Manual mode", () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
     expect(loadUiZoomMode()).toBe(UI_ZOOM_MODE_MANUAL);
+    expect(getUiZoomState()).toEqual({
+      percent: 150,
+      mode: UI_ZOOM_MODE_MANUAL,
+    });
+  });
+
+  it("fits a new Tauri profile on startup without saving a zoom value", async () => {
+    setMockWindow(1024, { scaleFactor: 2 });
+    cleanup = installUiZoom();
+
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
+    expect(getUiZoomState()).toEqual({
+      percent: 130,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
+  });
+
+  it("restores a saved zoom in Manual mode for existing profiles on startup", async () => {
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    setMockWindow(1024);
+    cleanup = installUiZoom();
+    await settleAsync();
+
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenCalledWith(1.5);
+    expect(getUiZoomState()).toEqual({
+      percent: 150,
+      mode: UI_ZOOM_MODE_MANUAL,
+    });
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
   });
 
   it("computes auto zoom near a 1280px workspace in 10% steps from 100-200%", () => {
@@ -614,9 +660,8 @@ describe("UI zoom persistence", () => {
     unsubscribe();
   });
 
-  it("resets interface zoom preferences to the default mode and 100%", async () => {
+  it("resets interface zoom preferences to the default Auto mode and 100%", async () => {
     localStorage.setItem(UI_ZOOM_STORAGE_KEY, "180");
-    localStorage.setItem(UI_ZOOM_MODE_STORAGE_KEY, UI_ZOOM_MODE_AUTO);
     cleanup = installUiZoom();
 
     await resetUiZoomToDefaults();
@@ -627,7 +672,7 @@ describe("UI zoom persistence", () => {
     );
     expect(getUiZoomState()).toEqual({
       percent: 100,
-      mode: UI_ZOOM_DEFAULT_MODE,
+      mode: UI_ZOOM_MODE_AUTO,
     });
   });
 });
