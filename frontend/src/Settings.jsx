@@ -55,6 +55,18 @@ import {
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
+import {
+  UI_INTERFACE_SIZE_PRESETS,
+  UI_ZOOM_DEFAULT,
+  UI_ZOOM_DEFAULT_MODE,
+  UI_ZOOM_MODE_AUTO,
+  UI_ZOOM_MODE_MANUAL,
+  getUiZoomState,
+  resetUiZoomToDefaults,
+  setUiZoom,
+  setUiZoomMode,
+  subscribeUiZoom,
+} from "./uiZoom.js";
 import { setAiPreference, openExternalUrl } from "./api.js";
 import {
   SHORTCUT_DEFINITIONS,
@@ -183,6 +195,22 @@ const SEARCH_INDEX = [
     tab: "general",
     settingKey: "font-size",
     keywords: ["font", "font size", "text size", "size"],
+  },
+  {
+    label: "Interface Size",
+    tab: "appearance",
+    settingKey: "interface-size",
+    keywords: [
+      "interface",
+      "interface size",
+      "ui",
+      "zoom",
+      "scale",
+      "size",
+      "auto",
+      "fit",
+      "fit to window",
+    ],
   },
   {
     label: "Focus Mode",
@@ -553,7 +581,29 @@ export default function Settings({
   const panelRef = useRef(null);
   const searchRef = useRef(null);
   const resetMenuRef = useRef(null);
+  const [interfaceZoomState, setInterfaceZoomState] =
+    useState(getUiZoomState);
+  const { percent: interfaceZoom, mode: interfaceMode } = interfaceZoomState;
 
+  useEffect(() => {
+    setInterfaceZoomState(getUiZoomState());
+    return subscribeUiZoom((detail) => {
+      setInterfaceZoomState({
+        percent: detail.percent,
+        mode: detail.mode ?? UI_ZOOM_MODE_MANUAL,
+      });
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setInterfaceZoomState(getUiZoomState());
+  }, [open]);
+
+  const interfaceZoomIsDefault =
+    interfaceMode === UI_ZOOM_DEFAULT_MODE &&
+    (interfaceMode === UI_ZOOM_MODE_AUTO ||
+      interfaceZoom === UI_ZOOM_DEFAULT);
 
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
@@ -568,6 +618,7 @@ export default function Settings({
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&
+    interfaceZoomIsDefault &&
     shortcutBindingsAreDefault(shortcuts);
 
   const updateBusy = ["checking", "installing"].includes(updateState?.status);
@@ -622,6 +673,19 @@ export default function Settings({
     if (!editingShortcuts) return;
     setRecordingShortcutId(actionId);
     setShortcutErrors((current) => ({ ...current, [actionId]: "" }));
+  }
+
+  function handleInterfaceZoomChange(nextPercent) {
+    setUiZoom(nextPercent);
+  }
+
+  function handleInterfaceModeChange(nextMode) {
+    void setUiZoomMode(nextMode);
+  }
+
+  function handleResetAllDefaults() {
+    void resetUiZoomToDefaults();
+    onResetDefaults?.();
   }
 
   function cancelShortcutRecording(actionId) {
@@ -1073,7 +1137,7 @@ export default function Settings({
             >
               <button
                 type="button"
-                onClick={onResetDefaults}
+                onClick={handleResetAllDefaults}
                 disabled={isDefault}
                 className="flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 font-sans text-xs text-muted transition-colors hover:bg-hairline/50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
               >
@@ -1297,6 +1361,86 @@ export default function Settings({
                   <h2 className="font-serif text-xl font-bold text-ink pb-1">
                     Appearance
                   </h2>
+
+                  <div
+                    data-setting-key="interface-size"
+                    className={getHighlightClass("interface-size")}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Interface Size
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Scales menus and panels in the desktop app. It does not
+                      change the editor Font Size.
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+                      <div
+                        role="group"
+                        aria-label="Interface zoom mode"
+                        className="inline-flex overflow-hidden rounded border border-hairline bg-canvas"
+                      >
+                        {[UI_ZOOM_MODE_AUTO, UI_ZOOM_MODE_MANUAL].map(
+                          (mode, i) => {
+                            const active = interfaceMode === mode;
+                            return (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => handleInterfaceModeChange(mode)}
+                                aria-pressed={active}
+                                className={
+                                  "px-3 py-1.5 font-mono text-[11px] uppercase leading-none tracking-widest transition-colors " +
+                                  (i > 0 ? "border-l border-hairline " : "") +
+                                  (active
+                                    ? "bg-pale-blue text-ink"
+                                    : "bg-transparent text-muted hover:text-ink")
+                                }
+                              >
+                                {mode === UI_ZOOM_MODE_AUTO ? "Auto" : "Manual"}
+                              </button>
+                            );
+                          },
+                        )}
+                      </div>
+                      <span className="font-sans text-[11px] leading-snug text-muted">
+                        {interfaceMode === UI_ZOOM_MODE_AUTO
+                          ? "Scales automatically on launch, maximize, and fullscreen."
+                          : "Uses the selected size. Shortcuts switch to Manual."}
+                      </span>
+                    </div>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-all duration-200 ease-out"
+                        style={{
+                          width: `${100 / UI_INTERFACE_SIZE_PRESETS.length}%`,
+                          transform: `translateX(${Math.max(0, UI_INTERFACE_SIZE_PRESETS.indexOf(interfaceZoom)) * 100}%)`,
+                          opacity: UI_INTERFACE_SIZE_PRESETS.includes(interfaceZoom)
+                            ? 1
+                            : 0,
+                        }}
+                      />
+                      {UI_INTERFACE_SIZE_PRESETS.map((preset, i) => {
+                        const active = interfaceZoom === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => handleInterfaceZoomChange(preset)}
+                            aria-pressed={active}
+                            className={
+                              "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                              (i > 0 ? "border-l border-hairline " : "") +
+                              (active
+                                ? "text-ink"
+                                : "bg-transparent text-muted hover:text-ink")
+                            }
+                          >
+                            {preset}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <div
                     data-setting-key="typography-preset"
@@ -1718,29 +1862,29 @@ export default function Settings({
                   {((historyTab === "drafts" && draftLockLimitReached) ||
                     (historyTab === "transforms" &&
                       transformLockLimitReached)) && (() => {
-                    const isDrafts = historyTab === "drafts";
-                    const count = isDrafts
-                      ? lockedDraftCount
-                      : lockedTransformCount;
-                    const label = isDrafts ? "drafts" : "generations";
-                    return (
-                      <div
-                        role="status"
-                        className="mt-2.5 flex items-start gap-2 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3 py-2 font-sans text-[11px] leading-snug text-amber-900"
-                      >
-                        <Warning
-                          size={14}
-                          weight="bold"
-                          className="mt-0.5 shrink-0 text-amber-700"
-                        />
-                        <span>
-                          {count > MAX_LOCKED_HISTORY_ITEMS
-                            ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves are still kept, but unlock some entries before locking more.`
-                            : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached. Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves remain kept. Unlock an entry to lock another.`}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                        const isDrafts = historyTab === "drafts";
+                        const count = isDrafts
+                          ? lockedDraftCount
+                          : lockedTransformCount;
+                        const label = isDrafts ? "drafts" : "generations";
+                        return (
+                          <div
+                            role="status"
+                            className="mt-2.5 flex items-start gap-2 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3 py-2 font-sans text-[11px] leading-snug text-amber-900"
+                          >
+                            <Warning
+                              size={14}
+                              weight="bold"
+                              className="mt-0.5 shrink-0 text-amber-700"
+                            />
+                            <span>
+                              {count > MAX_LOCKED_HISTORY_ITEMS
+                                ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves are still kept, but unlock some entries before locking more.`
+                                : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached. Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves remain kept. Unlock an entry to lock another.`}
+                            </span>
+                          </div>
+                        );
+                      })()}
 
                   <div className="lex-scroll min-h-0 flex-1 overflow-y-auto pt-3">
                     {historyTab === "drafts" && (

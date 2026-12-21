@@ -23,8 +23,22 @@ export interface BackendController {
   requests: RecordedRequest[];
 }
 
+export interface TauriWindowState {
+  width: number;
+  height: number;
+  scaleFactor: number;
+  maximized: boolean;
+  fullscreen: boolean;
+}
+
+export interface TauriMockOptions {
+  window?: Partial<TauriWindowState>;
+}
+
 export interface TauriMockController {
   invokes: Array<{ cmd: string; args: unknown }>;
+  setWindowState(patch: Partial<TauriWindowState>): Promise<void>;
+  emitWindowResize(patch?: Partial<TauriWindowState>): Promise<void>;
 }
 
 const DEFAULT_HARDWARE = {
@@ -480,55 +494,169 @@ export async function installBackendMocks(
 export async function mockTauriIpc(
   page: Page,
   overrides: Record<string, unknown> = {},
+  options: TauriMockOptions = {},
 ): Promise<TauriMockController> {
   const invokes: Array<{ cmd: string; args: unknown }> = [];
   await page.exposeFunction("__lexiconRecordTauriInvoke", (cmd: string, args: unknown) => {
     invokes.push({ cmd, args });
   });
 
-  await page.addInitScript((customResponses) => {
-    const callbacks = new Map<number, (payload: unknown) => void>();
-    let nextCbId = 1;
-    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
-      metadata: {
-        currentWindow: { label: "main" },
-        currentWebview: { windowLabel: "main", label: "main" },
-      },
-      convertFileSrc: (filePath: string) => `asset://localhost/${encodeURIComponent(filePath)}`,
-      transformCallback(callback: (payload: unknown) => void, once = false) {
-        const id = nextCbId++;
-        callbacks.set(id, (payload) => {
-          if (once) callbacks.delete(id);
-          callback(payload);
-        });
-        return id;
-      },
-      unregisterCallback(id: number) {
-        callbacks.delete(id);
-      },
-      async invoke(cmd: string, args: unknown) {
-        const record = (window as unknown as Record<string, (c: string, a: unknown) => Promise<void>>)
-          .__lexiconRecordTauriInvoke;
-        if (record) await record(cmd, args);
-        if (Object.prototype.hasOwnProperty.call(customResponses, cmd)) {
-          return (customResponses as Record<string, unknown>)[cmd];
-        }
-        if (cmd === "get_auth_token") return "e2e-tauri-token";
-        if (cmd === "ensure_backend") return true;
-        if (cmd === "updates_managed_by_flatpak") return false;
-        if (cmd === "native_pdf_preview_ready") {
-          return {
-            html: "<h1>Sample Print Title</h1><p>Printed body from Lexicon.</p>",
-            styles: "body { font-family: serif; }",
-            title: "Sample Print Title",
-          };
-        }
-        return null;
-      },
-    };
-  }, overrides);
+  await page.addInitScript(
+    ({
+      customResponses,
+      initialWindow,
+    }: {
+      customResponses: Record<string, unknown>;
+      initialWindow: Partial<TauriWindowState>;
+    }) => {
+      const callbacks = new Map<number, (payload: unknown) => void>();
+      const eventListeners = new Map<
+        number,
+        { event: string; callbackId: number }
+      >();
+      let nextCbId = 1;
+      let nextEventId = 1;
+      const windowState: TauriWindowState = {
+        width: 1280,
+        height: 800,
+        scaleFactor: 1,
+        maximized: false,
+        fullscreen: false,
+        ...initialWindow,
+      };
+      const mockWindow = {
+        setWindowState(patch: Partial<TauriWindowState>) {
+          Object.assign(windowState, patch);
+        },
+        emitWindowResize() {
+          for (const [eventId, listener] of eventListeners) {
+            if (listener.event !== "tauri://resize") continue;
+            const callback = callbacks.get(listener.callbackId);
+            callback?.({
+              event: listener.event,
+              id: eventId,
+              payload: { width: windowState.width, height: windowState.height },
+            });
+          }
+        },
+      };
+      (window as unknown as Record<string, unknown>).__lexiconTauriMock =
+        mockWindow;
+      (window as unknown as Record<string, unknown>)
+        .__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+        unregisterListener(event: string, eventId: number) {
+          const listener = eventListeners.get(eventId);
+          if (listener?.event === event) eventListeners.delete(eventId);
+        },
+      };
+      (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+        metadata: {
+          currentWindow: { label: "main" },
+          currentWebview: { windowLabel: "main", label: "main" },
+        },
+        convertFileSrc: (filePath: string) =>
+          `asset://localhost/${encodeURIComponent(filePath)}`,
+        transformCallback(callback: (payload: unknown) => void, once = false) {
+          const id = nextCbId++;
+          callbacks.set(id, (payload) => {
+            if (once) callbacks.delete(id);
+            callback(payload);
+          });
+          return id;
+        },
+        unregisterCallback(id: number) {
+          callbacks.delete(id);
+        },
+        async invoke(cmd: string, args: unknown) {
+          const record = (
+            window as unknown as Record<
+              string,
+              (c: string, a: unknown) => Promise<void>
+            >
+          ).__lexiconRecordTauriInvoke;
+          if (record) await record(cmd, args);
+          if (
+            Object.prototype.hasOwnProperty.call(customResponses, cmd)
+          ) {
+            return (customResponses as Record<string, unknown>)[cmd];
+          }
+          if (cmd === "plugin:event|listen") {
+            const payload = args as { event?: string; handler?: number };
+            const eventId = nextEventId++;
+            eventListeners.set(eventId, {
+              event: String(payload?.event ?? ""),
+              callbackId: Number(payload?.handler ?? 0),
+            });
+            return eventId;
+          }
+          if (cmd === "plugin:event|unlisten") {
+            const payload = args as { eventId?: number };
+            if (payload?.eventId != null) {
+              eventListeners.delete(payload.eventId);
+            }
+            return null;
+          }
+          if (cmd === "plugin:window|inner_size") {
+            return { width: windowState.width, height: windowState.height };
+          }
+          if (cmd === "plugin:window|scale_factor") {
+            return windowState.scaleFactor;
+          }
+          if (cmd === "plugin:window|is_maximized") {
+            return windowState.maximized;
+          }
+          if (cmd === "plugin:window|is_fullscreen") {
+            return windowState.fullscreen;
+          }
+          if (cmd === "get_auth_token") return "e2e-tauri-token";
+          if (cmd === "ensure_backend") return true;
+          if (cmd === "updates_managed_by_flatpak") return false;
+          if (cmd === "native_pdf_preview_ready") {
+            return {
+              html: "<h1>Sample Print Title</h1><p>Printed body from Lexicon.</p>",
+              styles: "body { font-family: serif; }",
+              title: "Sample Print Title",
+            };
+          }
+          return null;
+        },
+      };
+    },
+    {
+      customResponses: overrides,
+      initialWindow: options.window ?? {},
+    },
+  );
 
-  return { invokes };
+  return {
+    invokes,
+    async setWindowState(patch) {
+      await page.evaluate((next) => {
+        const mock = (
+          window as unknown as {
+            __lexiconTauriMock?: {
+              setWindowState: (value: Partial<TauriWindowState>) => void;
+            };
+          }
+        ).__lexiconTauriMock;
+        mock?.setWindowState(next);
+      }, patch);
+    },
+    async emitWindowResize(patch = {}) {
+      await page.evaluate((next) => {
+        const mock = (
+          window as unknown as {
+            __lexiconTauriMock?: {
+              setWindowState: (value: Partial<TauriWindowState>) => void;
+              emitWindowResize: () => void;
+            };
+          }
+        ).__lexiconTauriMock;
+        mock?.setWindowState(next);
+        mock?.emitWindowResize();
+      }, patch);
+    },
+  };
 }
 
 export const test = base.extend<
