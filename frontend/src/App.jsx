@@ -40,6 +40,7 @@ import ConfirmModal from "./ConfirmModal.jsx";
 import TemplateGalleryModal from "./TemplateGalleryModal.jsx";
 import ModelDownloadDock from "./ModelDownloadDock.jsx";
 import UiZoomToast from "./UiZoomToast.jsx";
+import { usePanelAutoCollapse } from "./responsivePanels.js";
 import { SETTINGS_DEFAULTS } from "./Settings.jsx";
 const Settings = lazy(() => import("./Settings.jsx"));
 const AiSetupModal = lazy(() => import("./AiSetupModal.jsx"));
@@ -1138,6 +1139,7 @@ export default function App() {
     },
     [],
   );
+  const { leftAutoCollapsed, rightAutoCollapsed } = usePanelAutoCollapse();
   const [leftPanelOpen, setLeftPanelOpen] = useState(() =>
     loadPanelOpen(leftPanelKey)
   );
@@ -1152,6 +1154,16 @@ export default function App() {
   );
   const [leftPeek, setLeftPeek] = useState(false);
   const [rightPeek, setRightPeek] = useState(false);
+  const [leftRailOpen, setLeftRailOpen] = useState(false);
+  const [rightRailOpen, setRightRailOpen] = useState(false);
+  // A rail open below a breakpoint is temporary. Clear it when the viewport
+  // returns above the breakpoint so the saved preference applies again.
+  useEffect(() => {
+    if (!leftAutoCollapsed) setLeftRailOpen(false);
+  }, [leftAutoCollapsed]);
+  useEffect(() => {
+    if (!rightAutoCollapsed) setRightRailOpen(false);
+  }, [rightAutoCollapsed]);
   // Focus Mode: when on, panels auto-collapse for a distraction-free view
   const leftCloseTimer = useRef(null);
   const rightCloseTimer = useRef(null);
@@ -2877,11 +2889,13 @@ export default function App() {
               ? Math.max(startWidth, 256)
               : Math.max(startWidth, 320);
           if (side === "left") {
-            setLeftPanelOpen(false);
+            if (leftAutoCollapsed) setLeftRailOpen(false);
+            else setLeftPanelOpen(false);
             setLeftWidth(reset);
             safeLocalStorageSet(leftWidthKey, String(reset));
           } else {
-            setRightPanelOpen(false);
+            if (rightAutoCollapsed) setRightRailOpen(false);
+            else setRightPanelOpen(false);
             setRightWidth(reset);
             safeLocalStorageSet(rightWidthKey, String(reset));
           }
@@ -2905,17 +2919,29 @@ export default function App() {
 
   // In Focus Mode the edge rail is hover-to-peek only
   function handleRailLeftClick() {
-    if (!focusMode) handleToggleLeftPanel();
+    if (focusMode) return;
+    if (leftAutoCollapsed) {
+      setLeftRailOpen(true);
+      return;
+    }
+    handleToggleLeftPanel();
   }
 
   function handleRailRightClick() {
-    if (!focusMode) handleToggleRightPanel();
+    if (focusMode) return;
+    if (rightAutoCollapsed) {
+      setRightRailOpen(true);
+      return;
+    }
+    handleToggleRightPanel();
   }
 
   function handleCollapseLeft() {
     if (focusMode) {
       clearTimeout(leftCloseTimer.current);
       setLeftPeek(false);
+    } else if (leftAutoCollapsed) {
+      setLeftRailOpen(false);
     } else {
       handleToggleLeftPanel();
     }
@@ -2925,6 +2951,8 @@ export default function App() {
     if (focusMode) {
       clearTimeout(rightCloseTimer.current);
       setRightPeek(false);
+    } else if (rightAutoCollapsed) {
+      setRightRailOpen(false);
     } else {
       handleToggleRightPanel();
     }
@@ -3319,6 +3347,7 @@ export default function App() {
       return;
     }
     setRightPanelOpen(true);
+    if (rightAutoCollapsed) setRightRailOpen(true);
     try {
       localStorage.setItem(rightPanelKey, "true");
     } catch {
@@ -4153,8 +4182,10 @@ export default function App() {
     "transition-opacity duration-700 ease-in-out " +
     (dimmed ? "opacity-[0.02] hover:opacity-100" : "opacity-100");
 
-  const leftVisible = focusMode ? leftPeek : leftPanelOpen;
-  const rightVisible = focusMode ? rightPeek : rightPanelOpen;
+  const leftOpen = leftAutoCollapsed ? leftRailOpen : leftPanelOpen;
+  const rightOpen = rightAutoCollapsed ? rightRailOpen : rightPanelOpen;
+  const leftVisible = focusMode ? leftPeek : leftOpen;
+  const rightVisible = focusMode ? rightPeek : rightOpen;
   const leftPanelRef = useRef(null);
   const rightPanelRef = useRef(null);
   const leftWidthRef = useRef(leftWidth);
@@ -4406,7 +4437,7 @@ export default function App() {
           onMouseLeave={() => focusMode && scheduleCloseLeft()}
         >
           <aside className="flex h-full w-full flex-col">
-            {!focusMode && leftPanelOpen && (
+            {!focusMode && leftOpen && (
               <div
                 onPointerDown={startResize("left")}
                 className={
@@ -4599,7 +4630,7 @@ export default function App() {
           onMouseLeave={() => focusMode && scheduleCloseRight()}
         >
           <aside className="flex h-full w-full flex-col">
-            {!focusMode && rightPanelOpen && (
+            {!focusMode && rightOpen && (
               <div
                 onPointerDown={startResize("right")}
                 className={
