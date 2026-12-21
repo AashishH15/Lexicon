@@ -1404,7 +1404,7 @@ export default function Settings({
                       </div>
                       <span className="font-sans text-[11px] leading-snug text-muted">
                         {interfaceMode === UI_ZOOM_MODE_AUTO
-                          ? "Fits a 1280px workspace on launch, maximize, and fullscreen."
+                          ? "Adjusts automatically to fit your window on launch, and fullscreen."
                           : "Uses the selected size. Shortcuts switch to Manual."}
                       </span>
                     </div>
@@ -1862,29 +1862,29 @@ export default function Settings({
                   {((historyTab === "drafts" && draftLockLimitReached) ||
                     (historyTab === "transforms" &&
                       transformLockLimitReached)) && (() => {
-                    const isDrafts = historyTab === "drafts";
-                    const count = isDrafts
-                      ? lockedDraftCount
-                      : lockedTransformCount;
-                    const label = isDrafts ? "drafts" : "generations";
-                    return (
-                      <div
-                        role="status"
-                        className="mt-2.5 flex items-start gap-2 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3 py-2 font-sans text-[11px] leading-snug text-amber-900"
-                      >
-                        <Warning
-                          size={14}
-                          weight="bold"
-                          className="mt-0.5 shrink-0 text-amber-700"
-                        />
-                        <span>
-                          {count > MAX_LOCKED_HISTORY_ITEMS
-                            ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves are still kept, but unlock some entries before locking more.`
-                            : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached. Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves remain kept. Unlock an entry to lock another.`}
-                        </span>
-                      </div>
-                    );
-                  })()}
+                        const isDrafts = historyTab === "drafts";
+                        const count = isDrafts
+                          ? lockedDraftCount
+                          : lockedTransformCount;
+                        const label = isDrafts ? "drafts" : "generations";
+                        return (
+                          <div
+                            role="status"
+                            className="mt-2.5 flex items-start gap-2 rounded-lg border border-pale-yellow bg-pale-yellow-bg px-3 py-2 font-sans text-[11px] leading-snug text-amber-900"
+                          >
+                            <Warning
+                              size={14}
+                              weight="bold"
+                              className="mt-0.5 shrink-0 text-amber-700"
+                            />
+                            <span>
+                              {count > MAX_LOCKED_HISTORY_ITEMS
+                                ? `${count} ${label} are locked (limit is ${MAX_LOCKED_HISTORY_ITEMS}). Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves are still kept, but unlock some entries before locking more.`
+                                : `Maximum ${MAX_LOCKED_HISTORY_ITEMS} locked ${label} reached. Your ${MIN_UNLOCKED_HISTORY_ITEMS} latest unlocked saves remain kept. Unlock an entry to lock another.`}
+                            </span>
+                          </div>
+                        );
+                      })()}
 
                   <div className="lex-scroll min-h-0 flex-1 overflow-y-auto pt-3">
                     {historyTab === "drafts" && (

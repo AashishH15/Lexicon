@@ -1,8 +1,8 @@
 // Desktop UI zoom persistence. Tauri exposes setZoom but no zoom getter, so
 // the frontend owns the shortcuts, saves each manual change, and restores it
-// at startup. Auto mode fits a 1280px workspace on launch and on window state
-// changes. The browser build keeps native browser zoom and never installs
-// these listeners.
+// at startup. Auto mode fits a 1920×1000 workspace on launch and on window
+// state changes. The browser build keeps native browser zoom and never
+// installs these listeners.
 
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -25,7 +25,8 @@ export const UI_INTERFACE_SIZE_PRESETS = [100, 110, 125, 150];
 export const UI_ZOOM_MODE_AUTO = "auto";
 export const UI_ZOOM_MODE_MANUAL = "manual";
 export const UI_ZOOM_DEFAULT_MODE = UI_ZOOM_MODE_AUTO;
-export const UI_AUTO_ZOOM_TARGET_WIDTH = 1280;
+export const UI_AUTO_ZOOM_TARGET_WIDTH = 1920;
+export const UI_AUTO_ZOOM_TARGET_HEIGHT = 1000;
 export const UI_AUTO_ZOOM_MIN = 100;
 export const UI_AUTO_ZOOM_MAX = 200;
 export const UI_AUTO_ZOOM_STEP = 10;
@@ -158,12 +159,24 @@ export function saveUiZoomMode(mode) {
   return normalized;
 }
 
-export function computeAutoZoom(logicalWidth) {
+export function computeAutoZoom(logicalWidth, logicalHeight) {
   const width = Number(logicalWidth);
-  if (!Number.isFinite(width) || width <= 0) return UI_ZOOM_DEFAULT;
-  // Native zoom shrinks the effective CSS viewport. Scale the window up until
-  // that viewport matches the target width.
-  const raw = (width / UI_AUTO_ZOOM_TARGET_WIDTH) * 100;
+  const height = Number(logicalHeight);
+  if (
+    !Number.isFinite(width) ||
+    width <= 0 ||
+    !Number.isFinite(height) ||
+    height <= 0
+  ) {
+    return UI_ZOOM_DEFAULT;
+  }
+  // Native zoom shrinks the effective CSS viewport. Use the smaller axis ratio
+  // so a short or narrow window never zooms past the 1920×1000 workspace.
+  const raw =
+    Math.min(
+      width / UI_AUTO_ZOOM_TARGET_WIDTH,
+      height / UI_AUTO_ZOOM_TARGET_HEIGHT,
+    ) * 100;
   const rounded =
     Math.round(raw / UI_AUTO_ZOOM_STEP) * UI_AUTO_ZOOM_STEP;
   return Math.min(UI_AUTO_ZOOM_MAX, Math.max(UI_AUTO_ZOOM_MIN, rounded));
@@ -259,7 +272,7 @@ export function installUiZoom() {
     console.warn("Lexicon could not access the desktop window:", error);
   }
 
-  const readLogicalWidth = async () => {
+  const readLogicalSize = async () => {
     if (!appWindow) throw new Error("The window API is not available.");
     const [size, scaleFactor] = await Promise.all([
       appWindow.innerSize(),
@@ -269,22 +282,32 @@ export function installUiZoom() {
     if (!Number.isFinite(factor) || factor <= 0) {
       throw new Error("The window scale factor is invalid.");
     }
-    const width =
+    const logical =
       size && typeof size.toLogical === "function"
-        ? Number(size.toLogical(factor).width)
-        : Number(size?.width) / factor;
+        ? size.toLogical(factor)
+        : size
+          ? {
+              width: Number(size.width) / factor,
+              height: Number(size.height) / factor,
+            }
+          : null;
+    const width = Number(logical?.width);
+    const height = Number(logical?.height);
     if (!Number.isFinite(width) || width <= 0) {
       throw new Error("The window width is invalid.");
     }
-    return width;
+    if (!Number.isFinite(height) || height <= 0) {
+      throw new Error("The window height is invalid.");
+    }
+    return { width, height };
   };
 
   const applyAuto = async ({ announce = false, forceApply = false } = {}) => {
     const requestId = ++autoRequestId;
     const expectedRevision = revision;
-    let logicalWidth;
+    let logicalSize;
     try {
-      logicalWidth = await readLogicalWidth();
+      logicalSize = await readLogicalSize();
     } catch (error) {
       if (!closed) {
         console.warn("Lexicon could not fit the interface to the window:", error);
@@ -299,7 +322,7 @@ export function installUiZoom() {
     ) {
       return current;
     }
-    const next = computeAutoZoom(logicalWidth);
+    const next = computeAutoZoom(logicalSize.width, logicalSize.height);
     const changed = next !== current;
     current = next;
     if (forceApply || changed) applyNativeZoom(current);
