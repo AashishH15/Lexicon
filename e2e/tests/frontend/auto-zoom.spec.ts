@@ -231,7 +231,7 @@ test.describe("Auto interface zoom", () => {
     ).toHaveAttribute("aria-pressed", "false");
     await expect(
       section.getByText(
-        "Adjusts automatically to fit your window on launch, and fullscreen.",
+        "Scales automatically on launch, maximize, and fullscreen.",
       ),
     ).toBeVisible();
 

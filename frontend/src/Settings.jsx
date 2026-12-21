@@ -1404,7 +1404,7 @@ export default function Settings({
                       </div>
                       <span className="font-sans text-[11px] leading-snug text-muted">
                         {interfaceMode === UI_ZOOM_MODE_AUTO
-                          ? "Adjusts automatically to fit your window on launch, and fullscreen."
+                          ? "Scales automatically on launch, maximize, and fullscreen."
                           : "Uses the selected size. Shortcuts switch to Manual."}
                       </span>
                     </div>
