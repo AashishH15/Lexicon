@@ -71,16 +71,12 @@ test.describe("Appearance interface size", () => {
       "false",
     );
 
-    await dialog.getByRole("button", { name: "General", exact: true }).click();
     await dialog.getByRole("button", { name: "18px", exact: true }).click();
     expect(
       await page.evaluate((key) => localStorage.getItem(key), FONT_SIZE_STORAGE_KEY),
     ).toBe("18");
     await expect(page.locator(".ProseMirror")).toHaveCSS("font-size", "18px");
 
-    await dialog
-      .getByRole("button", { name: "Appearance", exact: true })
-      .click();
     await interfaceButton(dialog, 125).click();
 
     await expect

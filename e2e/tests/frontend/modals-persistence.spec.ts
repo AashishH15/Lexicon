@@ -55,6 +55,9 @@ test.describe("Frontend Modals, Persistence & Offline States", () => {
     );
     await expect(settingsDialog).toBeVisible();
 
+    await settingsDialog
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
     await settingsDialog.getByRole("button", { name: "18px" }).click();
     await settingsDialog
       .locator('button[aria-label="Close settings"]')
