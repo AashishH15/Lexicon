@@ -448,12 +448,12 @@ describe("UI zoom persistence", () => {
   });
 
   it("fits a new Tauri profile on startup without saving a zoom value", async () => {
-    setMockWindow(1024, { scaleFactor: 2 });
+    setMockWindow(1920, { scaleFactor: 2 });
     cleanup = installUiZoom();
 
-    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.5));
     expect(getUiZoomState()).toEqual({
-      percent: 130,
+      percent: 150,
       mode: UI_ZOOM_MODE_AUTO,
     });
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
@@ -474,25 +474,26 @@ describe("UI zoom persistence", () => {
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
   });
 
-  it("computes auto zoom near a 1280px workspace in 10% steps from 100-200%", () => {
+  it("scales wide windows up to fit a 1280px workspace in 10% steps from 100-200%", () => {
     expect(UI_AUTO_ZOOM_TARGET_WIDTH).toBe(1280);
     expect(UI_AUTO_ZOOM_MIN).toBe(100);
     expect(UI_AUTO_ZOOM_MAX).toBe(200);
-    expect(computeAutoZoom(1920)).toBe(100);
-    expect(computeAutoZoom(1600)).toBe(100);
+    expect(computeAutoZoom(3000)).toBe(200);
+    expect(computeAutoZoom(2560)).toBe(200);
+    expect(computeAutoZoom(1920)).toBe(150);
+    expect(computeAutoZoom(1600)).toBe(130);
     expect(computeAutoZoom(1280)).toBe(100);
-    expect(computeAutoZoom(1067)).toBe(120);
-    expect(computeAutoZoom(1024)).toBe(130);
-    expect(computeAutoZoom(1000)).toBe(130);
-    expect(computeAutoZoom(800)).toBe(160);
-    expect(computeAutoZoom(640)).toBe(200);
-    expect(computeAutoZoom(400)).toBe(200);
+    expect(computeAutoZoom(1200)).toBe(100);
+    expect(computeAutoZoom(1067)).toBe(100);
+    expect(computeAutoZoom(1024)).toBe(100);
+    expect(computeAutoZoom(800)).toBe(100);
+    expect(computeAutoZoom(400)).toBe(100);
     expect(computeAutoZoom(0)).toBe(UI_ZOOM_DEFAULT);
     expect(computeAutoZoom(Number.NaN)).toBe(UI_ZOOM_DEFAULT);
   });
 
   it("fits to window using physical width and scale factor without saving zoom", async () => {
-    setMockWindow(1024, { scaleFactor: 2 });
+    setMockWindow(1920, { scaleFactor: 2 });
     const events = [];
     const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
     cleanup = installUiZoom();
@@ -506,22 +507,22 @@ describe("UI zoom persistence", () => {
     );
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
     expect(setZoomMock).toHaveBeenCalledTimes(1);
-    expect(setZoomMock).toHaveBeenCalledWith(1.3);
+    expect(setZoomMock).toHaveBeenCalledWith(1.5);
     expect(events.at(-1)).toEqual({
-      percent: 130,
+      percent: 150,
       atMin: false,
       atMax: false,
       mode: UI_ZOOM_MODE_AUTO,
     });
     expect(getUiZoomState()).toEqual({
-      percent: 130,
+      percent: 150,
       mode: UI_ZOOM_MODE_AUTO,
     });
     unsubscribe();
   });
 
   it("switches Auto to Manual at the current fitted size", async () => {
-    setMockWindow(1024);
+    setMockWindow(1920);
     const events = [];
     const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
     cleanup = installUiZoom();
@@ -533,10 +534,10 @@ describe("UI zoom persistence", () => {
     expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
       UI_ZOOM_MODE_MANUAL,
     );
-    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("130");
-    expect(setZoomMock).toHaveBeenCalledWith(1.3);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
+    expect(setZoomMock).toHaveBeenCalledWith(1.5);
     expect(events.at(-1)).toEqual({
-      percent: 130,
+      percent: 150,
       atMin: false,
       atMax: false,
       mode: UI_ZOOM_MODE_MANUAL,
@@ -545,7 +546,7 @@ describe("UI zoom persistence", () => {
   });
 
   it("lets a manual shortcut override Auto and ignores later window transitions", async () => {
-    setMockWindow(1024);
+    setMockWindow(1920);
     const resize = captureResizeHandler();
     cleanup = installUiZoom();
     await vi.waitFor(() => expect(resize.current).toBeTypeOf("function"));
@@ -554,12 +555,12 @@ describe("UI zoom persistence", () => {
     setZoomMock.mockClear();
 
     window.dispatchEvent(makeKeyEvent({ key: "-", ctrlKey: true }));
-    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("120");
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("140");
     expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
       UI_ZOOM_MODE_MANUAL,
     );
     expect(setZoomMock).toHaveBeenCalledTimes(1);
-    expect(setZoomMock).toHaveBeenLastCalledWith(1.2);
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.4);
     setZoomMock.mockClear();
 
     windowMock.innerSize.mockResolvedValue({ width: 3200, height: 1800 });
@@ -569,62 +570,62 @@ describe("UI zoom persistence", () => {
 
     expect(setZoomMock).not.toHaveBeenCalled();
     expect(getUiZoomState()).toEqual({
-      percent: 120,
+      percent: 140,
       mode: UI_ZOOM_MODE_MANUAL,
     });
 
     cleanup();
     cleanup = installUiZoom();
-    expect(setZoomMock).toHaveBeenCalledWith(1.2);
-    expect(setZoomMock).not.toHaveBeenCalledWith(1.3);
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenCalledWith(1.4);
   });
 
   it("recomputes Auto only on maximize and fullscreen state transitions", async () => {
     localStorage.setItem(UI_ZOOM_MODE_STORAGE_KEY, UI_ZOOM_MODE_AUTO);
-    setMockWindow(1024);
+    setMockWindow(1920);
     const resize = captureResizeHandler();
     const events = [];
     const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
     cleanup = installUiZoom();
     await vi.waitFor(() => expect(resize.current).toBeTypeOf("function"));
-    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.5));
     await settleAsync();
     expect(events).toEqual([]);
     setZoomMock.mockClear();
 
-    windowMock.innerSize.mockResolvedValue({ width: 1500, height: 900 });
-    resize.current({ payload: { width: 1500, height: 900 } });
+    windowMock.innerSize.mockResolvedValue({ width: 2560, height: 1440 });
+    resize.current({ payload: { width: 2560, height: 1440 } });
     await settleAsync();
     expect(setZoomMock).not.toHaveBeenCalled();
     expect(events).toEqual([]);
 
-    windowMock.innerSize.mockResolvedValue({ width: 1600, height: 900 });
+    windowMock.innerSize.mockResolvedValue({ width: 2560, height: 1440 });
     windowMock.isMaximized.mockResolvedValue(true);
-    resize.current({ payload: { width: 1600, height: 900 } });
-    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1));
+    resize.current({ payload: { width: 2560, height: 1440 } });
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(2));
     expect(events.at(-1)).toEqual({
-      percent: 100,
+      percent: 200,
       atMin: false,
       atMax: false,
       mode: UI_ZOOM_MODE_AUTO,
     });
 
     setZoomMock.mockClear();
-    windowMock.innerSize.mockResolvedValue({ width: 1800, height: 900 });
-    resize.current({ payload: { width: 1800, height: 900 } });
+    windowMock.innerSize.mockResolvedValue({ width: 1600, height: 900 });
+    resize.current({ payload: { width: 1600, height: 900 } });
     await settleAsync();
     expect(setZoomMock).not.toHaveBeenCalled();
 
-    windowMock.innerSize.mockResolvedValue({ width: 1024, height: 800 });
+    windowMock.innerSize.mockResolvedValue({ width: 1600, height: 900 });
     windowMock.isMaximized.mockResolvedValue(false);
-    resize.current({ payload: { width: 1024, height: 800 } });
+    resize.current({ payload: { width: 1600, height: 900 } });
     await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.3));
 
     setZoomMock.mockClear();
-    windowMock.innerSize.mockResolvedValue({ width: 800, height: 600 });
+    windowMock.innerSize.mockResolvedValue({ width: 3200, height: 1800 });
     windowMock.isFullscreen.mockResolvedValue(true);
-    resize.current({ payload: { width: 800, height: 600 } });
-    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(1.6));
+    resize.current({ payload: { width: 3200, height: 1800 } });
+    await vi.waitFor(() => expect(setZoomMock).toHaveBeenLastCalledWith(2));
     unsubscribe();
   });
 

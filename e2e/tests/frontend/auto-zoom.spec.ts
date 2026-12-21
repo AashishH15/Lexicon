@@ -43,20 +43,20 @@ test.describe("Auto interface zoom", () => {
     const tauri = await mockTauriIpc(
       page,
       {},
-      { window: { width: 2048, height: 1200, scaleFactor: 2 } },
+      { window: { width: 3840, height: 2400, scaleFactor: 2 } },
     );
     await openAppWithMode(page, viteServer.url, "auto");
 
-    // 2048 physical px at 2x DPI is 1024 logical px, so 1280 / 1024 = 130%.
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    // 3840 physical px at 2x DPI is 1920 logical px, so 1920 / 1280 = 150%.
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
     ).toBeNull();
 
-    // A plain resize would compute 200%, but the maximize/fullscreen flags did not change.
+    // A plain resize to 2560 logical px would compute 200%, but the flags did not change.
     await tauri.setWindowState({
-      width: 1280,
-      height: 800,
+      width: 5120,
+      height: 2880,
       scaleFactor: 2,
       maximized: false,
       fullscreen: false,
@@ -69,21 +69,21 @@ test.describe("Auto interface zoom", () => {
     await expect
       .poll(() => windowQueryCount(tauri, "plugin:window|is_maximized"))
       .toBeGreaterThan(stateQueriesBeforeResize);
-    expect(zoomInvocations(tauri)).toEqual([1.3]);
+    expect(zoomInvocations(tauri)).toEqual([1.5]);
 
-    // Maximize to 1600 logical px: 1280 / 1600 clamps to 100%.
+    // Maximize to 2560 logical px: 2560 / 1280 = 200%.
     await tauri.emitWindowResize({
-      width: 3200,
-      height: 1800,
+      width: 5120,
+      height: 2880,
       scaleFactor: 2,
       maximized: true,
     });
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(2);
 
-    // Another plain resize while maximized must not reapply Auto.
+    // A plain resize to 1600 logical px while maximized must not reapply Auto.
     await tauri.setWindowState({
-      width: 2048,
-      height: 1200,
+      width: 3200,
+      height: 1800,
       scaleFactor: 2,
       maximized: true,
     });
@@ -95,36 +95,36 @@ test.describe("Auto interface zoom", () => {
     await expect
       .poll(() => windowQueryCount(tauri, "plugin:window|is_maximized"))
       .toBeGreaterThan(queriesBeforeMaxResize);
-    expect(zoomInvocations(tauri).at(-1)).toBe(1);
+    expect(zoomInvocations(tauri).at(-1)).toBe(2);
 
-    // Restoring to 1024 logical px returns Auto to 130%.
+    // Restoring to 1600 logical px returns Auto to 130%.
     await tauri.emitWindowResize({
-      width: 2048,
-      height: 1200,
+      width: 3200,
+      height: 1800,
       scaleFactor: 2,
       maximized: false,
     });
     await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
 
-    // Fullscreen at 800 logical px: 1280 / 800 = 160%.
+    // Fullscreen at 3200 logical px clamps to 200%.
     await tauri.emitWindowResize({
-      width: 800,
-      height: 600,
+      width: 3200,
+      height: 1800,
       scaleFactor: 1,
       maximized: false,
       fullscreen: true,
     });
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.6);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(2);
 
-    // Leaving fullscreen returns Auto to 130%.
+    // Leaving fullscreen at 1920 logical px returns Auto to 150%.
     await tauri.emitWindowResize({
-      width: 1024,
-      height: 800,
+      width: 1920,
+      height: 1080,
       scaleFactor: 1,
       maximized: false,
       fullscreen: false,
     });
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
   });
 
   test("manual zoom overrides Auto and stays manual across maximize and reload", async ({
@@ -137,13 +137,13 @@ test.describe("Auto interface zoom", () => {
       { window: { width: 2048, height: 1200, scaleFactor: 2 } },
     );
     await openAppWithMode(page, viteServer.url, "auto");
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
 
     await page.keyboard.press("Control+=");
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.4);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.1);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
-    ).toBe("140");
+    ).toBe("110");
     expect(
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
     ).toBe("manual");
@@ -170,7 +170,7 @@ test.describe("Auto interface zoom", () => {
     await expect
       .poll(() => zoomInvocations(tauri).length)
       .toBeGreaterThan(0);
-    expect(zoomInvocations(tauri).every((value) => value === 1.4)).toBe(true);
+    expect(zoomInvocations(tauri).every((value) => value === 1.1)).toBe(true);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
     ).toBe("manual");
@@ -199,7 +199,7 @@ test.describe("Auto interface zoom", () => {
     const tauri = await mockTauriIpc(
       page,
       {},
-      { window: { width: 2048, height: 1200, scaleFactor: 2 } },
+      { window: { width: 3840, height: 2400, scaleFactor: 2 } },
     );
     await page.addInitScript(() => {
       localStorage.setItem("lexicon:aiSetupDone", "true");
@@ -207,8 +207,8 @@ test.describe("Auto interface zoom", () => {
     await page.goto(viteServer.url);
     await expect(page.locator(".ProseMirror")).toBeVisible();
 
-    // 1024 logical px on first launch -> Auto fits a 1280px workspace at 130%.
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    // 1920 logical px on first launch -> Auto fits a 1280px workspace at 150%.
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
     ).toBeNull();
@@ -232,7 +232,49 @@ test.describe("Auto interface zoom", () => {
     tauri.invokes.length = 0;
     await page.reload();
     await expect(page.locator(".ProseMirror")).toBeVisible();
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
+  });
+
+  test("keeps a 1200px default window at 100% in Auto with panels open", async ({
+    page,
+    viteServer,
+  }) => {
+    await page.setViewportSize({ width: 1200, height: 900 });
+    const tauri = await mockTauriIpc(
+      page,
+      {},
+      { window: { width: 1200, height: 800, scaleFactor: 1 } },
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
+    expect(zoomInvocations(tauri)).not.toContain(1.1);
+    await expect(
+      page.getByRole("button", { name: "Show left panel" }),
+    ).toHaveAttribute("tabindex", "-1");
+    await expect(
+      page.getByRole("button", { name: "Show right panel" }),
+    ).toHaveAttribute("tabindex", "-1");
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    const dialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+    const section = dialog.locator('[data-setting-key="interface-size"]');
+    await expect(
+      section.getByRole("button", { name: "Auto", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      section.getByRole("button", { name: "100%", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   test("existing profiles with a saved zoom start in Manual and keep it", async ({
@@ -252,7 +294,7 @@ test.describe("Auto interface zoom", () => {
     await expect(page.locator(".ProseMirror")).toBeVisible();
 
     await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
-    expect(zoomInvocations(tauri)).not.toContain(1.3);
+    expect(zoomInvocations(tauri)).not.toContain(1);
     expect(
       await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
     ).toBe("150");
@@ -291,7 +333,7 @@ test.describe("Auto interface zoom", () => {
     });
     await page.goto(viteServer.url);
     await expect(page.locator(".ProseMirror")).toBeVisible();
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
 
     await page.locator('button[aria-label="Open settings"]').click();
     const dialog = page.locator(
@@ -319,13 +361,13 @@ test.describe("Auto interface zoom", () => {
     await expect(autoButton).toHaveAttribute("aria-pressed", "false");
     expect(
       await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
-    ).toBe("130");
+    ).toBe("100");
     expect(
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
     ).toBe("manual");
 
     await autoButton.click();
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
     await expect(autoButton).toHaveAttribute("aria-pressed", "true");
     await expect(manualButton).toHaveAttribute("aria-pressed", "false");
     expect(
@@ -346,7 +388,7 @@ test.describe("Auto interface zoom", () => {
     ).toBe("manual");
 
     await autoButton.click();
-    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.3);
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1);
     await expect(autoButton).toHaveAttribute("aria-pressed", "true");
     expect(
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),

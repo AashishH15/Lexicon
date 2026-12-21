@@ -156,7 +156,9 @@ export function saveUiZoomMode(mode) {
 export function computeAutoZoom(logicalWidth) {
   const width = Number(logicalWidth);
   if (!Number.isFinite(width) || width <= 0) return UI_ZOOM_DEFAULT;
-  const raw = (UI_AUTO_ZOOM_TARGET_WIDTH / width) * 100;
+  // Native zoom shrinks the effective CSS viewport. Scale the window up until
+  // that viewport matches the target width.
+  const raw = (width / UI_AUTO_ZOOM_TARGET_WIDTH) * 100;
   const rounded =
     Math.round(raw / UI_AUTO_ZOOM_STEP) * UI_AUTO_ZOOM_STEP;
   return Math.min(UI_AUTO_ZOOM_MAX, Math.max(UI_AUTO_ZOOM_MIN, rounded));
