@@ -55,6 +55,13 @@ import {
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
+import {
+  UI_INTERFACE_SIZE_PRESETS,
+  UI_ZOOM_DEFAULT,
+  loadUiZoom,
+  setUiZoom,
+  subscribeUiZoom,
+} from "./uiZoom.js";
 import { setAiPreference, openExternalUrl } from "./api.js";
 import {
   SHORTCUT_DEFINITIONS,
@@ -183,6 +190,12 @@ const SEARCH_INDEX = [
     tab: "general",
     settingKey: "font-size",
     keywords: ["font", "font size", "text size", "size"],
+  },
+  {
+    label: "Interface Size",
+    tab: "appearance",
+    settingKey: "interface-size",
+    keywords: ["interface", "interface size", "ui", "zoom", "scale", "size"],
   },
   {
     label: "Focus Mode",
@@ -553,7 +566,12 @@ export default function Settings({
   const panelRef = useRef(null);
   const searchRef = useRef(null);
   const resetMenuRef = useRef(null);
+  const [interfaceZoom, setInterfaceZoom] = useState(loadUiZoom);
 
+  useEffect(() => {
+    setInterfaceZoom(loadUiZoom());
+    return subscribeUiZoom((detail) => setInterfaceZoom(detail.percent));
+  }, []);
 
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
@@ -568,6 +586,7 @@ export default function Settings({
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&
+    interfaceZoom === UI_ZOOM_DEFAULT &&
     shortcutBindingsAreDefault(shortcuts);
 
   const updateBusy = ["checking", "installing"].includes(updateState?.status);
@@ -622,6 +641,15 @@ export default function Settings({
     if (!editingShortcuts) return;
     setRecordingShortcutId(actionId);
     setShortcutErrors((current) => ({ ...current, [actionId]: "" }));
+  }
+
+  function handleInterfaceZoomChange(nextPercent) {
+    setInterfaceZoom(setUiZoom(nextPercent));
+  }
+
+  function handleResetAllDefaults() {
+    setUiZoom(UI_ZOOM_DEFAULT);
+    onResetDefaults?.();
   }
 
   function cancelShortcutRecording(actionId) {
@@ -1073,7 +1101,7 @@ export default function Settings({
             >
               <button
                 type="button"
-                onClick={onResetDefaults}
+                onClick={handleResetAllDefaults}
                 disabled={isDefault}
                 className="flex w-full items-center justify-center gap-2 rounded-lg px-3 py-2 font-sans text-xs text-muted transition-colors hover:bg-hairline/50 hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
               >
@@ -1297,6 +1325,51 @@ export default function Settings({
                   <h2 className="font-serif text-xl font-bold text-ink pb-1">
                     Appearance
                   </h2>
+
+                  <div
+                    data-setting-key="interface-size"
+                    className={getHighlightClass("interface-size")}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Interface Size
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Scales menus and panels in the desktop app. It does not
+                      change the editor Font Size.
+                    </p>
+                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
+                      <span
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-all duration-200 ease-out"
+                        style={{
+                          width: `${100 / UI_INTERFACE_SIZE_PRESETS.length}%`,
+                          transform: `translateX(${Math.max(0, UI_INTERFACE_SIZE_PRESETS.indexOf(interfaceZoom)) * 100}%)`,
+                          opacity: UI_INTERFACE_SIZE_PRESETS.includes(interfaceZoom)
+                            ? 1
+                            : 0,
+                        }}
+                      />
+                      {UI_INTERFACE_SIZE_PRESETS.map((preset, i) => {
+                        const active = interfaceZoom === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => handleInterfaceZoomChange(preset)}
+                            aria-pressed={active}
+                            className={
+                              "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                              (i > 0 ? "border-l border-hairline " : "") +
+                              (active
+                                ? "text-ink"
+                                : "bg-transparent text-muted hover:text-ink")
+                            }
+                          >
+                            {preset}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <div
                     data-setting-key="typography-preset"

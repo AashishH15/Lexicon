@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/webview", () => ({
 }));
 
 import {
+  UI_INTERFACE_SIZE_PRESETS,
   UI_ZOOM_DEFAULT,
   UI_ZOOM_MAX,
   UI_ZOOM_MIN,
@@ -21,6 +22,7 @@ import {
   normalizeUiZoom,
   resetUiZoom,
   saveUiZoom,
+  setUiZoom,
   stepUiZoom,
   subscribeUiZoom,
   zoomShortcutAction,
@@ -293,5 +295,55 @@ describe("UI zoom persistence", () => {
     expect(zoomIn.defaultPrevented).toBe(false);
     expect(setZoomMock).not.toHaveBeenCalled();
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
+  });
+
+  it("exposes the interface size presets in ascending order", () => {
+    expect(UI_INTERFACE_SIZE_PRESETS).toEqual([100, 110, 125, 150]);
+  });
+
+  it("sets zoom from Settings, persists it, and notifies subscribers", () => {
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+    cleanup = installUiZoom();
+    setZoomMock.mockClear();
+
+    expect(setUiZoom(125)).toBe(125);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("125");
+    expect(setZoomMock).toHaveBeenCalledTimes(1);
+    expect(setZoomMock).toHaveBeenCalledWith(1.25);
+    expect(events.at(-1)).toEqual({
+      percent: 125,
+      atMin: false,
+      atMax: false,
+    });
+
+    expect(setUiZoom("150")).toBe(150);
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.5);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
+
+    window.dispatchEvent(makeKeyEvent({ key: "=", ctrlKey: true }));
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("160");
+    expect(events.at(-1)).toEqual({
+      percent: 160,
+      atMin: false,
+      atMax: false,
+    });
+    unsubscribe();
+  });
+
+  it("saves an explicit preset outside Tauri without calling native zoom", () => {
+    delete window.__TAURI_INTERNALS__;
+    const events = [];
+    const unsubscribe = subscribeUiZoom((detail) => events.push(detail));
+
+    expect(setUiZoom(110)).toBe(110);
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("110");
+    expect(setZoomMock).not.toHaveBeenCalled();
+    expect(events.at(-1)).toEqual({
+      percent: 110,
+      atMin: false,
+      atMax: false,
+    });
+    unsubscribe();
   });
 });

@@ -16,17 +16,27 @@ export const UI_ZOOM_DEFAULT = 100;
 export const UI_ZOOM_MIN = 50;
 export const UI_ZOOM_MAX = 300;
 export const UI_ZOOM_STEP = 10;
+export const UI_INTERFACE_SIZE_PRESETS = [100, 110, 125, 150];
 
 const WHEEL_STEP_THRESHOLD = 40;
 const WHEEL_STEP_COOLDOWN_MS = 80;
 
 const zoomSubscribers = new Set();
-let activeZoomReset = null;
+let activeZoomController = null;
 
 export function resetUiZoom() {
-  if (typeof activeZoomReset !== "function") return false;
-  activeZoomReset();
+  if (!activeZoomController) return false;
+  activeZoomController.reset();
   return true;
+}
+
+// Settings can set zoom before or without the Tauri controller.
+// The browser build saves the preference but cannot change native zoom.
+export function setUiZoom(percent) {
+  if (activeZoomController) return activeZoomController.set(percent);
+  const normalized = saveUiZoom(percent);
+  emitUiZoomChange(normalized);
+  return normalized;
 }
 
 export function subscribeUiZoom(listener) {
@@ -165,9 +175,14 @@ export function installUiZoom() {
     // Notify even when the percentage is unchanged so repeated presses at a
     // cap re-show the feedback pill instead of looking ignored.
     emitUiZoomChange(current);
+    return current;
   };
   const reset = () => commit(UI_ZOOM_DEFAULT);
-  activeZoomReset = reset;
+  const controller = {
+    reset,
+    set: (next) => commit(next),
+  };
+  activeZoomController = controller;
 
   const handleKeyDown = (event) => {
     const action = zoomShortcutAction(event);
@@ -200,6 +215,6 @@ export function installUiZoom() {
   return () => {
     window.removeEventListener("keydown", handleKeyDown, true);
     window.removeEventListener("wheel", handleWheel, { capture: true });
-    if (activeZoomReset === reset) activeZoomReset = null;
+    if (activeZoomController === controller) activeZoomController = null;
   };
 }
