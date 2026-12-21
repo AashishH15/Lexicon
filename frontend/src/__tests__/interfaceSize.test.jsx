@@ -218,10 +218,11 @@ describe("Settings Appearance interface size", () => {
       resetButton.click();
     });
     expect(onResetDefaults).toHaveBeenCalledTimes(1);
-    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
       UI_ZOOM_DEFAULT_MODE,
     );
+    expect(resetButton.disabled).toBe(true);
   });
 
   it("switches between Auto and Manual and lets a preset return to Manual", async () => {

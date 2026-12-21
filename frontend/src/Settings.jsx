@@ -600,6 +600,11 @@ export default function Settings({
     setInterfaceZoomState(getUiZoomState());
   }, [open]);
 
+  const interfaceZoomIsDefault =
+    interfaceMode === UI_ZOOM_DEFAULT_MODE &&
+    (interfaceMode === UI_ZOOM_MODE_AUTO ||
+      interfaceZoom === UI_ZOOM_DEFAULT);
+
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
     fontSize === SETTINGS_DEFAULTS.fontSize &&
@@ -613,8 +618,7 @@ export default function Settings({
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&
-    interfaceZoom === UI_ZOOM_DEFAULT &&
-    interfaceMode === UI_ZOOM_DEFAULT_MODE &&
+    interfaceZoomIsDefault &&
     shortcutBindingsAreDefault(shortcuts);
 
   const updateBusy = ["checking", "installing"].includes(updateState?.status);

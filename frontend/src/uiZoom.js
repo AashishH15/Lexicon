@@ -8,6 +8,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   safeLocalStorageGet,
+  safeLocalStorageRemove,
   safeLocalStorageSet,
 } from "./draftStorage.js";
 
@@ -73,7 +74,11 @@ export async function setUiZoomMode(mode) {
 
 export async function resetUiZoomToDefaults() {
   if (activeZoomController) return activeZoomController.resetToDefaults();
-  saveUiZoom(UI_ZOOM_DEFAULT);
+  if (UI_ZOOM_DEFAULT_MODE === UI_ZOOM_MODE_AUTO) {
+    safeLocalStorageRemove(UI_ZOOM_STORAGE_KEY);
+  } else {
+    saveUiZoom(UI_ZOOM_DEFAULT);
+  }
   saveUiZoomMode(UI_ZOOM_DEFAULT_MODE);
   const detail = emitUiZoomChange(loadUiZoom(), UI_ZOOM_DEFAULT_MODE);
   return { percent: detail.percent, mode: detail.mode };
@@ -341,8 +346,8 @@ export function installUiZoom() {
   };
   const resetToDefaults = async () => {
     if (UI_ZOOM_DEFAULT_MODE === UI_ZOOM_MODE_MANUAL) return reset();
-    saveUiZoom(UI_ZOOM_DEFAULT);
-    return setMode(UI_ZOOM_MODE_AUTO);
+    safeLocalStorageRemove(UI_ZOOM_STORAGE_KEY);
+    return setMode(UI_ZOOM_DEFAULT_MODE);
   };
   const getState = () => ({ percent: current, mode });
   const controller = {

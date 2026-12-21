@@ -394,4 +394,69 @@ test.describe("Auto interface zoom", () => {
       await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
     ).toBe("auto");
   });
+
+  test("keeps Reset to Default disabled on an untouched fitted Auto profile", async ({
+    page,
+    viteServer,
+  }) => {
+    const tauri = await mockTauriIpc(
+      page,
+      {},
+      { window: { width: 3840, height: 2400, scaleFactor: 2 } },
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+    await expect(page.locator(".ProseMirror")).toBeVisible();
+
+    // 1920 logical px in Auto fits at 150%, not the 100% manual preset.
+    await expect.poll(() => zoomInvocations(tauri).at(-1)).toBe(1.5);
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    const dialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(dialog).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+
+    const section = dialog.locator('[data-setting-key="interface-size"]');
+    const autoButton = section.getByRole("button", {
+      name: "Auto",
+      exact: true,
+    });
+    const manualButton = section.getByRole("button", {
+      name: "Manual",
+      exact: true,
+    });
+    const resetButton = dialog.locator(
+      '[data-setting-key="reset-defaults"] button',
+    );
+    await expect(autoButton).toHaveAttribute("aria-pressed", "true");
+    await expect(resetButton).toBeDisabled();
+
+    await manualButton.click();
+    await expect(manualButton).toHaveAttribute("aria-pressed", "true");
+    await expect(resetButton).toBeEnabled();
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
+    ).toBe("150");
+
+    const zoomCallsBeforeReset = zoomInvocations(tauri).length;
+    await resetButton.click();
+    await expect(autoButton).toHaveAttribute("aria-pressed", "true");
+    await expect(resetButton).toBeDisabled();
+    await expect
+      .poll(() => zoomInvocations(tauri).length)
+      .toBeGreaterThan(zoomCallsBeforeReset);
+    expect(zoomInvocations(tauri).at(-1)).toBe(1.5);
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), ZOOM_STORAGE_KEY),
+    ).toBeNull();
+    expect(
+      await page.evaluate((key) => localStorage.getItem(key), MODE_STORAGE_KEY),
+    ).toBe("auto");
+  });
 });

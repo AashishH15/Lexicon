@@ -661,18 +661,38 @@ describe("UI zoom persistence", () => {
     unsubscribe();
   });
 
-  it("resets interface zoom preferences to the default Auto mode and 100%", async () => {
+  it("resets interface zoom preferences to the default Auto mode and clears the saved zoom", async () => {
     localStorage.setItem(UI_ZOOM_STORAGE_KEY, "180");
+    setMockWindow(1920);
     cleanup = installUiZoom();
+    setZoomMock.mockClear();
 
     await resetUiZoomToDefaults();
 
-    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("100");
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
+      UI_ZOOM_DEFAULT_MODE,
+    );
+    expect(setZoomMock).toHaveBeenLastCalledWith(1.5);
+    expect(getUiZoomState()).toEqual({
+      percent: 150,
+      mode: UI_ZOOM_MODE_AUTO,
+    });
+  });
+
+  it("resets browser fallback zoom to Auto defaults without storing 100", async () => {
+    delete window.__TAURI_INTERNALS__;
+    localStorage.setItem(UI_ZOOM_STORAGE_KEY, "150");
+    localStorage.setItem(UI_ZOOM_MODE_STORAGE_KEY, UI_ZOOM_MODE_MANUAL);
+
+    await resetUiZoomToDefaults();
+
+    expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem(UI_ZOOM_MODE_STORAGE_KEY)).toBe(
       UI_ZOOM_DEFAULT_MODE,
     );
     expect(getUiZoomState()).toEqual({
-      percent: 100,
+      percent: UI_ZOOM_DEFAULT,
       mode: UI_ZOOM_MODE_AUTO,
     });
   });
