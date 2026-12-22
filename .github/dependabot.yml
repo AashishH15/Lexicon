@@ -3,7 +3,7 @@ updates:
   - package-ecosystem: npm
     directory: /frontend
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       frontend-npm:
         patterns:
@@ -12,7 +12,7 @@ updates:
   - package-ecosystem: pip
     directory: /backend
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       backend-pip:
         patterns:
@@ -21,7 +21,7 @@ updates:
   - package-ecosystem: cargo
     directory: /frontend/src-tauri
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       tauri-cargo:
         patterns:
@@ -30,7 +30,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       github-actions:
         patterns:
