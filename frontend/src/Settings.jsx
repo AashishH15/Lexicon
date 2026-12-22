@@ -681,7 +681,7 @@ export default function Settings({
     fontSize === SETTINGS_DEFAULTS.fontSize &&
     focusMode === SETTINGS_DEFAULTS.focusMode &&
     lineSpacing === SETTINGS_DEFAULTS.lineSpacing &&
-    editorWidth === SETTINGS_DEFAULTS.editorWidth &&
+    activeEditorWidth.id === SETTINGS_DEFAULTS.editorWidth &&
     proseScanEnabled === SETTINGS_DEFAULTS.proseScanEnabled &&
     continueLength === "auto" &&
     continueAuto === false &&

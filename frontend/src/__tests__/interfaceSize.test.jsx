@@ -748,6 +748,7 @@ describe("Settings Appearance editor width control", () => {
       editorWidthButtons().map((button) => button.getAttribute("aria-pressed")),
     ).toEqual(["false", "false", "true", "false"]);
     expect(editorWidthHighlight().style.transform).toBe("translateX(200%)");
+    expect(resetButton().disabled).toBe(false);
 
     await act(async () => {
       root.render(
@@ -758,6 +759,7 @@ describe("Settings Appearance editor width control", () => {
       editorWidthButtons().map((button) => button.getAttribute("aria-pressed")),
     ).toEqual(["false", "true", "false", "false"]);
     expect(editorWidthHighlight().style.transform).toBe("translateX(100%)");
+    expect(resetButton().disabled).toBe(true);
   });
 
   it("enables Reset to Default when editor width differs and calls the reset handler", async () => {
