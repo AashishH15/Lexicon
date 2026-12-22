@@ -294,6 +294,7 @@ describe("Settings smart defaults & reset", () => {
       fontSize: 16,
       focusMode: false,
       lineSpacing: 1.6,
+      editorWidth: "standard",
       proseScanEnabled: false,
       betaOptIn: false,
       typographyPreset: "current",

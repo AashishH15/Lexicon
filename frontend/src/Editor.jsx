@@ -26,6 +26,7 @@ import ToneChart from "./ToneChart.jsx";
 import { openExternalUrl } from "./api.js";
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
+import { EDITOR_WIDTHS } from "./editorWidths.js";
 import { setReadingMode, applyReadingMode } from "./readingMode.js";
 
 // Quick-format actions shown in the selection bubble menu. Each mirrors the
@@ -160,6 +161,7 @@ export default function Editor({
   editor,
   fontSize,
   lineSpacing,
+  editorWidth,
   typographyPreset,
   paperTexture,
   readingMode,
@@ -175,13 +177,17 @@ export default function Editor({
 }) {
   const hasMetrics = proofreadActive && !emptyDoc;
   // Defensive lookups: an unknown id (corrupt storage, older build) falls
-  // back to the first catalog entry (Current preset / Plain White), never
-  // a blank render.
+  // back to the catalog default (Current preset, Plain White, Standard
+  // width), so the editor never renders a blank or invalid state.
   const typography =
     TYPOGRAPHY_PRESETS.find((p) => p.id === typographyPreset) ??
     TYPOGRAPHY_PRESETS[0];
   const texture =
     PAPER_TEXTURES.find((t) => t.id === paperTexture) ?? PAPER_TEXTURES[0];
+  const widthOption =
+    EDITOR_WIDTHS.find((w) => w.id === editorWidth) ??
+    EDITOR_WIDTHS.find((w) => w.id === "standard") ??
+    EDITOR_WIDTHS[0];
   const surroundRef = useRef(null);
 
   // Reading mode: sync the module-level mode (the Bionic plugin reads it),
@@ -705,6 +711,7 @@ export default function Editor({
         className="lex-scroll lex-editor-surround flex-1 overflow-auto rounded border border-hairline"
         data-typography-preset={typography.id}
         data-paper-texture={texture.id}
+        data-editor-width={widthOption.id}
         data-reading-mode={readingMode}
         style={{
           "--lex-page-color": texture.pageColor,
@@ -713,6 +720,7 @@ export default function Editor({
           "--lex-shadow-strength": String(texture.shadowStrength),
           "--lex-font-body": typography.bodyFontStack.join(", "),
           "--lex-font-heading": typography.headingFontStack.join(", "),
+          "--lex-page-max-width": widthOption.maxWidth,
         }}
       >
         <div className="lex-page-wrapper">

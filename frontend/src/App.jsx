@@ -155,9 +155,11 @@ import {
   typographyPresetKey,
   paperTextureKey,
   readingModeKey,
+  editorWidthKey,
   loadTypographyPreset,
   loadPaperTexture,
   loadReadingMode,
+  loadEditorWidth,
 } from "./appearanceSettings.js";
 import { installUiZoom } from "./uiZoom.js";
 import {
@@ -439,6 +441,7 @@ export default function App() {
   const [fontSize, setFontSize] = useState(loadFontSize);
   const [focusMode, setFocusMode] = useState(loadFocusMode);
   const [lineSpacing, setLineSpacing] = useState(loadLineSpacing);
+  const [editorWidth, setEditorWidth] = useState(loadEditorWidth);
   const [docxAuthor, setDocxAuthor] = useState(loadDocxAuthor);
   const [typographyPreset, setTypographyPreset] = useState(loadTypographyPreset);
   const [paperTexture, setPaperTexture] = useState(loadPaperTexture);
@@ -2963,6 +2966,11 @@ export default function App() {
     safeLocalStorageSet(lineSpacingKey, String(next));
   }
 
+  function handleEditorWidthChange(next) {
+    setEditorWidth(next);
+    safeLocalStorageSet(editorWidthKey, next);
+  }
+
   function handleTypographyPresetChange(next) {
     setTypographyPreset(next);
     safeLocalStorageSet(typographyPresetKey, next);
@@ -3157,6 +3165,7 @@ export default function App() {
     setFontSize(SETTINGS_DEFAULTS.fontSize);
     setFocusMode(SETTINGS_DEFAULTS.focusMode);
     setLineSpacing(SETTINGS_DEFAULTS.lineSpacing);
+    setEditorWidth(SETTINGS_DEFAULTS.editorWidth);
     setProseScanEnabled(SETTINGS_DEFAULTS.proseScanEnabled);
     setBetaOptIn(SETTINGS_DEFAULTS.betaOptIn);
     setDocxAuthor("Lex");
@@ -3168,6 +3177,7 @@ export default function App() {
     safeLocalStorageRemove(fontSizeKey);
     safeLocalStorageRemove(focusModeKey);
     safeLocalStorageRemove(lineSpacingKey);
+    safeLocalStorageRemove(editorWidthKey);
     safeLocalStorageRemove(proseScanKey);
     safeLocalStorageRemove("lexicon:betaOptIn");
     safeLocalStorageRemove(docxAuthorKey);
@@ -4587,6 +4597,7 @@ export default function App() {
               editor={editor}
               fontSize={fontSize}
               lineSpacing={lineSpacing}
+              editorWidth={editorWidth}
               typographyPreset={typographyPreset}
               paperTexture={paperTexture}
               readingMode={readingMode}
@@ -4804,6 +4815,8 @@ export default function App() {
           onFontSizeChange={handleFontSizeChange}
           lineSpacing={lineSpacing}
           onLineSpacingChange={handleLineSpacingChange}
+          editorWidth={editorWidth}
+          onEditorWidthChange={handleEditorWidthChange}
           focusMode={focusMode}
           onFocusModeChange={handleFocusModeChange}
           proseScanEnabled={proseScanEnabled}

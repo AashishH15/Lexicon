@@ -70,6 +70,8 @@ function settingsProps(overrides = {}) {
     onBetaOptInChange: noop,
     docxAuthor: "",
     onDocxAuthorChange: noop,
+    editorWidth: SETTINGS_DEFAULTS.editorWidth,
+    onEditorWidthChange: noop,
     typographyPreset: SETTINGS_DEFAULTS.typographyPreset,
     onTypographyPresetChange: noop,
     paperTexture: SETTINGS_DEFAULTS.paperTexture,
