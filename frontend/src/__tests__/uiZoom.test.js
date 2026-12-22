@@ -25,7 +25,7 @@ import {
   UI_AUTO_ZOOM_MIN,
   UI_AUTO_ZOOM_TARGET_HEIGHT,
   UI_AUTO_ZOOM_TARGET_WIDTH,
-  UI_INTERFACE_SIZE_PRESETS,
+  UI_INTERFACE_SIZE_STOPS,
   UI_ZOOM_DEFAULT,
   UI_ZOOM_DEFAULT_MODE,
   UI_ZOOM_MAX,
@@ -357,8 +357,8 @@ describe("UI zoom persistence", () => {
     expect(localStorage.getItem(UI_ZOOM_STORAGE_KEY)).toBe("150");
   });
 
-  it("exposes the interface size presets in ascending order", () => {
-    expect(UI_INTERFACE_SIZE_PRESETS).toEqual([100, 110, 125, 150]);
+  it("exposes the interface size major stops in ascending order", () => {
+    expect(UI_INTERFACE_SIZE_STOPS).toEqual([50, 100, 150, 200, 250, 300]);
   });
 
   it("sets zoom from Settings, persists it, and notifies subscribers", () => {

@@ -56,12 +56,16 @@ import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
 import {
-  UI_INTERFACE_SIZE_PRESETS,
+  UI_INTERFACE_SIZE_STOPS,
   UI_ZOOM_DEFAULT,
   UI_ZOOM_DEFAULT_MODE,
+  UI_ZOOM_MAX,
+  UI_ZOOM_MIN,
   UI_ZOOM_MODE_AUTO,
   UI_ZOOM_MODE_MANUAL,
+  UI_ZOOM_STEP,
   getUiZoomState,
+  normalizeUiZoom,
   resetUiZoomToDefaults,
   setUiZoom,
   setUiZoomMode,
@@ -152,6 +156,8 @@ export const LINE_SPACINGS = [
   { value: 1.8, label: "Comfortable" },
 ];
 
+const INTERFACE_ZOOM_PAGE_STEP = UI_ZOOM_STEP * 5;
+
 export const SETTINGS_DEFAULTS = {
   language: "en-US",
   fontSize: 16,
@@ -207,6 +213,7 @@ const SEARCH_INDEX = [
       "zoom",
       "scale",
       "size",
+      "slider",
       "auto",
       "fit",
       "fit to window",
@@ -584,6 +591,34 @@ export default function Settings({
   const [interfaceZoomState, setInterfaceZoomState] =
     useState(getUiZoomState);
   const { percent: interfaceZoom, mode: interfaceMode } = interfaceZoomState;
+  const [interfaceDragZoom, setInterfaceDragZoom] = useState(null);
+  const interfaceDraggingRef = useRef(false);
+  const interfaceDragZoomRef = useRef(null);
+  const interfaceDragMovedRef = useRef(false);
+  const interfaceZoomRef = useRef(interfaceZoom);
+  interfaceZoomRef.current = interfaceZoom;
+  const interfaceDragCleanupRef = useRef(null);
+  const finishInterfaceDragRef = useRef(null);
+  if (!finishInterfaceDragRef.current) {
+    finishInterfaceDragRef.current = () => {
+      if (!interfaceDraggingRef.current) return;
+      interfaceDraggingRef.current = false;
+      const nextPercent = interfaceDragZoomRef.current;
+      const moved = interfaceDragMovedRef.current;
+      interfaceDragZoomRef.current = null;
+      interfaceDragMovedRef.current = false;
+      interfaceDragCleanupRef.current?.();
+      interfaceDragCleanupRef.current = null;
+      setInterfaceDragZoom(null);
+      if (
+        nextPercent !== null &&
+        (moved || nextPercent !== interfaceZoomRef.current)
+      ) {
+        setUiZoom(nextPercent);
+      }
+    };
+  }
+  const displayedInterfaceZoom = interfaceDragZoom ?? interfaceZoom;
 
   useEffect(() => {
     setInterfaceZoomState(getUiZoomState());
@@ -599,6 +634,14 @@ export default function Settings({
     if (!open) return;
     setInterfaceZoomState(getUiZoomState());
   }, [open]);
+
+  useEffect(() => {
+    return () => {
+      interfaceDragCleanupRef.current?.();
+      interfaceDragCleanupRef.current = null;
+      interfaceDraggingRef.current = false;
+    };
+  }, []);
 
   const interfaceZoomIsDefault =
     interfaceMode === UI_ZOOM_DEFAULT_MODE &&
@@ -681,6 +724,74 @@ export default function Settings({
 
   function handleInterfaceModeChange(nextMode) {
     void setUiZoomMode(nextMode);
+  }
+
+  function beginInterfaceZoomDrag() {
+    if (interfaceDraggingRef.current) return;
+    interfaceDraggingRef.current = true;
+    interfaceDragZoomRef.current = interfaceZoomRef.current;
+    interfaceDragMovedRef.current = false;
+    setInterfaceDragZoom(interfaceZoomRef.current);
+    const finish = finishInterfaceDragRef.current;
+    const events = [
+      "pointerup",
+      "pointercancel",
+      "mouseup",
+      "touchend",
+      "blur",
+    ];
+    for (const name of events) window.addEventListener(name, finish);
+    interfaceDragCleanupRef.current = () => {
+      for (const name of events) window.removeEventListener(name, finish);
+    };
+  }
+
+  function handleInterfaceZoomInput(event) {
+    const nextPercent = normalizeUiZoom(event.target.value);
+    if (interfaceDraggingRef.current) {
+      interfaceDragMovedRef.current = true;
+      interfaceDragZoomRef.current = nextPercent;
+      setInterfaceDragZoom(nextPercent);
+      return;
+    }
+    handleInterfaceZoomChange(nextPercent);
+  }
+
+  function handleInterfaceZoomKeyDown(event) {
+    let nextPercent;
+    switch (event.key) {
+      case "ArrowLeft":
+      case "ArrowDown":
+        nextPercent = displayedInterfaceZoom - UI_ZOOM_STEP;
+        break;
+      case "ArrowRight":
+      case "ArrowUp":
+        nextPercent = displayedInterfaceZoom + UI_ZOOM_STEP;
+        break;
+      case "PageDown":
+        nextPercent = displayedInterfaceZoom - INTERFACE_ZOOM_PAGE_STEP;
+        break;
+      case "PageUp":
+        nextPercent = displayedInterfaceZoom + INTERFACE_ZOOM_PAGE_STEP;
+        break;
+      case "Home":
+        nextPercent = UI_ZOOM_MIN;
+        break;
+      case "End":
+        nextPercent = UI_ZOOM_MAX;
+        break;
+      default:
+        return;
+    }
+    event.preventDefault();
+    const normalized = normalizeUiZoom(nextPercent);
+    if (interfaceDraggingRef.current) {
+      interfaceDragMovedRef.current = false;
+      interfaceDragZoomRef.current = normalized;
+      interfaceZoomRef.current = normalized;
+      setInterfaceDragZoom(normalized);
+    }
+    handleInterfaceZoomChange(normalized);
   }
 
   function handleResetAllDefaults() {
@@ -1334,37 +1445,60 @@ export default function Settings({
                           : "Uses the selected size. Shortcuts switch to Manual."}
                       </span>
                     </div>
-                    <div className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas">
-                      <span
-                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-all duration-200 ease-out"
-                        style={{
-                          width: `${100 / UI_INTERFACE_SIZE_PRESETS.length}%`,
-                          transform: `translateX(${Math.max(0, UI_INTERFACE_SIZE_PRESETS.indexOf(interfaceZoom)) * 100}%)`,
-                          opacity: UI_INTERFACE_SIZE_PRESETS.includes(interfaceZoom)
-                            ? 1
-                            : 0,
-                        }}
-                      />
-                      {UI_INTERFACE_SIZE_PRESETS.map((preset, i) => {
-                        const active = interfaceZoom === preset;
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => handleInterfaceZoomChange(preset)}
-                            aria-pressed={active}
-                            className={
-                              "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
-                              (i > 0 ? "border-l border-hairline " : "") +
-                              (active
-                                ? "text-ink"
-                                : "bg-transparent text-muted hover:text-ink")
-                            }
-                          >
-                            {preset}%
-                          </button>
-                        );
-                      })}
+                    <div className="lex-zoom-control mt-3 flex items-start gap-3">
+                      <div className="min-w-0 flex-1">
+                        <input
+                          type="range"
+                          min={UI_ZOOM_MIN}
+                          max={UI_ZOOM_MAX}
+                          step={UI_ZOOM_STEP}
+                          value={displayedInterfaceZoom}
+                          aria-label="Interface size"
+                          aria-valuetext={`${displayedInterfaceZoom}%`}
+                          onChange={handleInterfaceZoomInput}
+                          onPointerDown={beginInterfaceZoomDrag}
+                          onMouseDown={beginInterfaceZoomDrag}
+                          onKeyDown={handleInterfaceZoomKeyDown}
+                          onBlur={() => finishInterfaceDragRef.current?.()}
+                          className="lex-zoom-slider w-full"
+                          style={{
+                            "--lex-slider-fill-percent": `${((displayedInterfaceZoom - UI_ZOOM_MIN) / (UI_ZOOM_MAX - UI_ZOOM_MIN)) * 100}%`,
+                          }}
+                        />
+                        <div className="relative mt-1 h-4">
+                          {UI_INTERFACE_SIZE_STOPS.map((stop) => {
+                            const active = displayedInterfaceZoom === stop;
+                            const position =
+                              (stop - UI_ZOOM_MIN) /
+                              (UI_ZOOM_MAX - UI_ZOOM_MIN);
+                            return (
+                              <button
+                                key={stop}
+                                type="button"
+                                onClick={() => handleInterfaceZoomChange(stop)}
+                                aria-pressed={active}
+                                style={{
+                                  left: `calc(8px + (100% - 16px) * ${position})`,
+                                }}
+                                className={
+                                  "lex-zoom-stop absolute top-0 -translate-x-1/2 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[10px] leading-none tracking-wide transition-colors " +
+                                  (active
+                                    ? "bg-pale-blue text-ink"
+                                    : "text-muted hover:text-ink")
+                                }
+                              >
+                                {stop}%
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <output
+                        data-testid="interface-size-readout"
+                        className="h-5 w-12 shrink-0 text-right font-mono text-sm leading-5 text-ink"
+                      >
+                        {displayedInterfaceZoom}%
+                      </output>
                     </div>
                   </div>
 
