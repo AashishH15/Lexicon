@@ -813,9 +813,9 @@
       --lex-grain-opacity: 0;
       --lex-shadow-strength: 0;
       --lex-page-gutter: 0;
-      /* Keep the reading measure between 700px and 800px. The page wrapper
-         centers with margin: 0 auto. */
-      --lex-page-max-width: clamp(700px, 70ch, 800px);
+      /* Default Standard column width. The editor sets this variable from
+         the selected preset; auto margins center the page wrapper. */
+      --lex-page-max-width: 700px;
       --lex-font-body: "Geist Sans", -apple-system, BlinkMacSystemFont,
         "Segoe UI", Helvetica Neue, Arial, sans-serif;
       --lex-font-heading: "Newsreader", Georgia, serif;

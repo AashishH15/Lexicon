@@ -14,6 +14,7 @@ import { InlineMath, BlockMath } from "@tiptap/extension-mathematics";
 import tailwindConfig from "../../tailwind.config.js";
 import { TYPOGRAPHY_PRESETS } from "../typographyPresets.js";
 import { PAPER_TEXTURES } from "../paperTextures.js";
+import { EDITOR_WIDTHS } from "../editorWidths.js";
 import {
   READING_MODES,
   READING_MODE_DEFAULT,
@@ -31,9 +32,11 @@ import {
   typographyPresetKey,
   paperTextureKey,
   readingModeKey,
+  editorWidthKey,
   loadTypographyPreset,
   loadPaperTexture,
   loadReadingMode,
+  loadEditorWidth,
 } from "../appearanceSettings.js";
 
 const GENERICS = new Set(["serif", "sans-serif", "monospace"]);
@@ -425,6 +428,38 @@ describe("Reading modes catalog", () => {
   });
 });
 
+describe("Editor width catalog invariants", () => {
+  it("lists the four known widths in order with unique ids", () => {
+    expect(EDITOR_WIDTHS.map((width) => width.id)).toEqual([
+      "narrow",
+      "standard",
+      "wide",
+      "full",
+    ]);
+    const ids = EDITOR_WIDTHS.map((width) => width.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("carries non-empty labels and valid CSS max-width values", () => {
+    for (const width of EDITOR_WIDTHS) {
+      expect(typeof width.label).toBe("string");
+      expect(width.label.length).toBeGreaterThan(0);
+      expect(typeof width.maxWidth).toBe("string");
+      expect(width.maxWidth).toMatch(/^(none|\d+px)$/);
+    }
+    expect(
+      Object.fromEntries(
+        EDITOR_WIDTHS.map((width) => [width.id, width.maxWidth]),
+      ),
+    ).toEqual({
+      narrow: "600px",
+      standard: "700px",
+      wide: "960px",
+      full: "none",
+    });
+  });
+});
+
 describe("Appearance settings persistence & fallbacks", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -436,23 +471,46 @@ describe("Appearance settings persistence & fallbacks", () => {
     expect(SETTINGS_DEFAULTS.readingMode).toBe("off");
   });
 
+  it("SETTINGS_DEFAULTS defaults editor width to standard", () => {
+    expect(SETTINGS_DEFAULTS.editorWidth).toBe("standard");
+  });
+
   it("round-trips valid ids through the storage keys", () => {
     localStorage.setItem(typographyPresetKey, "editorial");
     localStorage.setItem(paperTextureKey, "linen");
     localStorage.setItem(readingModeKey, "bionic");
+    localStorage.setItem(editorWidthKey, "wide");
     expect(loadTypographyPreset()).toBe("editorial");
     expect(loadPaperTexture()).toBe("linen");
     expect(loadReadingMode()).toBe("bionic");
+    expect(loadEditorWidth()).toBe("wide");
+  });
+
+  it("round-trips every valid editor width id", () => {
+    for (const { id } of EDITOR_WIDTHS) {
+      localStorage.setItem(editorWidthKey, id);
+      expect(loadEditorWidth()).toBe(id);
+    }
   });
 
   it("falls back to the default when the stored value is unknown or corrupt", () => {
-    for (const bad of ["bogus", "123", "{}", "null", "[object Object]"]) {
+    for (const bad of [
+      "bogus",
+      "123",
+      "{}",
+      "null",
+      "[object Object]",
+      "700px",
+      "fullwidth",
+    ]) {
       localStorage.setItem(typographyPresetKey, bad);
       localStorage.setItem(paperTextureKey, bad);
       localStorage.setItem(readingModeKey, bad);
+      localStorage.setItem(editorWidthKey, bad);
       expect(loadTypographyPreset()).toBe("current");
       expect(loadPaperTexture()).toBe("plain-white");
       expect(loadReadingMode()).toBe("off");
+      expect(loadEditorWidth()).toBe("standard");
     }
   });
 
@@ -460,12 +518,14 @@ describe("Appearance settings persistence & fallbacks", () => {
     expect(loadTypographyPreset()).toBe("current");
     expect(loadPaperTexture()).toBe("plain-white");
     expect(loadReadingMode()).toBe("off");
+    expect(loadEditorWidth()).toBe("standard");
   });
 
-  it("reset defaults restores the three keys and leaves unrelated keys alone", () => {
+  it("reset defaults restores the appearance keys and leaves unrelated keys alone", () => {
     localStorage.setItem(typographyPresetKey, "mono");
     localStorage.setItem(paperTextureKey, "dark-slate");
     localStorage.setItem(readingModeKey, "open-dyslexic");
+    localStorage.setItem(editorWidthKey, "wide");
     localStorage.setItem("lexicon:language", "en-GB");
     localStorage.setItem("lexicon:user_dictionary", '["lexicon"]');
 
@@ -473,10 +533,12 @@ describe("Appearance settings persistence & fallbacks", () => {
     localStorage.removeItem(typographyPresetKey);
     localStorage.removeItem(paperTextureKey);
     localStorage.removeItem(readingModeKey);
+    localStorage.removeItem(editorWidthKey);
 
     expect(loadTypographyPreset()).toBe("current");
     expect(loadPaperTexture()).toBe("plain-white");
     expect(loadReadingMode()).toBe("off");
+    expect(loadEditorWidth()).toBe("standard");
     expect(localStorage.getItem("lexicon:language")).toBe("en-GB");
     expect(localStorage.getItem("lexicon:user_dictionary")).toBe('["lexicon"]');
   });

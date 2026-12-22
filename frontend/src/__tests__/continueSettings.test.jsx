@@ -26,6 +26,8 @@ function makeProps(overrides = {}) {
     onBetaOptInChange: noop,
     docxAuthor: "Lex",
     onDocxAuthorChange: noop,
+    editorWidth: "standard",
+    onEditorWidthChange: noop,
     typographyPreset: "default",
     onTypographyPresetChange: noop,
     paperTexture: "plain-white",

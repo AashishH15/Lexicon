@@ -55,6 +55,7 @@ import {
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
+import { EDITOR_WIDTHS } from "./editorWidths.js";
 import {
   UI_INTERFACE_SIZE_STOPS,
   UI_ZOOM_DEFAULT,
@@ -163,6 +164,7 @@ export const SETTINGS_DEFAULTS = {
   fontSize: 16,
   focusMode: false,
   lineSpacing: 1.6,
+  editorWidth: "standard",
   proseScanEnabled: false,
   betaOptIn: false,
   typographyPreset: "current",
@@ -236,6 +238,22 @@ const SEARCH_INDEX = [
     tab: "appearance",
     settingKey: "line-spacing",
     keywords: ["line spacing", "spacing", "comfortable"],
+  },
+  {
+    label: "Editor Width",
+    tab: "appearance",
+    settingKey: "editor-width",
+    keywords: [
+      "editor width",
+      "page width",
+      "line length",
+      "width",
+      "narrow",
+      "standard",
+      "wide",
+      "full",
+      "measure",
+    ],
   },
   {
     label: "Prose Scan",
@@ -522,6 +540,8 @@ export default function Settings({
   onFontSizeChange,
   lineSpacing,
   onLineSpacingChange,
+  editorWidth = SETTINGS_DEFAULTS.editorWidth,
+  onEditorWidthChange,
   focusMode,
   onFocusModeChange,
   proseScanEnabled,
@@ -648,11 +668,20 @@ export default function Settings({
     (interfaceMode === UI_ZOOM_MODE_AUTO ||
       interfaceZoom === UI_ZOOM_DEFAULT);
 
+  const activeEditorWidth =
+    EDITOR_WIDTHS.find((option) => option.id === editorWidth) ??
+    EDITOR_WIDTHS.find(
+      (option) => option.id === SETTINGS_DEFAULTS.editorWidth,
+    ) ??
+    EDITOR_WIDTHS[0];
+  const activeEditorWidthIndex = EDITOR_WIDTHS.indexOf(activeEditorWidth);
+
   const isDefault =
     language === SETTINGS_DEFAULTS.language &&
     fontSize === SETTINGS_DEFAULTS.fontSize &&
     focusMode === SETTINGS_DEFAULTS.focusMode &&
     lineSpacing === SETTINGS_DEFAULTS.lineSpacing &&
+    activeEditorWidth.id === SETTINGS_DEFAULTS.editorWidth &&
     proseScanEnabled === SETTINGS_DEFAULTS.proseScanEnabled &&
     continueLength === "auto" &&
     continueAuto === false &&
@@ -1573,6 +1602,53 @@ export default function Settings({
                           {option.label}
                         </button>
                       ))}
+                    </div>
+                  </div>
+
+                  <div
+                    data-setting-key="editor-width"
+                    className={getHighlightClass("editor-width")}
+                  >
+                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                      Editor Width
+                    </p>
+                    <p className="mt-1 font-sans text-xs text-muted">
+                      Sets the editor column width on screen. Print, PDF, and
+                      DOCX exports keep their own layout.
+                    </p>
+                    <div
+                      role="group"
+                      aria-label="Editor width"
+                      className="relative isolate mt-3 flex overflow-hidden rounded border border-hairline bg-canvas"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-pale-blue transition-transform duration-200 ease-out"
+                        style={{
+                          width: `${100 / EDITOR_WIDTHS.length}%`,
+                          transform: `translateX(${activeEditorWidthIndex * 100}%)`,
+                        }}
+                      />
+                      {EDITOR_WIDTHS.map((option, i) => {
+                        const active = activeEditorWidth.id === option.id;
+                        return (
+                          <button
+                            key={option.id}
+                            type="button"
+                            onClick={() => onEditorWidthChange?.(option.id)}
+                            aria-pressed={active}
+                            className={
+                              "relative z-10 flex flex-1 items-center justify-center py-2 font-mono text-xs uppercase leading-none tracking-widest transition-colors " +
+                              (i > 0 ? "border-l border-hairline " : "") +
+                              (active
+                                ? "text-ink"
+                                : "bg-transparent text-muted hover:text-ink")
+                            }
+                          >
+                            {option.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
 

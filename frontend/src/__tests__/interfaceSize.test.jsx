@@ -97,6 +97,8 @@ function settingsProps(overrides = {}) {
     onBetaOptInChange: noop,
     docxAuthor: "",
     onDocxAuthorChange: noop,
+    editorWidth: SETTINGS_DEFAULTS.editorWidth,
+    onEditorWidthChange: noop,
     typographyPreset: SETTINGS_DEFAULTS.typographyPreset,
     onTypographyPresetChange: noop,
     paperTexture: SETTINGS_DEFAULTS.paperTexture,
@@ -616,6 +618,7 @@ describe("Settings Appearance font and line spacing controls", () => {
       "interface-size",
       "font-size",
       "line-spacing",
+      "editor-width",
       "typography-preset",
       "paper-texture",
       "reading-mode",
@@ -662,5 +665,144 @@ describe("Settings Appearance font and line spacing controls", () => {
     const fontSize = container.querySelector('[data-setting-key="font-size"]');
     expect(fontSize).not.toBeNull();
     expect(fontSize.className).not.toContain("ring-2");
+  });
+});
+
+function editorWidthSection() {
+  const section = container.querySelector('[data-setting-key="editor-width"]');
+  expect(section).not.toBeNull();
+  return section;
+}
+
+function editorWidthButtons() {
+  return Array.from(editorWidthSection().querySelectorAll("button"));
+}
+
+function editorWidthHighlight() {
+  const highlight = editorWidthSection().querySelector('[aria-hidden="true"]');
+  expect(highlight).not.toBeNull();
+  return highlight;
+}
+
+describe("Settings Appearance editor width control", () => {
+  it("renders Narrow, Standard, Wide, and Full with screen-only helper text", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+    await clickTab("Appearance");
+
+    const buttons = editorWidthButtons();
+    expect(buttons.map((button) => button.textContent.trim())).toEqual([
+      "Narrow",
+      "Standard",
+      "Wide",
+      "Full",
+    ]);
+    expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+      "false",
+      "false",
+    ]);
+    const copy = editorWidthSection().textContent;
+    expect(copy).toMatch(/on screen/i);
+    expect(copy).toMatch(/print/i);
+    expect(copy).toContain("PDF");
+    expect(copy).toContain("DOCX");
+  });
+
+  it("calls onEditorWidthChange with each preset id", async () => {
+    const onEditorWidthChange = vi.fn();
+    await act(async () => {
+      root.render(
+        <Settings {...settingsProps({ onEditorWidthChange })} />,
+      );
+    });
+    await clickTab("Appearance");
+
+    for (const label of ["Narrow", "Standard", "Wide", "Full"]) {
+      const button = editorWidthButtons().find(
+        (item) => item.textContent.trim() === label,
+      );
+      expect(button).toBeTruthy();
+      await act(async () => {
+        button.click();
+      });
+    }
+    expect(onEditorWidthChange.mock.calls.map(([id]) => id)).toEqual([
+      "narrow",
+      "standard",
+      "wide",
+      "full",
+    ]);
+  });
+
+  it("moves the highlight for a valid prop and falls back to Standard for an invalid value", async () => {
+    await act(async () => {
+      root.render(
+        <Settings {...settingsProps({ editorWidth: "wide" })} />,
+      );
+    });
+    await clickTab("Appearance");
+    expect(
+      editorWidthButtons().map((button) => button.getAttribute("aria-pressed")),
+    ).toEqual(["false", "false", "true", "false"]);
+    expect(editorWidthHighlight().style.transform).toBe("translateX(200%)");
+    expect(resetButton().disabled).toBe(false);
+
+    await act(async () => {
+      root.render(
+        <Settings {...settingsProps({ editorWidth: "bogus" })} />,
+      );
+    });
+    expect(
+      editorWidthButtons().map((button) => button.getAttribute("aria-pressed")),
+    ).toEqual(["false", "true", "false", "false"]);
+    expect(editorWidthHighlight().style.transform).toBe("translateX(100%)");
+    expect(resetButton().disabled).toBe(true);
+  });
+
+  it("enables Reset to Default when editor width differs and calls the reset handler", async () => {
+    const onResetDefaults = vi.fn();
+    await act(async () => {
+      root.render(<Settings {...settingsProps({ onResetDefaults })} />);
+    });
+    await clickTab("Appearance");
+    expect(resetButton().disabled).toBe(true);
+
+    await act(async () => {
+      root.render(
+        <Settings
+          {...settingsProps({ editorWidth: "wide", onResetDefaults })}
+        />,
+      );
+    });
+    expect(resetButton().disabled).toBe(false);
+    await act(async () => {
+      resetButton().click();
+    });
+    expect(onResetDefaults).toHaveBeenCalledTimes(1);
+  });
+
+  it("jumps to Appearance and highlights Editor Width from Settings search", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps()} />);
+    });
+
+    for (const query of ["editor width", "line length"]) {
+      await searchFor(query);
+      await selectSearchResult("Editor Width");
+
+      expect(container.querySelector("h2").textContent.trim()).toBe(
+        "Appearance",
+      );
+      const control = editorWidthSection();
+      expect(control.className).toContain("ring-2");
+      expect(control.className).toContain("bg-[rgba(31,108,159,0.22)]");
+      const lineSpacing = container.querySelector(
+        '[data-setting-key="line-spacing"]',
+      );
+      expect(lineSpacing.className).not.toContain("ring-2");
+    }
   });
 });
