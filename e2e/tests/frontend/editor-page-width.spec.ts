@@ -61,7 +61,6 @@ async function pageMetrics(page: Page) {
     return {
       editorWidth: surround.dataset.editorWidth ?? null,
       pageMaxWidth: getComputedStyle(pageEl).maxWidth,
-      surroundOuterWidth: s.width,
       surroundWidth: surround.clientWidth,
       pageWidth: p.width,
       leftGap: p.left - contentLeft,
