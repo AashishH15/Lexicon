@@ -27,6 +27,18 @@ test("settings controls are not blocked by backend connection state", () => {
   assert.ok(source.includes("const controlsReady = settingsLoaded;"));
 });
 
+test("Firefox popup shows a pairing code form", () => {
+  const html = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "shared", "popup.html"),
+    "utf-8",
+  );
+  assert.ok(html.includes('id="pairing-section"'));
+  assert.ok(html.includes('id="pairing-code"'));
+  assert.ok(html.includes('id="pairing-button"'));
+  assert.ok(source.includes("moz-extension://"));
+  assert.ok(source.includes("lexicon:pair"));
+});
+
 test("popup.js imported modules provide all requested named exports", async () => {
   const sharedDir = join(dirname(fileURLToPath(import.meta.url)), "..", "shared");
   const importRegex = /import\s*\{([^}]+)\}\s*from\s*["'](\.[^"']+)["']/g;

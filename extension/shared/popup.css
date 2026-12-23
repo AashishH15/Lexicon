@@ -145,6 +145,69 @@ h1 {
   font-size: 11px;
 }
 
+.pairing {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e5e4e0;
+  border-radius: 6px;
+  background: #ffffff;
+}
+
+.pairing[hidden] {
+  display: none;
+}
+
+.pairing h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pairing-help {
+  margin: 4px 0 8px;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.pairing-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pairing-row input {
+  min-width: 0;
+  flex: 1;
+  padding: 6px 8px;
+  border: 1px solid #d8d7d3;
+  border-radius: 5px;
+  background: #f7f6f3;
+  color: #111111;
+  font: inherit;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.pairing-row input:focus {
+  outline: 2px solid #1f6c9f;
+  outline-offset: 1px;
+}
+
+.pairing-row button {
+  flex: none;
+  padding: 6px 10px;
+}
+
+.pairing-status {
+  min-height: 15px;
+  margin: 5px 0 0;
+  color: #5f5e5b;
+  font-size: 11px;
+}
+
+.pairing-status.error {
+  color: #9f2f2d;
+}
+
 .dictionary {
   margin-bottom: 10px;
   padding: 8px 10px;

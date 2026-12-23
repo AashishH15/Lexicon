@@ -11,6 +11,7 @@ const frameResponses = new Map([
 ]);
 const sentMessages = [];
 let storedSettings = {};
+let storedPairingToken = null;
 let messageHandler;
 
 globalThis.browser = {
@@ -30,12 +31,21 @@ globalThis.browser = {
   storage: {
     local: {
       async get(key) {
+        if (key === "lexiconPairedToken") {
+          return { lexiconPairedToken: storedPairingToken };
+        }
         return key
           ? { [key]: storedSettings }
-          : { lexiconSettings: storedSettings };
+          : { lexiconSettings: storedSettings, lexiconPairedToken: storedPairingToken };
       },
       async set(value) {
         if (value?.lexiconSettings) storedSettings = value.lexiconSettings;
+        if ("lexiconPairedToken" in (value || {})) {
+          storedPairingToken = value.lexiconPairedToken;
+        }
+      },
+      async remove(key) {
+        if (key === "lexiconPairedToken") storedPairingToken = null;
       },
     },
   },
@@ -1072,6 +1082,76 @@ test("set-paused running concurrently with sync-dictionary still syncs and keeps
   } finally {
     globalThis.browser.storage.local.get = previousGet;
     globalThis.browser.storage.local.set = previousSet;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("pairing messages exchange a code and store the paired token", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousToken = storedPairingToken;
+  const calls = [];
+  const response = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    async json() {
+      return body;
+    },
+  });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    calls.push({ path, options });
+    if (path === "/extension/ping") {
+      return response({ ok: true, app: "lexicon" });
+    }
+    if (path === "/auth/handshake") {
+      return response({ error: "forbidden" }, false, 403);
+    }
+    if (path === "/auth/pair") {
+      const body = JSON.parse(options.body);
+      if (body.code !== "ABCD-EFGH") {
+        return response({ error: "invalid_pairing_code" }, false, 403);
+      }
+      return response({ ok: true, token: "paired-token-bg" });
+    }
+    throw new Error(`unexpected request: ${url}`);
+  };
+  try {
+    storedPairingToken = null;
+    const api = await import("../shared/api.js");
+    api.setAuthToken(null);
+
+    const initialStatus = await messageHandler(
+      { type: "lexicon:get-pairing-status" },
+      {},
+    );
+    assert.deepEqual(initialStatus, { ok: true, paired: false });
+
+    const invalid = await messageHandler(
+      { type: "lexicon:pair", code: "AAAA-AAAA" },
+      {},
+    );
+    assert.equal(invalid.ok, false);
+    assert.match(invalid.error, /Invalid or expired pairing code/);
+    assert.equal(storedPairingToken, null);
+
+    const paired = await messageHandler(
+      { type: "lexicon:pair", code: "ABCD-EFGH" },
+      {},
+    );
+    assert.deepEqual(paired, { ok: true, paired: true });
+    assert.equal(storedPairingToken, "paired-token-bg");
+    assert.equal(api.getAuthToken(), "paired-token-bg");
+    assert.ok(calls.some((call) => call.path === "/auth/pair"));
+
+    const status = await messageHandler(
+      { type: "lexicon:get-pairing-status" },
+      {},
+    );
+    assert.deepEqual(status, { ok: true, paired: true });
+  } finally {
+    storedPairingToken = previousToken;
+    const api = await import("../shared/api.js");
+    api.setAuthToken(null);
     globalThis.fetch = previousFetch;
   }
 });

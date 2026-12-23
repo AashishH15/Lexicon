@@ -548,6 +548,49 @@ export async function cleanupLegacyModel(modelKey = "2b") {
   return cleaned;
 }
 
+export async function getExtensionPairingStatus() {
+  const response = await request("/extension/pairing");
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Extension pairing status failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
+export async function createExtensionPairingCode() {
+  const response = await request("/extension/pairing-code", {
+    method: "POST",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Pairing code creation failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
+export async function revokeExtensionPairing() {
+  const response = await request("/extension/pairing", {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Extension pairing revoke failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
 // Open a URL in the default OS browser (Tauri) or a new tab (web fallback).
 export async function openExternalUrl(url) {
   if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {

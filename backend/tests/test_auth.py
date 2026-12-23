@@ -3,6 +3,8 @@
 These tests verify bearer token generation, validation, and endpoint security.
 """
 
+import hashlib
+import json
 import os
 import re
 import subprocess
@@ -23,6 +25,26 @@ import main  # noqa: E402
 from main import app  # noqa: E402
 
 CHROME_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg"
+FIREFOX_EXTENSION_ORIGIN = "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade"
+
+
+def desktop_headers():
+    """Return the bearer header for the active desktop token."""
+    return {"Authorization": f"Bearer {app.state.auth_token}"}
+
+
+def create_pairing_code(client):
+    """Ask the desktop API for a new one-time pairing code."""
+    response = client.post("/extension/pairing-code", headers=desktop_headers())
+    assert response.status_code == 200, response.text
+    return response.json()["code"]
+
+
+def wrong_pairing_code(code):
+    """Return a valid shape code that differs from the real code."""
+    raw = auth.normalize_pairing_code(code)
+    first = "A" if raw[0] != "A" else "B"
+    return f"{first}{raw[1:4]}-{raw[4:]}"
 
 
 @pytest.fixture
@@ -90,16 +112,20 @@ def test_auth_token_file_lifecycle(tmp_path):
 def test_importing_main_does_not_create_auth_token(tmp_path):
     """Module import must not create a token. Lifespan startup creates it."""
     token_path = tmp_path / "auth_token"
+    pairing_path = tmp_path / "extension_pairing.json"
     script = (
         "import sys\n"
         "from pathlib import Path\n"
         f"sys.path.insert(0, {str(BACKEND_DIR)!r})\n"
         "import auth\n"
         f"auth.get_auth_token_path = lambda: Path({str(token_path)!r})\n"
+        f"auth.get_extension_pairing_path = lambda: Path({str(pairing_path)!r})\n"
         "import main\n"
         f"assert not Path({str(token_path)!r}).exists()\n"
+        f"assert not Path({str(pairing_path)!r}).exists()\n"
         "assert not getattr(main.app.state, 'auth_token', None)\n"
         "assert not getattr(main.app.state, 'extension_auth_token', None)\n"
+        "assert not getattr(main.app.state, 'paired_extension_token_hash', None)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -163,7 +189,11 @@ def test_lifespan_creates_token_once_for_requests():
 def test_requests_without_lifespan_do_not_create_token():
     """A request must not replace the missing lifespan tokens."""
     saved = {}
-    for attr in ("auth_token", "extension_auth_token"):
+    for attr in (
+        "auth_token",
+        "extension_auth_token",
+        "paired_extension_token_hash",
+    ):
         if hasattr(app.state, attr):
             saved[attr] = getattr(app.state, attr)
             delattr(app.state, attr)
@@ -183,7 +213,11 @@ def test_requests_without_lifespan_do_not_create_token():
         assert protected.status_code == 401
         assert not auth.get_auth_token_path().exists()
     finally:
-        for attr in ("auth_token", "extension_auth_token"):
+        for attr in (
+            "auth_token",
+            "extension_auth_token",
+            "paired_extension_token_hash",
+        ):
             if attr in saved:
                 setattr(app.state, attr, saved[attr])
             elif hasattr(app.state, attr):
@@ -497,10 +531,11 @@ def test_handshake_rejects_disallowed_origin(client):
         "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "moz-extension://not-a-valid-uuid",
         "moz-extension://zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz",
+        "moz-extension://00000000-0000-0000-0000-000000000000",
     ],
 )
 def test_handshake_rejects_untrusted_or_missing_origins(client, origin):
-    """Handshake must reject missing origins and unpinned or malformed extensions."""
+    """Handshake rejects missing origins and all Firefox moz-extension origins."""
     headers = {} if origin is None else {"Origin": origin}
     response = client.post("/auth/handshake", headers=headers)
     assert response.status_code == 403
@@ -629,17 +664,255 @@ def test_handshake_accepts_pinned_chrome_extension(client):
     assert data["token"] != app.state.auth_token
 
 
-def test_handshake_accepts_valid_firefox_extension(client):
-    """Handshake must accept valid moz-extension UUID origins."""
-    origin = "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade"
-    response = client.post("/auth/handshake", headers={"Origin": origin})
-    assert response.status_code == 200
-    data = response.json()
+def test_handshake_rejects_random_firefox_uuid_origin(client):
+    """A random moz-extension UUID must not get a token from the handshake."""
+    response = client.post(
+        "/auth/handshake", headers={"Origin": FIREFOX_EXTENSION_ORIGIN}
+    )
+    assert response.status_code == 403
+    assert response.json()["error"] == "forbidden"
+    assert "token" not in response.json()
+
+
+def test_pairing_code_exchange_is_one_time_and_persists_only_hash(client):
+    """A valid code pairs once and the app data stores only the token hash."""
+    origin = FIREFOX_EXTENSION_ORIGIN
+    code = create_pairing_code(client)
+    assert re.fullmatch(r"[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}", code)
+
+    paired = client.post(
+        "/auth/pair",
+        headers={"Origin": origin},
+        json={"code": code.lower()},
+    )
+    assert paired.status_code == 200, paired.text
+    data = paired.json()
     assert data["ok"] is True
-    assert isinstance(data["token"], str)
-    assert len(data["token"]) == 64
-    assert data["token"] == app.state.extension_auth_token
-    assert data["token"] != app.state.auth_token
+    assert re.fullmatch(r"[0-9a-f]{64}", data["token"])
+    token = data["token"]
+    assert token != app.state.auth_token
+    assert token != app.state.extension_auth_token
+    assert paired.headers.get("access-control-allow-origin") == origin
+
+    pairing_path = auth.get_extension_pairing_path()
+    stored = pairing_path.read_text(encoding="utf-8")
+    assert token not in stored
+    assert hashlib.sha256(token.encode("utf-8")).hexdigest() in stored
+
+    accepted = client.get(
+        "/dictionary",
+        headers={"Authorization": f"Bearer {token}", "Origin": origin},
+    )
+    assert accepted.status_code == 200
+    denied = client.get(
+        "/ai/preference",
+        headers={"Authorization": f"Bearer {token}", "Origin": origin},
+    )
+    assert denied.status_code == 403
+
+    reused = client.post(
+        "/auth/pair",
+        headers={"Origin": origin},
+        json={"code": code},
+    )
+    assert reused.status_code == 403
+    assert reused.json()["error"] == "invalid_pairing_code"
+    assert "token" not in reused.json()
+
+
+def test_pairing_code_expires_and_can_be_rotated(client, monkeypatch):
+    """An expired code must fail, and a new desktop code must work."""
+    now = [1000.0]
+    monkeypatch.setattr(main, "_pairing_now", lambda: now[0])
+    expired_code = create_pairing_code(client)
+    now[0] += main.PAIRING_CODE_TTL_SECONDS + 1
+
+    expired = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": expired_code},
+    )
+    assert expired.status_code == 403
+    assert expired.json()["error"] == "invalid_pairing_code"
+    assert "token" not in expired.json()
+
+    fresh_code = create_pairing_code(client)
+    paired = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": fresh_code},
+    )
+    assert paired.status_code == 200
+    assert paired.json()["ok"] is True
+
+
+def test_pairing_file_rejects_damaged_data():
+    """A damaged pairing file and a malformed hash must fail closed."""
+    path = auth.get_extension_pairing_path()
+    token = auth.generate_extension_token()
+    digest = auth.hash_token(token)
+    path.write_text(
+        json.dumps({"version": 1, "token_hash": digest}), encoding="utf-8"
+    )
+    assert auth.load_paired_extension_token_hash() == digest
+    assert auth.validate_token_hash(token, digest) is True
+    assert auth.validate_token_hash(token, "not-a-hash") is False
+
+    for damaged in (
+        "{bad json",
+        json.dumps({"version": 2, "token_hash": digest}),
+        json.dumps({"version": 1, "token_hash": "x"}),
+        json.dumps(["not", "an", "object"]),
+    ):
+        path.write_text(damaged, encoding="utf-8")
+        assert auth.load_paired_extension_token_hash() is None
+
+
+def test_new_pairing_code_replaces_previous_code(client, monkeypatch):
+    """Generating a new code must invalidate the previous active code."""
+    codes = iter(("AAAA-BBBB", "CCCC-DDDD"))
+    monkeypatch.setattr(auth, "generate_pairing_code", lambda: next(codes))
+    first = create_pairing_code(client)
+    second = create_pairing_code(client)
+    assert first != second
+    old = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": first},
+    )
+    assert old.status_code == 403
+    assert "token" not in old.json()
+    paired = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": second},
+    )
+    assert paired.status_code == 200
+
+
+def test_pairing_endpoints_require_desktop_token_and_firefox_origin(
+    client, extension_headers
+):
+    """Only the desktop token manages pairing. Only Firefox origins can pair."""
+    initial = client.get("/extension/pairing", headers=desktop_headers())
+    assert initial.status_code == 200
+    assert initial.json() == {"ok": True, "paired": False}
+    assert client.post("/extension/pairing-code").status_code == 401
+    assert (
+        client.post(
+            "/extension/pairing-code", headers=extension_headers
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get("/extension/pairing", headers=extension_headers).status_code
+        == 403
+    )
+    assert (
+        client.delete("/extension/pairing", headers=extension_headers).status_code
+        == 403
+    )
+    code = create_pairing_code(client)
+    disallowed_origins = (
+        None,
+        "https://evil.example",
+        CHROME_EXTENSION_ORIGIN,
+        "moz-extension://not-a-valid-uuid",
+    )
+    for origin in disallowed_origins:
+        headers = {} if origin is None else {"Origin": origin}
+        response = client.post("/auth/pair", headers=headers, json={"code": code})
+        assert response.status_code == 403
+        assert "token" not in response.json()
+    wrong = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": wrong_pairing_code(code)},
+    )
+    assert wrong.status_code == 403
+    assert "token" not in wrong.json()
+    still_valid = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": code},
+    )
+    assert still_valid.status_code == 200
+
+
+def test_pairing_code_locks_after_failed_attempts(client):
+    """A code must become invalid after the allowed failed attempts."""
+    code = create_pairing_code(client)
+    wrong = wrong_pairing_code(code)
+    for _ in range(main.PAIRING_CODE_MAX_FAILURES):
+        response = client.post(
+            "/auth/pair",
+            headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+            json={"code": wrong},
+        )
+        assert response.status_code == 403
+    valid = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": code},
+    )
+    assert valid.status_code == 403
+    assert valid.json()["error"] == "invalid_pairing_code"
+    assert "token" not in valid.json()
+
+    fresh_code = create_pairing_code(client)
+    fresh = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": fresh_code},
+    )
+    assert fresh.status_code == 200
+
+
+def test_paired_token_survives_restart_and_revocation_returns_401():
+    """A paired token survives a daemon restart and revocation revokes it at once."""
+    with TestClient(app) as first:
+        code = create_pairing_code(first)
+        paired = first.post(
+            "/auth/pair",
+            headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+            json={"code": code},
+        )
+        assert paired.status_code == 200
+        token = paired.json()["token"]
+        accepted = first.get(
+            "/dictionary",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert accepted.status_code == 200
+
+    with TestClient(app) as second:
+        assert auth.get_extension_pairing_path().is_file()
+        persisted = second.get(
+            "/dictionary",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Origin": FIREFOX_EXTENSION_ORIGIN,
+            },
+        )
+        assert persisted.status_code == 200
+        status = second.get("/extension/pairing", headers=desktop_headers())
+        assert status.status_code == 200
+        assert status.json()["paired"] is True
+
+        revoked = second.delete("/extension/pairing", headers=desktop_headers())
+        assert revoked.status_code == 200
+        assert revoked.json() == {"ok": True, "paired": False}
+        assert not auth.get_extension_pairing_path().exists()
+        rejected = second.get(
+            "/dictionary",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Origin": FIREFOX_EXTENSION_ORIGIN,
+            },
+        )
+        assert rejected.status_code == 401
+        status = second.get("/extension/pairing", headers=desktop_headers())
+        assert status.json()["paired"] is False
 
 
 def test_authenticated_request_succeeds_with_handshake_token(client):
@@ -833,12 +1106,14 @@ def test_packaged_unauthorized_response_omits_cors_for_local_dev_origins(
 def test_dev_flag_mode_allows_local_vite_cors_and_handshake(tmp_path):
     """Dev-flag mode must allow local Vite CORS and handshake requests."""
     token_path = tmp_path / "auth_token"
+    pairing_path = tmp_path / "extension_pairing.json"
     script = (
         "import sys\n"
         "from pathlib import Path\n"
         f"sys.path.insert(0, {str(BACKEND_DIR)!r})\n"
         "import auth\n"
         f"auth.get_auth_token_path = lambda: Path({str(token_path)!r})\n"
+        f"auth.get_extension_pairing_path = lambda: Path({str(pairing_path)!r})\n"
         "from fastapi.testclient import TestClient\n"
         "from main import app\n"
         "with TestClient(app) as client:\n"

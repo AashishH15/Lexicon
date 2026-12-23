@@ -9,6 +9,8 @@ import {
   getDictionary,
   getAiStatus,
   getAiStatusLite,
+  hasPairedExtensionToken,
+  pairExtension,
   removeDictionaryWord,
   transformText,
 } from "./api.js";
@@ -552,6 +554,36 @@ function updateSettingsQueued(msg, sender, buildNextSettings, siteOverride) {
 }
 
 browser.runtime.onMessage.addListener((msg, sender) => {
+  if (msg?.type === "lexicon:pair") {
+    return (async () => {
+      if (typeof msg.code !== "string" || !msg.code.trim()) {
+        return { ok: false, error: "Enter a pairing code." };
+      }
+      await discoverBackend();
+      if (!getBackendBaseUrl()) {
+        return { ok: false, error: "backend_unreachable" };
+      }
+      try {
+        await pairExtension(msg.code);
+        return { ok: true, paired: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error?.message || "pairing-failed",
+        };
+      }
+    })();
+  }
+
+  if (msg?.type === "lexicon:get-pairing-status") {
+    return hasPairedExtensionToken()
+      .then((paired) => ({ ok: true, paired }))
+      .catch((error) => ({
+        ok: false,
+        error: error?.message || "pairing-status-failed",
+      }));
+  }
+
   if (msg?.type === "lexicon:get-ai-status") {
     return (async () => {
       await discoverBackend();

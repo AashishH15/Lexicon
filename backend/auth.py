@@ -1,15 +1,20 @@
 """Authentication module for the Lexicon loopback daemon.
 
-This module manages ephemeral bearer tokens and token validation.
+This module manages bearer tokens, extension pairing, and token validation.
 All comments and docstrings in this file follow ASD-STE100 rules.
 """
 
+import hashlib
 import hmac
+import json
 import os
 import secrets
 from pathlib import Path
 
 TOKEN_BYTE_LENGTH = 32
+PAIRING_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+PAIRING_CODE_LENGTH = 8
+PAIRING_CODE_TTL_SECONDS = 300
 
 
 def generate_token() -> str:
@@ -21,10 +26,11 @@ def generate_token() -> str:
 
 
 def generate_extension_token() -> str:
-    """Generate a random token for a browser extension session.
+    """Generate a random token for a browser extension.
 
-    The function uses the same 32-byte cryptographic source as the desktop
-    token. The daemon keeps this token in memory only.
+    The function uses the same 32-byte source as the desktop token. The
+    daemon keeps the Chrome session token in memory only. Firefox pairing
+    stores only the token hash in app data.
     """
     return generate_token()
 
@@ -47,6 +53,131 @@ def get_auth_token_path() -> Path:
     if runtime_dir:
         return Path(runtime_dir) / "lexicon" / "auth_token"
     return Path.home() / ".local" / "share" / "lexicon" / "auth_token"
+
+
+def get_extension_pairing_path() -> Path:
+    """Resolve the persisted extension pairing file in app data.
+
+    The file survives a daemon restart. It holds only a token hash.
+    """
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.environ.get("LOCALAPPDATA")
+        if base:
+            return Path(base) / "Lexicon" / "extension_pairing.json"
+        return Path.home() / ".lexicon" / "extension_pairing.json"
+
+    if os.uname().sysname == "Darwin":
+        return (
+            Path.home()
+            / "Library"
+            / "Application Support"
+            / "Lexicon"
+            / "extension_pairing.json"
+        )
+
+    data_dir = os.environ.get("XDG_DATA_HOME")
+    if data_dir:
+        return Path(data_dir) / "Lexicon" / "extension_pairing.json"
+    return Path.home() / ".local" / "share" / "Lexicon" / "extension_pairing.json"
+
+
+def generate_pairing_code() -> str:
+    """Generate a short one-time pairing code.
+
+    The code uses an unambiguous alphabet and is grouped for entry.
+    """
+    raw = "".join(
+        secrets.choice(PAIRING_CODE_ALPHABET)
+        for _ in range(PAIRING_CODE_LENGTH)
+    )
+    return f"{raw[:4]}-{raw[4:]}"
+
+
+def normalize_pairing_code(value: object) -> str:
+    """Return a normalized pairing code, or an empty string if invalid."""
+    if not isinstance(value, str):
+        return ""
+    raw = "".join(ch for ch in value.upper() if ch not in " -\t\r\n")
+    if len(raw) != PAIRING_CODE_LENGTH:
+        return ""
+    if any(ch not in PAIRING_CODE_ALPHABET for ch in raw):
+        return ""
+    return raw
+
+
+def hash_token(token: str) -> str:
+    """Return the SHA-256 hex digest for a bearer token."""
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def _is_token_hash(value: str) -> bool:
+    """Return True when a value has the shape of a lowercase SHA-256 hex digest."""
+    return len(value) == 64 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def validate_token_hash(provided: str | None, expected_hash: str) -> bool:
+    """Compare a candidate token to a stored token hash in constant time."""
+    if not provided or not expected_hash:
+        return False
+    stored = str(expected_hash).strip().lower()
+    if not _is_token_hash(stored):
+        return False
+    candidate = hash_token(str(provided).strip())
+    return hmac.compare_digest(candidate, stored)
+
+
+def _write_restricted_text(path: Path, content: str) -> None:
+    """Write text with owner-only permissions, or raise OSError."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, "w", encoding="utf-8") as file:
+            file.write(content)
+        return
+    # Truncate first, restrict the DACL, then write the content.
+    path.write_text("", encoding="utf-8")
+    _apply_current_user_only_dacl(path)
+    path.write_text(content, encoding="utf-8")
+
+
+def save_paired_extension_token(token: str) -> Path:
+    """Save only the paired token hash in app data."""
+    path = get_extension_pairing_path()
+    payload = json.dumps(
+        {"version": 1, "token_hash": hash_token(token)},
+        separators=(",", ":"),
+    )
+    _write_restricted_text(path, payload + "\n")
+    return path
+
+
+def load_paired_extension_token_hash() -> str | None:
+    """Read the saved pairing hash. A missing or damaged file fails closed."""
+    path = get_extension_pairing_path()
+    try:
+        with path.open("r", encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError):
+        # A missing or damaged pairing file must not authenticate any token.
+        return None
+    if not isinstance(data, dict) or data.get("version") != 1:
+        return None
+    value = data.get("token_hash")
+    if not isinstance(value, str):
+        return None
+    value = value.strip().lower()
+    if not _is_token_hash(value):
+        return None
+    return value
+
+
+def clear_paired_extension_token() -> None:
+    """Delete the persisted extension pairing file."""
+    path = get_extension_pairing_path()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
 
 
 def _apply_current_user_only_dacl(path: Path) -> None:
@@ -194,19 +325,7 @@ def save_auth_token_file(token: str) -> Path:
     It gives file access to the owner only.
     """
     path = get_auth_token_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    if os.name != "nt":
-        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with open(fd, "w", encoding="utf-8") as file:
-            file.write(token)
-    else:
-        # Truncate first, restrict the DACL, then write the token.
-        # A failed DACL update leaves an empty file, not a readable token.
-        path.write_text("", encoding="utf-8")
-        _apply_current_user_only_dacl(path)
-        path.write_text(token, encoding="utf-8")
-
+    _write_restricted_text(path, token)
     return path
 
 

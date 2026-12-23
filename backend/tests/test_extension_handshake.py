@@ -2,7 +2,9 @@
 
 The extension uses the same FastAPI sidecar as the desktop app.
 - Chrome: a pinned extension origin derived from the manifest `key`.
-- Firefox: a strict regex for per-profile moz-extension UUID origins.
+- Firefox: a strict CORS regex for per-profile moz-extension UUID origins.
+  Firefox never gets a token from /auth/handshake. It must pair with a
+  desktop-generated one-time code through /auth/pair.
 - The /extension/ping endpoint proves the caller is Lexicon.
 """
 
@@ -51,14 +53,17 @@ def test_cors_origins_keep_desktop_origins_without_dev_origins():
 
 
 def test_cors_origin_regex_includes_dev_origins_only_with_dev_flag(monkeypatch):
+    """CORS still admits Firefox origins for paired API requests, not token grants."""
     monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
     packaged = re.compile(main._cors_origin_regex())
-    assert packaged.fullmatch("moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade")
+    firefox_origin = "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade"
+    assert packaged.fullmatch(firefox_origin)
+    assert main._handshake_origin_scope(firefox_origin) is None
     assert not packaged.fullmatch("http://localhost:5173")
 
     monkeypatch.setenv("LEXICON_DEV_ORIGINS", "1")
     dev = re.compile(main._cors_origin_regex())
-    assert dev.fullmatch("moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade")
+    assert dev.fullmatch(firefox_origin)
     assert dev.fullmatch("http://localhost:5173")
     assert dev.fullmatch("http://127.0.0.1:54321")
     assert not dev.fullmatch("https://evil.example")
@@ -86,8 +91,11 @@ def test_cors_origins_ignore_blank_env_override(monkeypatch):
 
 
 def test_extension_origin_regex_matches_firefox_uuid_only():
+    """The regex is a CORS filter only. It does not grant handshake tokens."""
     uuid = "9a08d798-af1b-4572-95ab-9d6866517ade"
-    assert re.fullmatch(main.EXTENSION_ORIGIN_REGEX, f"moz-extension://{uuid}")
+    origin = f"moz-extension://{uuid}"
+    assert re.fullmatch(main.EXTENSION_ORIGIN_REGEX, origin)
+    assert main._handshake_origin_scope(origin) is None
 
     # Not a UUID shape, not hex, and not a Chrome origin.
     assert re.fullmatch(main.EXTENSION_ORIGIN_REGEX, "moz-extension://" + "0" * 36) is None

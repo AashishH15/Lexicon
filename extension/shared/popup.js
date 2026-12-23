@@ -4,6 +4,7 @@ import {
   discoverBackend,
   checkGrammar,
   transformText,
+  PAIRED_TOKEN_STORAGE_KEY,
 } from "./api.js";
 import {
   EXPRESS_TOOL,
@@ -42,6 +43,13 @@ const dictionaryEmptyEl = document.getElementById("dictionary-empty");
 const dictionaryCountEl = document.getElementById("dictionary-count");
 const dictionaryStatusEl = document.getElementById("dictionary-status");
 const fieldSelectEl = document.getElementById("field-select");
+const pairingSectionEl = document.getElementById("pairing-section");
+const pairingCodeEl = document.getElementById("pairing-code");
+const pairingButtonEl = document.getElementById("pairing-button");
+const pairingStatusEl = document.getElementById("pairing-status");
+const isFirefoxExtension = (
+  browser.runtime?.getURL?.("") || ""
+).startsWith("moz-extension://");
 
 // Phosphor TrashSimple, regular weight, matching the desktop app icons.
 const TRASH_SIMPLE_SVG =
@@ -62,6 +70,7 @@ let currentTabId = null;
 let currentSite = "";
 let monitorState = "checking";
 let settingsLoaded = false;
+let extensionPaired = false;
 let operationStatus = null;
 let aiStatusSettled = false;
 let settings = {
@@ -248,6 +257,78 @@ async function selectField(fieldId) {
   } catch {
     clearFieldTarget("Lexicon can't run on this page.");
     return false;
+  }
+}
+
+function setPairingStatus(message, error = false) {
+  if (!pairingStatusEl) return;
+  pairingStatusEl.textContent = message;
+  pairingStatusEl.classList.toggle("error", error);
+}
+
+function renderPairing() {
+  if (!pairingSectionEl) return;
+  pairingSectionEl.hidden = !isFirefoxExtension;
+  if (!isFirefoxExtension) return;
+  if (extensionPaired && !pairingStatusEl?.textContent) {
+    setPairingStatus("Paired with Lexicon.");
+  }
+}
+
+async function loadPairingStatus() {
+  if (!isFirefoxExtension || !pairingSectionEl) return;
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: "lexicon:get-pairing-status",
+    });
+    if (!response?.ok) return;
+    const wasPaired = extensionPaired;
+    extensionPaired = Boolean(response.paired);
+    if (pairingStatusEl && !pairingStatusEl.classList.contains("error")) {
+      setPairingStatus(extensionPaired ? "Paired with Lexicon." : "");
+    }
+    if (wasPaired && !extensionPaired) {
+      setPairingStatus(
+        "Pairing ended. Enter a new code from Lexicon Settings.",
+        true,
+      );
+    }
+    renderPairing();
+  } catch {
+    // Pairing status is optional if the background page is unavailable.
+  }
+}
+
+async function pairExtensionFromPopup() {
+  if (!isFirefoxExtension || !pairingCodeEl || !pairingButtonEl) return;
+  const code = pairingCodeEl.value.trim();
+  if (!code) {
+    setPairingStatus("Enter the pairing code from Lexicon Settings.", true);
+    pairingCodeEl.focus();
+    return;
+  }
+  pairingButtonEl.disabled = true;
+  setPairingStatus("Pairing…");
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: "lexicon:pair",
+      code,
+    });
+    if (!response?.ok) {
+      throw new Error(response?.error || "pairing-failed");
+    }
+    pairingCodeEl.value = "";
+    extensionPaired = true;
+    setPairingStatus("Paired. Lexicon will remember this browser.");
+    monitor.start();
+  } catch (error) {
+    const message =
+      error?.message === "backend_unreachable"
+        ? "Open Lexicon to pair."
+        : error?.message || "Could not pair.";
+    setPairingStatus(message, true);
+  } finally {
+    pairingButtonEl.disabled = false;
   }
 }
 
@@ -956,15 +1037,25 @@ dictionaryWordEl.addEventListener("keydown", (event) => {
     addDictionaryWordFromPopup();
   }
 });
+pairingButtonEl?.addEventListener("click", pairExtensionFromPopup);
+pairingCodeEl?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    pairExtensionFromPopup();
+  }
+});
 
 if (browser.storage?.onChanged?.addListener) {
   browser.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes.lexiconSettings) return;
-    loadSettings();
+    if (areaName !== "local") return;
+    if (changes.lexiconSettings) loadSettings();
+    if (changes[PAIRED_TOKEN_STORAGE_KEY]) loadPairingStatus();
   });
 }
 
 renderStatus(monitor.state);
 monitor.start();
 renderSettings();
+renderPairing();
+loadPairingStatus();
 loadSettings();

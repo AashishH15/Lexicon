@@ -72,7 +72,13 @@ import {
   setUiZoomMode,
   subscribeUiZoom,
 } from "./uiZoom.js";
-import { setAiPreference, openExternalUrl } from "./api.js";
+import {
+  createExtensionPairingCode,
+  getExtensionPairingStatus,
+  openExternalUrl,
+  revokeExtensionPairing,
+  setAiPreference,
+} from "./api.js";
 import {
   SHORTCUT_DEFINITIONS,
   formatShortcutTokens,
@@ -595,6 +601,11 @@ export default function Settings({
   onCancelModelDownload = null,
 }) {
   const [activeTab, setActiveTab] = useState("general");
+  const [extensionPaired, setExtensionPaired] = useState(false);
+  const [extensionPairingLoading, setExtensionPairingLoading] = useState(false);
+  const [extensionPairingCode, setExtensionPairingCode] = useState("");
+  const [extensionPairingError, setExtensionPairingError] = useState("");
+  const [extensionPairingBusy, setExtensionPairingBusy] = useState(false);
 
   useEffect(() => {
     onActiveTabChange?.(activeTab);
@@ -899,6 +910,72 @@ export default function Settings({
   const [githubReleases, setGithubReleases] = useState([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releasesError, setReleasesError] = useState(false);
+
+  useEffect(() => {
+    if (!open || activeTab !== "about") return undefined;
+    let cancelled = false;
+    const loadPairingStatus = () => {
+      setExtensionPairingLoading(true);
+      setExtensionPairingError("");
+      getExtensionPairingStatus()
+        .then((data) => {
+          if (!cancelled) setExtensionPaired(Boolean(data?.paired));
+        })
+        .catch((error) => {
+          if (!cancelled) {
+            setExtensionPairingError(
+              error?.message || "Could not load extension pairing status.",
+            );
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setExtensionPairingLoading(false);
+        });
+    };
+    loadPairingStatus();
+    window.addEventListener("focus", loadPairingStatus);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("focus", loadPairingStatus);
+    };
+  }, [open, activeTab]);
+
+  useEffect(() => {
+    if (open) return;
+    setExtensionPairingCode("");
+    setExtensionPairingError("");
+  }, [open]);
+
+  async function handleCreateExtensionPairingCode() {
+    setExtensionPairingBusy(true);
+    setExtensionPairingError("");
+    try {
+      const data = await createExtensionPairingCode();
+      setExtensionPairingCode(String(data?.code || ""));
+    } catch (error) {
+      setExtensionPairingError(
+        error?.message || "Could not create a pairing code.",
+      );
+    } finally {
+      setExtensionPairingBusy(false);
+    }
+  }
+
+  async function handleRevokeExtensionPairing() {
+    setExtensionPairingBusy(true);
+    setExtensionPairingError("");
+    try {
+      await revokeExtensionPairing();
+      setExtensionPaired(false);
+      setExtensionPairingCode("");
+    } catch (error) {
+      setExtensionPairingError(
+        error?.message || "Could not revoke the extension pairing.",
+      );
+    } finally {
+      setExtensionPairingBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (!showRollback || githubReleases.length > 0 || releasesLoading) return;
@@ -2900,6 +2977,80 @@ export default function Settings({
                       Official store links will be added when v0.11.0 is the
                       latest stable release.
                     </p>
+                    <div className="mt-4 border-t border-hairline pt-3.5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                            Firefox pairing
+                          </p>
+                          <p className="mt-1 font-sans text-xs leading-relaxed text-muted">
+                            Generate a one-time code and enter it in the Firefox
+                            extension popup. The code expires in 5 minutes and
+                            works once. Pairing survives app restarts until you
+                            revoke it.
+                          </p>
+                        </div>
+                        <span
+                          className={
+                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider " +
+                            (extensionPaired
+                              ? "bg-emerald-500/10 text-emerald-700"
+                              : "bg-hairline text-muted")
+                          }
+                        >
+                          {extensionPairingLoading
+                            ? "Checking"
+                            : extensionPaired
+                              ? "Paired"
+                              : "Not paired"}
+                        </span>
+                      </div>
+                      {extensionPairingCode && (
+                        <div className="mt-3 flex items-center justify-between gap-3 rounded border border-hairline bg-white px-3 py-2">
+                          <code
+                            data-testid="extension-pairing-code"
+                            className="font-mono text-base font-semibold tracking-[0.2em] text-ink"
+                          >
+                            {extensionPairingCode}
+                          </code>
+                          <span className="font-sans text-[10px] text-muted">
+                            One-time code
+                          </span>
+                        </div>
+                      )}
+                      {extensionPairingError && (
+                        <p
+                          role="alert"
+                          className="mt-2 font-sans text-[11px] text-red-600"
+                        >
+                          {extensionPairingError}
+                        </p>
+                      )}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCreateExtensionPairingCode}
+                          disabled={extensionPairingBusy}
+                          className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40 disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {extensionPairingBusy
+                            ? "Working…"
+                            : extensionPairingCode
+                              ? "Generate new code"
+                              : "Generate pairing code"}
+                        </button>
+                        {extensionPaired && (
+                          <button
+                            type="button"
+                            onClick={handleRevokeExtensionPairing}
+                            disabled={extensionPairingBusy}
+                            className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-60"
+                          >
+                            Revoke pairing
+                          </button>
+                        )}
+                      </div>
+                    </div>
                     <button
                       type="button"
                       onClick={() =>

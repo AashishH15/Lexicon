@@ -4,6 +4,8 @@ import { expect, test, type FullstackEnv } from "../../fixtures/fullstack";
 // Chrome derives this ID from the `key` field in extension/chrome/manifest.json.
 // backend/main.py pins the same origin in EXTENSION_ORIGINS.
 const PINNED_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg";
+const FIREFOX_EXTENSION_ORIGIN =
+  "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade";
 
 async function fetchBearerToken(
   request: APIRequestContext,
@@ -45,6 +47,15 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
       headers: { Origin: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
     });
     expect(otherExtensionHandshake.status()).toBe(403);
+    // Firefox origins have CORS for paired API calls, but no token issuance.
+    const firefoxHandshake = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: FIREFOX_EXTENSION_ORIGIN },
+    });
+    expect(firefoxHandshake.status()).toBe(403);
+    expect(await firefoxHandshake.text()).not.toMatch(/"token"/);
+    expect(firefoxHandshake.headers()["access-control-allow-origin"]).toBe(
+      FIREFOX_EXTENSION_ORIGIN,
+    );
 
     // The pinned Chrome extension origin gets a token and a matching CORS header.
     const extHandshake = await request.post(`${backendUrl}/auth/handshake`, {
@@ -89,6 +100,120 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
     }
   });
 
+  test("pairs a Firefox extension with a one-time code and revokes it", async ({
+    request,
+    fullstackEnv,
+  }) => {
+    const { backendUrl } = fullstackEnv;
+    const desktopToken = await fetchBearerToken(request, fullstackEnv);
+    const desktopHeaders = { Authorization: `Bearer ${desktopToken}` };
+
+    const codeRes = await request.post(`${backendUrl}/extension/pairing-code`, {
+      headers: desktopHeaders,
+    });
+    expect(codeRes.status()).toBe(200);
+    const { code } = (await codeRes.json()) as { code: string };
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+
+    const pairRes = await request.post(`${backendUrl}/auth/pair`, {
+      headers: { Origin: FIREFOX_EXTENSION_ORIGIN },
+      data: { code },
+    });
+    expect(pairRes.status()).toBe(200);
+    expect(pairRes.headers()["access-control-allow-origin"]).toBe(
+      FIREFOX_EXTENSION_ORIGIN,
+    );
+    const paired = (await pairRes.json()) as { token: string; scope: string };
+    expect(paired.scope).toBe("extension");
+    expect(paired.token).not.toBe(desktopToken);
+
+    const reused = await request.post(`${backendUrl}/auth/pair`, {
+      headers: { Origin: FIREFOX_EXTENSION_ORIGIN },
+      data: { code },
+    });
+    expect(reused.status()).toBe(403);
+    expect(await reused.text()).not.toMatch(/"token"/);
+
+    const dictionary = await request.get(`${backendUrl}/dictionary`, {
+      headers: {
+        Authorization: `Bearer ${paired.token}`,
+        Origin: FIREFOX_EXTENSION_ORIGIN,
+      },
+    });
+    expect(dictionary.status()).toBe(200);
+    const forbidden = await request.post(`${backendUrl}/ai/preference`, {
+      headers: {
+        Authorization: `Bearer ${paired.token}`,
+        Origin: FIREFOX_EXTENSION_ORIGIN,
+      },
+      data: { backend: "bundled" },
+    });
+    expect(forbidden.status()).toBe(403);
+
+    const revoke = await request.delete(`${backendUrl}/extension/pairing`, {
+      headers: desktopHeaders,
+    });
+    expect(revoke.status()).toBe(200);
+    const revoked = await request.get(`${backendUrl}/dictionary`, {
+      headers: {
+        Authorization: `Bearer ${paired.token}`,
+        Origin: FIREFOX_EXTENSION_ORIGIN,
+      },
+    });
+    expect(revoked.status()).toBe(401);
+  });
+
+  test("generates and revokes a Firefox pairing code from Settings", async ({
+    page,
+    request,
+    fullstackEnv,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(fullstackEnv.frontendUrl);
+    await page.locator('button[aria-label="Open settings"]').click();
+    const settingsDialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(settingsDialog).toBeVisible();
+    await settingsDialog
+      .getByRole("button", { name: "About & Feedback" })
+      .click();
+    const card = settingsDialog.locator(
+      '[data-setting-key="browser-extensions"]',
+    );
+    await expect(card.getByText("Not paired", { exact: true })).toBeVisible();
+    await card
+      .getByRole("button", { name: "Generate pairing code" })
+      .click();
+    const codeEl = card.getByTestId("extension-pairing-code");
+    await expect(codeEl).toHaveText(
+      /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/,
+    );
+    const code = ((await codeEl.textContent()) || "").trim();
+
+    const pairRes = await request.post(`${fullstackEnv.backendUrl}/auth/pair`, {
+      headers: { Origin: FIREFOX_EXTENSION_ORIGIN },
+      data: { code },
+    });
+    expect(pairRes.status()).toBe(200);
+    const paired = (await pairRes.json()) as { token: string };
+
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(card.getByText("Paired", { exact: true })).toBeVisible();
+    await card.getByRole("button", { name: "Revoke pairing" }).click();
+    await expect(card.getByText("Not paired", { exact: true })).toBeVisible();
+
+    const revoked = await request.get(`${fullstackEnv.backendUrl}/dictionary`, {
+      headers: {
+        Authorization: `Bearer ${paired.token}`,
+        Origin: FIREFOX_EXTENSION_ORIGIN,
+      },
+    });
+    expect(revoked.status()).toBe(401);
+  });
+
   test("packaged backend rejects local and Tauri handshake origins", async ({
     request,
     packagedBackendEnv,
@@ -109,6 +234,12 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
       expect(await res.text()).not.toMatch(/"token"/);
       expect(res.headers()["access-control-allow-origin"]).toBeUndefined();
     }
+
+    const firefoxRes = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: FIREFOX_EXTENSION_ORIGIN },
+    });
+    expect(firefoxRes.status()).toBe(403);
+    expect(await firefoxRes.text()).not.toMatch(/"token"/);
 
     const tauriOrigins = [
       "tauri://localhost",

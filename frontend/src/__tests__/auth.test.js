@@ -9,9 +9,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  createExtensionPairingCode,
   getAuthToken,
+  getExtensionPairingStatus,
   request,
   restartBackend,
+  revokeExtensionPairing,
   setCachedAuthToken,
 } from "../api.js";
 
@@ -188,6 +191,53 @@ describe("Frontend Auth & Bearer Token Management", () => {
     expect(response.status).toBe(200);
     expect(mockInvoke).toHaveBeenCalledWith("get_auth_token", { refresh: true });
     expect(fetchMock.mock.calls[1][1].headers["Authorization"]).toBe("Bearer token-after-restart");
+  });
+
+  it("uses the desktop bearer token for extension pairing endpoints", async () => {
+    setCachedAuthToken("desktop-pairing-token");
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, paired: false }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, code: "ABCD-EFGH", expires_in: 300 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, paired: false }),
+      });
+
+    await expect(getExtensionPairingStatus()).resolves.toEqual({
+      ok: true,
+      paired: false,
+    });
+    await expect(createExtensionPairingCode()).resolves.toEqual({
+      ok: true,
+      code: "ABCD-EFGH",
+      expires_in: 300,
+    });
+    await expect(revokeExtensionPairing()).resolves.toEqual({
+      ok: true,
+      paired: false,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][0]).toContain("/extension/pairing");
+    expect(fetchMock.mock.calls[0][1].method).toBeUndefined();
+    expect(fetchMock.mock.calls[1][0]).toContain("/extension/pairing-code");
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST" });
+    expect(fetchMock.mock.calls[2][0]).toContain("/extension/pairing");
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "DELETE" });
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers.Authorization).toBe(
+        "Bearer desktop-pairing-token",
+      );
+    }
   });
 
   it("clears JS cached token on restartBackend in Tauri runtime", async () => {

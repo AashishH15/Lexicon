@@ -16,9 +16,13 @@ if str(BACKEND_DIR) not in sys.path:
 
 @pytest.fixture(autouse=True)
 def isolate_auth_token_path(tmp_path):
-    """Point the token file at a temporary directory for each test."""
+    """Point auth and pairing files at a temporary directory for each test."""
     import auth
 
     token_path = tmp_path / "auth_token"
-    with patch.object(auth, "get_auth_token_path", return_value=token_path):
+    pairing_path = tmp_path / "extension_pairing.json"
+    with (
+        patch.object(auth, "get_auth_token_path", return_value=token_path),
+        patch.object(auth, "get_extension_pairing_path", return_value=pairing_path),
+    ):
         yield

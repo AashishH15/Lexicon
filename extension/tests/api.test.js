@@ -14,7 +14,10 @@ import {
   getAuthToken,
   getBackendBaseUrl,
   getDictionary,
+  hasPairedExtensionToken,
   isValidPing,
+  PAIRED_TOKEN_STORAGE_KEY,
+  pairExtension,
   removeDictionaryWord,
   setAuthToken,
 } from "../shared/api.js";
@@ -177,6 +180,205 @@ test("jsonRequest re-handshakes and retries on 401 response", async () => {
     assert.equal(getAuthToken(), "token-v2");
   } finally {
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("pairExtension validates the code and persists the paired token", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBrowser = globalThis.browser;
+  const store = {};
+  globalThis.browser = {
+    storage: {
+      local: {
+        async get(key) {
+          return { [key]: store[key] };
+        },
+        async set(value) {
+          Object.assign(store, value);
+        },
+        async remove(key) {
+          delete store[key];
+        },
+      },
+    },
+  };
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    if (url.endsWith("/extension/ping")) {
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, app: "lexicon" };
+        },
+      };
+    }
+    if (url.endsWith("/auth/handshake")) {
+      return {
+        ok: false,
+        status: 403,
+        async json() {
+          return { error: "forbidden" };
+        },
+      };
+    }
+    if (url.endsWith("/auth/pair")) {
+      assert.equal(options.method, "POST");
+      assert.deepEqual(JSON.parse(options.body), { code: "ABCD-EFGH" });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, token: "paired-token-123" };
+        },
+      };
+    }
+    throw new Error(`Unexpected url: ${url}`);
+  };
+  try {
+    setAuthToken(null);
+    assert.equal(await hasPairedExtensionToken(), false);
+    assert.deepEqual(await pairExtension(" ABCD-EFGH "), {
+      ok: true,
+      paired: true,
+    });
+    assert.equal(store[PAIRED_TOKEN_STORAGE_KEY], "paired-token-123");
+    assert.equal(await hasPairedExtensionToken(), true);
+    assert.equal(getAuthToken(), "paired-token-123");
+    const pairCall = calls.find((call) => call.url.endsWith("/auth/pair"));
+    assert.ok(pairCall);
+  } finally {
+    setAuthToken(null);
+    globalThis.fetch = previousFetch;
+    if (previousBrowser === undefined) delete globalThis.browser;
+    else globalThis.browser = previousBrowser;
+  }
+});
+
+test("paired token is restored from storage without a handshake", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBrowser = globalThis.browser;
+  const store = { [PAIRED_TOKEN_STORAGE_KEY]: "restored-paired-token" };
+  globalThis.browser = {
+    storage: {
+      local: {
+        async get(key) {
+          return { [key]: store[key] };
+        },
+        async set(value) {
+          Object.assign(store, value);
+        },
+        async remove(key) {
+          delete store[key];
+        },
+      },
+    },
+  };
+  let handshakeCalls = 0;
+  const dictionaryAuth = [];
+  globalThis.fetch = async (url, options = {}) => {
+    if (url.endsWith("/extension/ping")) {
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, app: "lexicon" };
+        },
+      };
+    }
+    if (url.endsWith("/auth/handshake")) {
+      handshakeCalls += 1;
+      return {
+        ok: false,
+        status: 403,
+        async json() {
+          return { error: "forbidden" };
+        },
+      };
+    }
+    if (url.endsWith("/dictionary")) {
+      dictionaryAuth.push(options.headers?.Authorization);
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, words: [], revision: 1 };
+        },
+      };
+    }
+    throw new Error(`Unexpected url: ${url}`);
+  };
+  try {
+    const restored = await import("../shared/api.js?restored-paired-token");
+    assert.equal(await restored.discoverBackend(), "http://127.0.0.1:18000");
+    assert.equal(restored.getAuthToken(), "restored-paired-token");
+    await restored.getDictionary();
+    assert.equal(handshakeCalls, 0);
+    assert.deepEqual(dictionaryAuth, ["Bearer restored-paired-token"]);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBrowser === undefined) delete globalThis.browser;
+    else globalThis.browser = previousBrowser;
+  }
+});
+
+test("401 on a paired token clears the revoked pairing", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBrowser = globalThis.browser;
+  const store = {};
+  globalThis.browser = {
+    storage: {
+      local: {
+        async get(key) {
+          return { [key]: store[key] };
+        },
+        async set(value) {
+          Object.assign(store, value);
+        },
+        async remove(key) {
+          delete store[key];
+        },
+      },
+    },
+  };
+  globalThis.fetch = async (url) => {
+    if (url.endsWith("/extension/ping")) {
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, app: "lexicon" };
+        },
+      };
+    }
+    if (url.endsWith("/auth/pair")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, token: "revoked-paired-token" };
+        },
+      };
+    }
+    if (url.endsWith("/dictionary")) {
+      return {
+        ok: false,
+        status: 401,
+        async json() {
+          return { detail: "Missing or invalid bearer token" };
+        },
+      };
+    }
+    throw new Error(`Unexpected url: ${url}`);
+  };
+  try {
+    await pairExtension("WXYZ-2345");
+    assert.equal(store[PAIRED_TOKEN_STORAGE_KEY], "revoked-paired-token");
+    await assert.rejects(getDictionary(), /Missing or invalid bearer token/);
+    assert.equal(store[PAIRED_TOKEN_STORAGE_KEY], undefined);
+    assert.equal(getAuthToken(), null);
+  } finally {
+    setAuthToken(null);
+    globalThis.fetch = previousFetch;
+    if (previousBrowser === undefined) delete globalThis.browser;
+    else globalThis.browser = previousBrowser;
   }
 });
 

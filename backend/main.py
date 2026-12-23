@@ -2,6 +2,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 import uuid
 
 if os.name == "nt":
@@ -77,6 +78,10 @@ async def lifespan(app: FastAPI):
     # waits for this sidecar before showing the first window.
     app.state.auth_token = auth.get_or_create_token()
     app.state.extension_auth_token = auth.generate_extension_token()
+    app.state.paired_extension_token_hash = auth.load_paired_extension_token_hash()
+    app.state.pairing_code_hash = ""
+    app.state.pairing_code_expires_at = 0.0
+    app.state.pairing_code_failures = 0
     try:
         yield
     finally:
@@ -86,19 +91,22 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# Pinned extension origins. The local API is not open to arbitrary
+# Pinned Chrome extension origins. The local API is not open to arbitrary
 # extensions.
 # Chrome: the ID derives from the `key` field in
 # extension/chrome/manifest.json and is stable across machines. If the Web
 # Store ID differs, add it here or via LEXICON_EXTENSION_ORIGINS.
-# Firefox: moz-extension origins are random per profile. The regex admits
-# only well-formed moz-extension UUID origins.
+# Firefox: moz-extension origins are random per profile. The regex below is a
+# CORS filter only. It never grants a handshake token. A Firefox extension must
+# pair with a desktop-generated one-time code and send its paired bearer token.
 EXTENSION_ORIGINS = [
     "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg",
 ]
 EXTENSION_ORIGIN_REGEX = (
     r"^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
+PAIRING_CODE_TTL_SECONDS = auth.PAIRING_CODE_TTL_SECONDS
+PAIRING_CODE_MAX_FAILURES = 5
 
 # Desktop WebView origins. CORS allows these origins to send bearer requests.
 # The handshake never returns a token to these origins.
@@ -139,7 +147,12 @@ def _cors_origins() -> list[str]:
 
 
 def _cors_origin_regex() -> str:
-    """Build the CORS origin regex for extensions and enabled dev origins."""
+    """Build the CORS regex for Firefox origins and enabled dev origins.
+
+    CORS admits well-formed moz-extension UUID origins because Firefox
+    randomizes the UUID per profile. The allowed origin gets no token by
+    itself. A request still needs a valid paired extension bearer token.
+    """
     if _dev_origins_enabled():
         return f"(?:{EXTENSION_ORIGIN_REGEX})|(?:{DEV_ORIGIN_REGEX})"
     return EXTENSION_ORIGIN_REGEX
@@ -148,9 +161,10 @@ def _cors_origin_regex() -> str:
 def _handshake_origin_scope(origin: str) -> str | None:
     """Return the token scope for an allowed handshake origin.
 
-    Extension origins get the extension scope. Local development origins
-    get the desktop scope only when LEXICON_DEV_ORIGINS=1 is set.
-    Tauri WebView origins never get a token from the handshake.
+    Pinned Chrome extension origins get the extension scope. Local
+    development origins get the desktop scope only when
+    LEXICON_DEV_ORIGINS=1 is set. Firefox moz-extension origins must pair
+    through /auth/pair. Tauri WebView origins never get a handshake token.
     """
     if origin in EXTENSION_ORIGINS:
         return "extension"
@@ -158,11 +172,18 @@ def _handshake_origin_scope(origin: str) -> str | None:
         "chrome-extension://"
     ):
         return "extension"
-    if re.fullmatch(EXTENSION_ORIGIN_REGEX, origin):
-        return "extension"
     if _dev_origins_enabled() and re.fullmatch(DEV_ORIGIN_REGEX, origin):
         return "desktop"
     return None
+
+
+def _pairing_origin_allowed(origin: str) -> bool:
+    """Return True when an origin can exchange a Firefox pairing code.
+
+    Only well-formed moz-extension UUID origins can pair. Chrome uses the
+    pinned handshake. Web, Tauri, and development origins can not pair.
+    """
+    return bool(re.fullmatch(EXTENSION_ORIGIN_REGEX, origin))
 
 
 # Routes that an extension-scoped token may call. The method is part of the
@@ -184,16 +205,18 @@ EXTENSION_ALLOWED_ROUTES = frozenset(
 async def authenticate_request(request: Request, call_next):
     """Verify that requests to protected endpoints include a valid bearer token.
 
-    The desktop token can call every protected endpoint. The extension token
-    can call only the extension allow list and gets 403 on other endpoints.
-    Public probes (/health, /extension/ping) and handshake (/auth/handshake)
-    stay accessible without a token. OPTIONS preflight passes through.
+    The desktop token can call every protected endpoint. Extension tokens,
+    both the Chrome handshake token and the persisted paired token, can call
+    only the extension allow list and get 403 on other endpoints.
+    Public probes (/health, /extension/ping), handshake (/auth/handshake),
+    and pairing exchange (/auth/pair) stay accessible without a token.
+    OPTIONS preflight passes through.
     """
     if request.method == "OPTIONS":
         return await call_next(request)
 
     path = request.url.path
-    if path in ("/health", "/extension/ping", "/auth/handshake"):
+    if path in ("/health", "/extension/ping", "/auth/handshake", "/auth/pair"):
         return await call_next(request)
 
     header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
@@ -204,7 +227,11 @@ async def authenticate_request(request: Request, call_next):
         return await call_next(request)
 
     extension_token = getattr(app.state, "extension_auth_token", None) or ""
-    if auth.validate_token(candidate, extension_token):
+    paired_hash = getattr(app.state, "paired_extension_token_hash", None) or ""
+    extension_scope = auth.validate_token(candidate, extension_token) or (
+        auth.validate_token_hash(candidate, paired_hash)
+    )
+    if extension_scope:
         if (request.method, path) in EXTENSION_ALLOWED_ROUTES:
             return await call_next(request)
         return JSONResponse(
@@ -234,13 +261,14 @@ app.add_middleware(
 
 @app.post("/auth/handshake")
 def auth_handshake(request: Request):
-    """Return the active bearer token to verified extension or dev origins.
+    """Return the active bearer token to pinned Chrome or dev origins.
 
-    Extension origins get the extension-scoped token. Local development
-    origins get the desktop token only when LEXICON_DEV_ORIGINS=1 is set.
-    The function rejects Tauri WebView and local origins in packaged builds.
-    It returns 403 Forbidden for origins outside the handshake allow list.
-    It returns 503 if the token is not ready.
+    Pinned Chrome extension origins get the session extension token. Local
+    development origins get the desktop token only when LEXICON_DEV_ORIGINS=1
+    is set. Firefox moz-extension origins must pair through /auth/pair. The
+    function rejects Tauri WebView and local origins in packaged builds. It
+    returns 403 Forbidden for origins outside the handshake allow list. It
+    returns 503 if the token is not ready.
     """
     origin = request.headers.get("origin") or request.headers.get("Origin") or ""
     scope = _handshake_origin_scope(origin)
@@ -258,6 +286,122 @@ def auth_handshake(request: Request):
             content={"error": "auth_unavailable"},
         )
     return {"ok": True, "token": token}
+
+
+_pairing_lock = threading.Lock()
+
+
+def _pairing_now() -> float:
+    """Return the monotonic clock used for pairing code expiry."""
+    return time.monotonic()
+
+
+def _clear_pairing_code_unlocked() -> None:
+    """Clear the active pairing code. Caller holds _pairing_lock."""
+    app.state.pairing_code_hash = ""
+    app.state.pairing_code_expires_at = 0.0
+    app.state.pairing_code_failures = 0
+
+
+def _consume_pairing_code_unlocked(code: object) -> bool:
+    """Validate and consume a pairing code. Caller holds _pairing_lock."""
+    normalized = auth.normalize_pairing_code(code)
+    if not normalized:
+        return False
+    expected_hash = getattr(app.state, "pairing_code_hash", "") or ""
+    expires_at = float(getattr(app.state, "pairing_code_expires_at", 0.0) or 0.0)
+    if not expected_hash or expires_at <= _pairing_now():
+        _clear_pairing_code_unlocked()
+        return False
+    if not auth.validate_token_hash(normalized, expected_hash):
+        failures = int(getattr(app.state, "pairing_code_failures", 0) or 0) + 1
+        if failures >= PAIRING_CODE_MAX_FAILURES:
+            _clear_pairing_code_unlocked()
+        else:
+            app.state.pairing_code_failures = failures
+        return False
+    _clear_pairing_code_unlocked()
+    return True
+
+
+class ExtensionPairRequest(BaseModel):
+    code: str
+
+
+@app.post("/extension/pairing-code")
+def extension_pairing_code():
+    """Create a one-time pairing code for a Firefox extension.
+
+    Only the desktop token can call this endpoint. A new code replaces the
+    previous code. The code expires after PAIRING_CODE_TTL_SECONDS.
+    """
+    code = auth.generate_pairing_code()
+    normalized = auth.normalize_pairing_code(code)
+    with _pairing_lock:
+        app.state.pairing_code_hash = auth.hash_token(normalized)
+        app.state.pairing_code_expires_at = _pairing_now() + PAIRING_CODE_TTL_SECONDS
+        app.state.pairing_code_failures = 0
+    return {"ok": True, "code": code, "expires_in": PAIRING_CODE_TTL_SECONDS}
+
+
+@app.get("/extension/pairing")
+def extension_pairing_status():
+    """Return whether an extension token is paired. Desktop token only."""
+    paired = bool(getattr(app.state, "paired_extension_token_hash", None))
+    return {"ok": True, "paired": paired}
+
+
+@app.delete("/extension/pairing")
+def extension_pairing_revoke():
+    """Revoke the paired extension token and clear the pairing file.
+
+    Only the desktop token can call this endpoint. The lock keeps the file
+    and the in-memory hash consistent during a concurrent pairing exchange.
+    The token returns 401 at the next request.
+    """
+    with _pairing_lock:
+        try:
+            auth.clear_paired_extension_token()
+        except OSError:
+            return JSONResponse(
+                status_code=503,
+                content={"error": "pairing_unavailable"},
+            )
+        _clear_pairing_code_unlocked()
+        app.state.paired_extension_token_hash = ""
+    return {"ok": True, "paired": False}
+
+
+@app.post("/auth/pair")
+def auth_pair(request: Request, body: ExtensionPairRequest):
+    """Exchange a one-time pairing code for a persisted extension token.
+
+    The caller must use a Firefox moz-extension origin. The function returns
+    403 for a bad origin or a bad, expired, or used code. It returns 503 if
+    the pairing file cannot be saved.
+    """
+    origin = request.headers.get("origin") or request.headers.get("Origin") or ""
+    if not _pairing_origin_allowed(origin):
+        return JSONResponse(
+            status_code=403,
+            content={"error": "forbidden", "detail": "Disallowed pairing origin"},
+        )
+    with _pairing_lock:
+        if not _consume_pairing_code_unlocked(body.code):
+            return JSONResponse(
+                status_code=403,
+                content={"error": "invalid_pairing_code"},
+            )
+        token = auth.generate_extension_token()
+        try:
+            auth.save_paired_extension_token(token)
+        except OSError:
+            return JSONResponse(
+                status_code=503,
+                content={"error": "pairing_unavailable"},
+            )
+        app.state.paired_extension_token_hash = auth.hash_token(token)
+    return {"ok": True, "token": token, "scope": "extension"}
 
 
 class GrammarRequest(BaseModel):
