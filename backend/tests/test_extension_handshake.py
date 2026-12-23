@@ -41,11 +41,27 @@ def test_cors_origins_pin_chrome_id_derived_from_manifest_key():
     assert pinned == [expected]
 
 
-def test_cors_origins_keep_desktop_and_dev_origins():
+def test_cors_origins_keep_desktop_origins_without_dev_origins():
     origins = set(main._cors_origins())
     assert "tauri://localhost" in origins
-    assert "http://localhost:5173" in origins
-    assert "http://127.0.0.1:18000" in origins
+    assert "http://tauri.localhost" in origins
+    assert "https://tauri.localhost" in origins
+    assert "http://localhost:5173" not in origins
+    assert "http://127.0.0.1:18000" not in origins
+
+
+def test_cors_origin_regex_includes_dev_origins_only_with_dev_flag(monkeypatch):
+    monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    packaged = re.compile(main._cors_origin_regex())
+    assert packaged.fullmatch("moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade")
+    assert not packaged.fullmatch("http://localhost:5173")
+
+    monkeypatch.setenv("LEXICON_DEV_ORIGINS", "1")
+    dev = re.compile(main._cors_origin_regex())
+    assert dev.fullmatch("moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade")
+    assert dev.fullmatch("http://localhost:5173")
+    assert dev.fullmatch("http://127.0.0.1:54321")
+    assert not dev.fullmatch("https://evil.example")
 
 
 def test_cors_origins_have_no_wildcards():

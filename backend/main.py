@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import threading
 import uuid
@@ -98,35 +99,69 @@ EXTENSION_ORIGIN_REGEX = (
     r"^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
 
+# Desktop WebView origins. CORS allows these origins to send bearer requests.
+# The handshake never returns a token to these origins.
+TAURI_ORIGINS = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+]
+
+# Local development origins use loopback http URLs. The backend accepts
+# them only when LEXICON_DEV_ORIGINS=1 is set. Packaged builds do not set it.
+DEV_ORIGIN_REGEX = r"^http://(?:localhost|127\.0\.0\.1)(?::\d+)?$"
+
+
+def _dev_origins_enabled() -> bool:
+    """Return True when the local development origin flag is set.
+
+    LEXICON_DEV_ORIGINS=1 is set by local development scripts and the
+    development Tauri launcher. Packaged builds do not set it.
+    """
+    return os.environ.get("LEXICON_DEV_ORIGINS", "").strip() == "1"
+
+
+def _extra_extension_origins() -> list[str]:
+    """Return the extra extension origins from LEXICON_EXTENSION_ORIGINS."""
+    override = os.environ.get("LEXICON_EXTENSION_ORIGINS", "")
+    return [origin.strip() for origin in override.split(",") if origin.strip()]
+
 
 def _cors_origins() -> list[str]:
-    """Fixed dev/Tauri origins plus pinned extension origins.
+    """Fixed CORS origins: Tauri WebView, pinned extensions, and overrides."""
+    origins = [
+        *TAURI_ORIGINS,
+        *EXTENSION_ORIGINS,
+        *_extra_extension_origins(),
+    ]
+    return list(dict.fromkeys(origins))
 
-    LEXICON_EXTENSION_ORIGINS (comma-separated full origins) appends extra
-    origins without editing this file — e.g. a second Chrome ID the day the
-    Web Store build publishes with a different one.
+
+def _cors_origin_regex() -> str:
+    """Build the CORS origin regex for extensions and enabled dev origins."""
+    if _dev_origins_enabled():
+        return f"(?:{EXTENSION_ORIGIN_REGEX})|(?:{DEV_ORIGIN_REGEX})"
+    return EXTENSION_ORIGIN_REGEX
+
+
+def _handshake_origin_allowed(origin: str) -> bool:
+    """Return True only for pinned extensions and enabled dev origins.
+
+    The function rejects Tauri WebView origins. The desktop WebView gets
+    its token from the Tauri command, not from the handshake.
+    The function rejects local development origins unless
+    LEXICON_DEV_ORIGINS=1 is set.
     """
-    override = os.environ.get("LEXICON_EXTENSION_ORIGINS", "")
-    extra = [origin.strip() for origin in override.split(",") if origin.strip()]
-    return list(
-        dict.fromkeys(
-            [
-                "http://localhost:5173",
-                "http://127.0.0.1:5173",
-                # Tauri's bundled WebView origin, so the desktop app can call
-                # the sidecar API on localhost without a CORS block.
-                "tauri://localhost",
-                "http://tauri.localhost",
-                "https://tauri.localhost",
-                "http://localhost",
-                "http://localhost:8000",
-                "http://127.0.0.1:8000",
-                "http://localhost:18000",
-                "http://127.0.0.1:18000",
-                *EXTENSION_ORIGINS,
-                *extra,
-            ]
-        )
+    if origin in EXTENSION_ORIGINS:
+        return True
+    if origin in _extra_extension_origins() and origin.startswith(
+        "chrome-extension://"
+    ):
+        return True
+    if re.fullmatch(EXTENSION_ORIGIN_REGEX, origin):
+        return True
+    return bool(
+        _dev_origins_enabled() and re.fullmatch(DEV_ORIGIN_REGEX, origin)
     )
 
 
@@ -162,7 +197,7 @@ async def authenticate_request(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins(),
-    allow_origin_regex=EXTENSION_ORIGIN_REGEX,
+    allow_origin_regex=_cors_origin_regex(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -170,21 +205,14 @@ app.add_middleware(
 
 @app.post("/auth/handshake")
 def auth_handshake(request: Request):
-    """Return the active bearer token to verified extension or desktop origins.
+    """Return the active bearer token to verified extension or dev origins.
 
-    The endpoint checks the Origin header against the CORS whitelist.
-    It returns 403 Forbidden for untrusted origins.
+    The function rejects Tauri WebView and local origins in packaged builds.
+    It returns 403 Forbidden for origins outside the handshake allow list.
     It returns 503 if the token is not ready.
     """
     origin = request.headers.get("origin") or request.headers.get("Origin") or ""
-    allowed = _cors_origins()
-    is_valid = origin in allowed
-    if not is_valid and EXTENSION_ORIGIN_REGEX:
-        import re
-
-        is_valid = bool(re.fullmatch(EXTENSION_ORIGIN_REGEX, origin))
-
-    if not is_valid:
+    if not _handshake_origin_allowed(origin):
         return JSONResponse(
             status_code=403,
             content={"error": "forbidden", "detail": "Disallowed handshake origin"},

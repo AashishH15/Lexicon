@@ -63,6 +63,56 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
     expect(ok.status()).toBe(200);
   });
 
+  test("packaged backend rejects local and Tauri handshake origins", async ({
+    request,
+    packagedBackendEnv,
+  }) => {
+    const { backendUrl } = packagedBackendEnv;
+    const localOrigins = [
+      "http://localhost",
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://localhost:8000",
+      "http://localhost:18000",
+    ];
+    for (const origin of localOrigins) {
+      const res = await request.post(`${backendUrl}/auth/handshake`, {
+        headers: { Origin: origin },
+      });
+      expect(res.status()).toBe(403);
+      expect(await res.text()).not.toMatch(/"token"/);
+      expect(res.headers()["access-control-allow-origin"]).toBeUndefined();
+    }
+
+    const tauriOrigins = [
+      "tauri://localhost",
+      "http://tauri.localhost",
+      "https://tauri.localhost",
+    ];
+    for (const origin of tauriOrigins) {
+      const res = await request.post(`${backendUrl}/auth/handshake`, {
+        headers: { Origin: origin },
+      });
+      expect(res.status()).toBe(403);
+      expect(await res.text()).not.toMatch(/"token"/);
+      // CORS still lets the desktop WebView send bearer requests.
+      expect(res.headers()["access-control-allow-origin"]).toBe(origin);
+    }
+
+    const extRes = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: PINNED_EXTENSION_ORIGIN },
+    });
+    expect(extRes.status()).toBe(200);
+    expect(extRes.headers()["access-control-allow-origin"]).toBe(
+      PINNED_EXTENSION_ORIGIN,
+    );
+    const token = ((await extRes.json()) as { token: string }).token;
+    const dict = await request.get(`${backendUrl}/dictionary`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(dict.status()).toBe(200);
+  });
+
   test("applies dictionary words to /grammar/check through the real pipeline", async ({
     request,
     fullstackEnv,

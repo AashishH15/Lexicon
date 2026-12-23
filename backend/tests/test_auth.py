@@ -425,6 +425,110 @@ def test_handshake_rejects_untrusted_or_missing_origins(client, origin):
     assert "token" not in response.json()
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+        "http://localhost:18000",
+        "http://127.0.0.1:18000",
+        "http://localhost:5199",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ],
+)
+def test_packaged_handshake_rejects_local_and_tauri_origins(
+    client, monkeypatch, origin
+):
+    """Packaged builds must not return a token to local or Tauri origins."""
+    monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    monkeypatch.delenv("LEXICON_EXTENSION_ORIGINS", raising=False)
+    response = client.post("/auth/handshake", headers={"Origin": origin})
+    assert response.status_code == 403
+    assert response.json()["error"] == "forbidden"
+    assert "token" not in response.json()
+
+
+@pytest.mark.parametrize("value", ["", "0", "false", "yes"])
+def test_handshake_requires_exact_dev_flag_value(client, monkeypatch, value):
+    """Only LEXICON_DEV_ORIGINS=1 enables local development origins."""
+    if value:
+        monkeypatch.setenv("LEXICON_DEV_ORIGINS", value)
+    else:
+        monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    response = client.post(
+        "/auth/handshake", headers={"Origin": "http://localhost:5173"}
+    )
+    assert response.status_code == 403
+    assert "token" not in response.json()
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost",
+        "http://localhost:8000",
+        "http://127.0.0.1:18000",
+        "http://localhost:5199",
+    ],
+)
+def test_dev_flag_handshake_accepts_local_vite_origins(client, monkeypatch, origin):
+    """Dev-flag mode must support local Vite development origins."""
+    monkeypatch.setenv("LEXICON_DEV_ORIGINS", "1")
+    response = client.post("/auth/handshake", headers={"Origin": origin})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ok"] is True
+    assert data["token"] == app.state.auth_token
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ],
+)
+def test_handshake_rejects_tauri_origins_even_with_dev_flag(
+    client, monkeypatch, origin
+):
+    """Tauri WebView origins never get a token from the handshake."""
+    monkeypatch.setenv("LEXICON_DEV_ORIGINS", "1")
+    response = client.post("/auth/handshake", headers={"Origin": origin})
+    assert response.status_code == 403
+    assert "token" not in response.json()
+
+
+def test_handshake_accepts_extra_chrome_extension_origin(client, monkeypatch):
+    """LEXICON_EXTENSION_ORIGINS must still allow an extra Chrome origin."""
+    origin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+    monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    monkeypatch.setenv("LEXICON_EXTENSION_ORIGINS", origin)
+    response = client.post("/auth/handshake", headers={"Origin": origin})
+    assert response.status_code == 200
+    assert response.json()["token"] == app.state.auth_token
+
+
+def test_handshake_rejects_web_origins_from_extension_override(client, monkeypatch):
+    """The extension override must not enable localhost or Tauri origins."""
+    monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    monkeypatch.setenv(
+        "LEXICON_EXTENSION_ORIGINS",
+        "http://localhost:5173,tauri://localhost",
+    )
+    for origin in ("http://localhost:5173", "tauri://localhost"):
+        response = client.post("/auth/handshake", headers={"Origin": origin})
+        assert response.status_code == 403, origin
+        assert "token" not in response.json()
+
+
 def test_handshake_accepts_pinned_chrome_extension(client):
     """Handshake must return the active session token for pinned Chrome origins."""
     response = client.post(
@@ -472,7 +576,7 @@ def test_unauthorized_response_includes_cors_for_allowed_origins(client):
     allowed_origins = [
         "http://tauri.localhost",
         "tauri://localhost",
-        "http://localhost:5173",
+        "https://tauri.localhost",
         CHROME_EXTENSION_ORIGIN,
         "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade",
     ]
@@ -483,6 +587,60 @@ def test_unauthorized_response_includes_cors_for_allowed_origins(client):
         )
         assert response.status_code == 401
         assert response.headers.get("access-control-allow-origin") == origin
+
+
+def test_packaged_unauthorized_response_omits_cors_for_local_dev_origins(
+    client, monkeypatch
+):
+    """Packaged builds must not allow CORS from local development origins."""
+    monkeypatch.delenv("LEXICON_DEV_ORIGINS", raising=False)
+    for origin in (
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost",
+        "http://localhost:18000",
+    ):
+        response = client.get(
+            "/dictionary",
+            headers={"Authorization": "Bearer expired-token", "Origin": origin},
+        )
+        assert response.status_code == 401
+        assert "access-control-allow-origin" not in response.headers
+
+
+def test_dev_flag_mode_allows_local_vite_cors_and_handshake(tmp_path):
+    """Dev-flag mode must allow local Vite CORS and handshake requests."""
+    token_path = tmp_path / "auth_token"
+    script = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(BACKEND_DIR)!r})\n"
+        "import auth\n"
+        f"auth.get_auth_token_path = lambda: Path({str(token_path)!r})\n"
+        "from fastapi.testclient import TestClient\n"
+        "from main import app\n"
+        "with TestClient(app) as client:\n"
+        "    origin = 'http://localhost:5173'\n"
+        "    handshake = client.post('/auth/handshake', headers={'Origin': origin})\n"
+        "    assert handshake.status_code == 200, handshake.text\n"
+        "    assert handshake.headers.get('access-control-allow-origin') == origin\n"
+        "    assert handshake.json()['token'] == app.state.auth_token\n"
+        "    unauth = client.get('/dictionary', headers={'Origin': origin, 'Authorization': 'Bearer wrong'})\n"
+        "    assert unauth.status_code == 401\n"
+        "    assert unauth.headers.get('access-control-allow-origin') == origin\n"
+    )
+    env = os.environ.copy()
+    env["LEXICON_DEV_ORIGINS"] = "1"
+    env.pop("LEXICON_EXTENSION_ORIGINS", None)
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=str(BACKEND_DIR),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_unauthorized_response_omits_cors_for_disallowed_origin(client):

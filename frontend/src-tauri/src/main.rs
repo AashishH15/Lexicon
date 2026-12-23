@@ -469,6 +469,12 @@ fn start_backend(
     cmd.env("LEXICON_PORT", BACKEND_PORT.to_string());
     cmd.env("LEXICON_HOST", "127.0.0.1");
     cmd.env("LEXICON_AUTH_TOKEN", &auth_token);
+    // Only development builds enable local Vite origins. Packaged builds
+    // remove any inherited flag so the handshake rejects localhost origins.
+    #[cfg(debug_assertions)]
+    cmd.env("LEXICON_DEV_ORIGINS", "1");
+    #[cfg(not(debug_assertions))]
+    cmd.env_remove("LEXICON_DEV_ORIGINS");
     if !java_home.is_empty() {
         cmd.env("LEXICON_JAVA_HOME", &java_home);
         cmd.env("JAVA_HOME", &java_home);

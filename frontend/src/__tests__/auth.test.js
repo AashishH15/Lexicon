@@ -27,6 +27,7 @@ describe("Frontend Auth & Bearer Token Management", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     delete globalThis.window;
     setCachedAuthToken("test-token");
   });
@@ -38,6 +39,31 @@ describe("Frontend Auth & Bearer Token Management", () => {
     const token = await getAuthToken();
     expect(token).toBe("tauri-secret-token");
     expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to HTTP handshake when Tauri IPC fails", async () => {
+    globalThis.window = { __TAURI_INTERNALS__: {} };
+    vi.stubEnv("VITE_LEXICON_AUTH_TOKEN", "stale-build-token");
+    mockInvoke.mockRejectedValueOnce(new Error("ipc unavailable"));
+
+    const token = await getAuthToken();
+
+    expect(token).toBeNull();
+    expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to HTTP handshake when Tauri IPC refresh fails", async () => {
+    globalThis.window = { __TAURI_INTERNALS__: {} };
+    setCachedAuthToken("cached-token");
+    mockInvoke.mockRejectedValueOnce(new Error("ipc unavailable"));
+
+    const token = await getAuthToken(true);
+
+    expect(token).toBeNull();
+    expect(mockInvoke).toHaveBeenCalledWith("get_auth_token", { refresh: true });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("retrieves token via HTTP handshake when running outside Tauri", async () => {

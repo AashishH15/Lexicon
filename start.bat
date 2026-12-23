@@ -20,7 +20,7 @@ if not exist "backend\lt\LanguageTool-6.8\languagetool-server.jar" (
 )
 
 echo Starting backend on http://localhost:8000
-start "Lexicon Backend" cmd /k "cd /d %~dp0backend & call venv\Scripts\activate.bat & uvicorn main:app --reload --port 8000"
+start "Lexicon Backend" cmd /k "cd /d %~dp0backend & call venv\Scripts\activate.bat & set LEXICON_DEV_ORIGINS=1& uvicorn main:app --reload --port 8000"
 
 if not exist "frontend\node_modules" call :setup_frontend
 

@@ -41,13 +41,12 @@ export async function getAuthToken(forceRefresh = false) {
       cachedAuthToken = forceRefresh
         ? await invoke("get_auth_token", { refresh: true })
         : await invoke("get_auth_token");
-      return cachedAuthToken;
     } catch {
-      if (forceRefresh) {
-        cachedAuthToken = null;
-      }
-      // Failed to retrieve via Tauri IPC
+      cachedAuthToken = null;
     }
+    // Packaged Tauri builds get the token from IPC only. Never fall back to
+    // the HTTP handshake, which packaged builds reject.
+    return cachedAuthToken;
   }
   if (import.meta.env.VITE_LEXICON_AUTH_TOKEN) {
     cachedAuthToken = import.meta.env.VITE_LEXICON_AUTH_TOKEN;
