@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import platform
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -11,6 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 # Pinned releases from abetlen/llama-cpp-python matching the bundled engine version.
+# SHA-256 digests come from the GitHub release asset metadata.
 PACKAGE_REGISTRY = {
     "cuda": {
         "id": "cuda",
@@ -24,6 +27,7 @@ PACKAGE_REGISTRY = {
             "https://github.com/abetlen/llama-cpp-python/releases/download/"
             "v0.3.34-cu124/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
         ),
+        "sha256": "d4655623f6256316bd66981d06dd35f2d54bccfd35b4b62ca6665ded2d237a3d",
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-cuda.dll" if sys.platform == "win32" else "libggml-cuda.so",
@@ -42,6 +46,7 @@ PACKAGE_REGISTRY = {
             "https://github.com/abetlen/llama-cpp-python/releases/download/"
             "v0.3.34-vulkan/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
         ),
+        "sha256": "8cfeb11af0405a2c76e7b93a677573575c631e8bc176b9af57a49dca7caffb17",
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-vulkan.dll" if sys.platform == "win32" else "libggml-vulkan.so",
@@ -112,6 +117,9 @@ CUDA_RUNTIME_ZIP_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/"
     "b11117/cudart-llama-bin-win-cuda-12.4-x64.zip"
 )
+CUDA_RUNTIME_ZIP_SHA256 = (
+    "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+)
 
 
 def _get_pref_file() -> Path:
@@ -161,8 +169,31 @@ def has_nvidia_gpu() -> bool:
     return bool(shutil.which("nvidia-smi"))
 
 
+def _verify_sha256(label: str, expected: str, actual: str) -> None:
+    """Check an archive digest and raise an actionable error on mismatch."""
+    expected_value = str(expected or "").strip().lower()
+    actual_value = str(actual or "").strip().lower()
+    expected_is_hex = len(expected_value) == 64 and all(
+        ch in "0123456789abcdef" for ch in expected_value
+    )
+    if not expected_is_hex:
+        raise RuntimeError(
+            f"{label} has no valid pinned SHA-256 checksum. "
+            "Reinstall Lexicon and try again."
+        )
+    if actual_value != expected_value:
+        raise RuntimeError(
+            f"Checksum mismatch for {label}. "
+            f"Expected {expected_value}, got {actual_value}. "
+            "Delete the package and try again."
+        )
+
+
 def ensure_cuda_dependencies(pkg_dir: Path) -> bool:
-    """Ensure cublas64_12.dll, cublasLt64_12.dll, and cudart64_12.dll exist in pkg_dir."""
+    """Ensure cublas64_12.dll, cublasLt64_12.dll, and cudart64_12.dll exist in pkg_dir.
+
+    Raise RuntimeError when the companion ZIP download, checksum, or files fail.
+    """
     if sys.platform != "win32":
         return True
 
@@ -233,23 +264,62 @@ def ensure_cuda_dependencies(pkg_dir: Path) -> bool:
     if not missing:
         return True
 
-    # 2. Fall back to downloading the official companion zip from llama.cpp releases
+    # 2. Fall back to the official companion zip from llama.cpp releases.
+    # Write to a temporary file so the digest is verified before extraction.
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    temp_zip_path = None
     try:
+        with tempfile.NamedTemporaryFile(
+            prefix=".cuda-runtime-",
+            suffix=".zip",
+            dir=str(pkg_dir),
+            delete=False,
+        ) as temporary_zip:
+            temp_zip_path = Path(temporary_zip.name)
+
         req = urllib.request.Request(
             CUDA_RUNTIME_ZIP_URL,
             headers={"User-Agent": "Lexicon/0.11.0"},
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            import io
+        with urllib.request.urlopen(req, timeout=30) as resp, temp_zip_path.open(
+            "wb"
+        ) as out_file:
+            while chunk := resp.read(1024 * 1024):
+                out_file.write(chunk)
+                digest.update(chunk)
 
-            content = resp.read()
-            with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                for name in missing:
-                    if name in zf.namelist():
-                        with zf.open(name) as src, open(pkg_dir / name, "wb") as dst:
-                            shutil.copyfileobj(src, dst)
-    except Exception:
-        pass
+        _verify_sha256(
+            "CUDA runtime ZIP",
+            CUDA_RUNTIME_ZIP_SHA256,
+            digest.hexdigest(),
+        )
+
+        with zipfile.ZipFile(temp_zip_path, "r") as zf:
+            names = set(zf.namelist())
+            absent = [name for name in missing if name not in names]
+            if absent:
+                raise RuntimeError(
+                    "The CUDA runtime ZIP is missing required files: "
+                    + ", ".join(absent)
+                    + ". Delete the package and try again."
+                )
+            for name in missing:
+                with zf.open(name) as src, open(pkg_dir / name, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    except zipfile.BadZipFile as exc:
+        raise RuntimeError(
+            "The CUDA runtime ZIP is not a valid ZIP archive. "
+            "Delete the package and try again."
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(
+            "Could not install the CUDA runtime files. "
+            "Check the network connection and try again."
+        ) from exc
+    finally:
+        if temp_zip_path is not None:
+            temp_zip_path.unlink(missing_ok=True)
 
     return all((pkg_dir / name).exists() for name in required_cuda_dlls)
 
@@ -440,7 +510,10 @@ def _invalidate_hardware_cache() -> None:
 
 
 def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
-    """Download wheel archive and extract libraries while caller holds download lock."""
+    """Download and verify a wheel archive, then extract libraries.
+
+    The caller holds the download lock.
+    """
     if _is_cancelled(canonical_id):
         status = get_package_status(canonical_id)
         status["state"] = "cancelled"
@@ -479,6 +552,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
     part_archive = temp_dir / f"{canonical_id}.whl"
 
     try:
+        digest = hashlib.sha256()
         req = urllib.request.Request(spec["url"], headers={"User-Agent": "Lexicon/1.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             actual_total = int(resp.headers.get("Content-Length", total_bytes))
@@ -503,6 +577,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
                     out_f.write(chunk)
                     downloaded += len(chunk)
                     bytes_since_last += len(chunk)
+                    digest.update(chunk)
 
                     now = time.time()
                     time_delta = now - last_time
@@ -520,16 +595,23 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
             return dict(PACKAGE_STATUS[canonical_id])
 
+        _verify_sha256(
+            str(spec.get("name") or canonical_id),
+            str(spec.get("sha256") or ""),
+            digest.hexdigest(),
+        )
+
         PACKAGE_STATUS[canonical_id]["state"] = "extracting"
         PACKAGE_STATUS[canonical_id]["progress_pct"] = 99.0
 
-        # Extract library files directly into package target directory
+        # Check CUDA runtime files before wheel extraction so a failed
+        # companion ZIP leaves no package DLLs behind.
+        if canonical_id == "cuda" and sys.platform == "win32":
+            ensure_cuda_dependencies(pkg_dir)
+
         pkg_dir.mkdir(parents=True, exist_ok=True)
         _extract_whl_libraries(part_archive, pkg_dir)
         shutil.rmtree(temp_dir, ignore_errors=True)
-
-        if canonical_id == "cuda" and sys.platform == "win32":
-            ensure_cuda_dependencies(pkg_dir)
 
         if _is_cancelled(canonical_id):
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
