@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 import auth
 import gpu_manager
-from ai_prefs import load_prefs, public_prefs, save_prefs
+from ai_prefs import load_prefs, normalize_lmstudio_url, public_prefs, save_prefs
 from dictionary import (
     add_word as add_dictionary_word,
 )
@@ -625,7 +625,7 @@ class AiPreferenceRequest(BaseModel):
     model_key: str = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
     ollama_model: str = ""  # Selected Ollama model name.
     lmstudio_model: str = ""  # Selected LM Studio model name.
-    lmstudio_url: str = ""  # LM Studio server URL.
+    lmstudio_url: str | None = None  # LM Studio server URL; omit to keep the saved URL.
     lmstudio_api_key: str | None = None  # Optional LM Studio API token.
     device: str | None = None  # "gpu" or "cpu"
     limit_vram_offload: bool | None = None
@@ -636,6 +636,14 @@ class AiPreferenceRequest(BaseModel):
 def ai_preference_set(request: AiPreferenceRequest):
     """Persist the user's backend choice so it survives restarts and drives
     get_backend(). The editor's AI tools read this via get_backend()."""
+    if request.lmstudio_url is not None:
+        try:
+            normalize_lmstudio_url(request.lmstudio_url)
+        except ValueError:
+            return JSONResponse(
+                status_code=400,
+                content={"error": "invalid_lmstudio_url"},
+            )
     current = load_prefs()
     backend_changed = request.backend is not None and request.backend != current.get("backend")
     model_changed = request.model_key is not None and request.model_key != current.get("model_key")

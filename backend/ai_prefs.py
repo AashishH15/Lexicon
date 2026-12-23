@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import threading
+from urllib.parse import urlsplit
 
 from model_manager import models_dir
 
@@ -35,6 +36,78 @@ _VALID_BACKENDS = ("auto", "ollama", "lmstudio", "bundled")
 _VALID_KEYS = ("2b", "0.8b", "quality")
 _VALID_DEVICES = ("cpu", "gpu")
 _LANGUAGE_RE = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+_HOST_RE = re.compile(r"^[a-z0-9._-]+$")
+_DEFAULT_LMSTUDIO_URL = "http://localhost:1234"
+
+
+def normalize_lmstudio_url(value) -> str:
+    """Validate and normalize an LM Studio base URL.
+
+    An empty value selects the default LM Studio server. Other values must use
+    HTTP or HTTPS. User info, queries, fragments, and control characters are
+    rejected. Trailing slashes and the API suffix are removed.
+    """
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("LM Studio URL must be a string.")
+    if value == "":
+        return ""
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in value):
+        raise ValueError("LM Studio URL contains whitespace or control characters.")
+    if "\\" in value or "?" in value or "#" in value:
+        raise ValueError("LM Studio URL contains unsupported characters.")
+    try:
+        parts = urlsplit(value)
+    except ValueError as exc:
+        raise ValueError("LM Studio URL is malformed.") from exc
+    scheme = parts.scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError("LM Studio URL must use HTTP or HTTPS.")
+    if "@" in parts.netloc or parts.username is not None or parts.password is not None:
+        raise ValueError("LM Studio URL must not include user info.")
+    if not parts.netloc:
+        raise ValueError("LM Studio URL must include a host.")
+    try:
+        port = parts.port
+    except ValueError as exc:
+        raise ValueError("LM Studio URL port is invalid.") from exc
+    if port is not None and port <= 0:
+        raise ValueError("LM Studio URL port is invalid.")
+    if parts.netloc.endswith(":"):
+        raise ValueError("LM Studio URL port is invalid.")
+    hostname = parts.hostname
+    if not hostname:
+        raise ValueError("LM Studio URL must include a host.")
+    host = hostname.lower()
+    if ":" in host:
+        from ipaddress import IPv6Address
+
+        try:
+            IPv6Address(host)
+        except ValueError as exc:
+            raise ValueError("LM Studio URL host is invalid.") from exc
+        netloc = f"[{host}]"
+    else:
+        if not _HOST_RE.match(host):
+            raise ValueError("LM Studio URL host is invalid.")
+        netloc = host
+    if port is not None and not (
+        (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
+    ):
+        netloc = f"{netloc}:{port}"
+    path = parts.path.rstrip("/")
+    if path == "/api/v1" or path.endswith("/api/v1"):
+        path = path[:-7]
+    elif path == "/v1" or path.endswith("/v1"):
+        path = path[:-3]
+    path = path.rstrip("/")
+    return f"{scheme}://{netloc}{path}"
+
+
+def _effective_lmstudio_url(value: str) -> str:
+    """Return the endpoint for a normalized URL. An empty URL uses the default."""
+    return value or _DEFAULT_LMSTUDIO_URL
 
 
 def normalize_language(value) -> str:
@@ -77,9 +150,13 @@ def load_prefs() -> dict:
         limit_vram_offload = bool(
             data.get("limit_vram_offload", DEFAULT_PREFS["limit_vram_offload"])
         )
-        if not isinstance(lmstudio_url, str):
-            lmstudio_url = DEFAULT_PREFS["lmstudio_url"]
         if not isinstance(lmstudio_api_key, str):
+            lmstudio_api_key = DEFAULT_PREFS["lmstudio_api_key"]
+        try:
+            lmstudio_url = normalize_lmstudio_url(lmstudio_url)
+        except ValueError:
+            # An invalid URL cannot be matched to a saved API key.
+            lmstudio_url = DEFAULT_PREFS["lmstudio_url"]
             lmstudio_api_key = DEFAULT_PREFS["lmstudio_api_key"]
         if backend not in _VALID_BACKENDS:
             backend = DEFAULT_PREFS["backend"]
@@ -105,24 +182,41 @@ def save_prefs(
     model_key: str,
     ollama_model: str = "",
     lmstudio_model: str = "",
-    lmstudio_url: str = "",
+    lmstudio_url: str | None = None,
     lmstudio_api_key: str | None = None,
     device: str | None = None,
     limit_vram_offload: bool | None = None,
     proofreading_language: str | None = None,
 ) -> dict:
-    """Persist a choice. Unknown values are coerced to defaults."""
+    """Persist a choice. Unknown values are coerced to defaults.
+
+    A changed LM Studio URL clears the saved API key unless the caller supplies
+    a replacement key in the same request. Omit the URL to keep the saved one.
+    """
     with _PREFS_LOCK:
         if backend not in _VALID_BACKENDS:
             backend = DEFAULT_PREFS["backend"]
         if model_key not in _VALID_KEYS:
             model_key = DEFAULT_PREFS["model_key"]
+        if lmstudio_url is not None:
+            normalized_url = normalize_lmstudio_url(lmstudio_url)
         current = load_prefs()
+        current_url = normalize_lmstudio_url(
+            current.get("lmstudio_url", "") or ""
+        )
+        if lmstudio_url is None:
+            normalized_url = current_url
+        next_endpoint = _effective_lmstudio_url(normalized_url)
+        current_endpoint = _effective_lmstudio_url(current_url)
+        url_changed = next_endpoint != current_endpoint
         if lmstudio_api_key is None:
-            lmstudio_api_key = current.get(
-                "lmstudio_api_key",
-                DEFAULT_PREFS["lmstudio_api_key"],
-            )
+            if url_changed:
+                lmstudio_api_key = ""
+            else:
+                lmstudio_api_key = current.get(
+                    "lmstudio_api_key",
+                    DEFAULT_PREFS["lmstudio_api_key"],
+                )
         if not isinstance(lmstudio_api_key, str):
             lmstudio_api_key = DEFAULT_PREFS["lmstudio_api_key"]
         if device is None:
@@ -144,7 +238,7 @@ def save_prefs(
             "model_key": model_key,
             "ollama_model": ollama_model,
             "lmstudio_model": lmstudio_model,
-            "lmstudio_url": lmstudio_url,
+            "lmstudio_url": normalized_url,
             "lmstudio_api_key": lmstudio_api_key.strip(),
             "device": device,
             "limit_vram_offload": bool(limit_vram_offload),

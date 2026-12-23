@@ -1154,3 +1154,111 @@ describe("ModelManager Memory Residency and Eager Switching", () => {
     }
   });
 });
+
+describe("ModelManager LM Studio URL and API key state", () => {
+  let container;
+  let root;
+
+  beforeEach(() => {
+    localStorage.clear();
+    vi.clearAllMocks();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  function lmStudioStatus(configured = true) {
+    return {
+      ollama_available: false,
+      lmstudio_available: true,
+      lmstudio_server_available: true,
+      lmstudio_auth_required: false,
+      lmstudio_models: ["qwen/qwen3-4b"],
+      lmstudio_loaded_models: ["qwen/qwen3-4b"],
+      models_ready: {},
+      model_key: "2b",
+      active_backend: "lmstudio",
+      preference: {
+        backend: "lmstudio",
+        model_key: "2b",
+        ollama_model: "",
+        lmstudio_model: "qwen/qwen3-4b",
+        lmstudio_url: "http://192.168.1.25:1234",
+        lmstudio_api_key_configured: configured,
+      },
+    };
+  }
+
+  it("shows the cleared API token state after a URL change using the saved preference", async () => {
+    localStorage.setItem("lexicon:provider-open", "lmstudio");
+    api.getAiStatus
+      .mockResolvedValueOnce(lmStudioStatus(true))
+      .mockRejectedValueOnce(new Error("status probe failed"));
+    const onPreferenceChange = vi.fn().mockResolvedValue({
+      ...lmStudioStatus(false).preference,
+      lmstudio_url: "http://localhost:1234",
+      lmstudio_api_key_configured: false,
+    });
+
+    await act(async () => {
+      root.render(
+        <ModelManager
+          mode="settings"
+          onPreferenceChange={onPreferenceChange}
+        />
+      );
+    });
+
+    const urlInput = container.querySelector("#lmstudio-server-url");
+    expect(urlInput).not.toBeNull();
+    expect(urlInput.value).toBe("http://192.168.1.25:1234");
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => button.textContent.trim() === "Clear"
+      )
+    ).toBe(true);
+
+    const setInputValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    ).set;
+    await act(async () => {
+      setInputValue.call(urlInput, "http://localhost:1234");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const checkButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent.trim() === "Check"
+    );
+    expect(checkButton).toBeDefined();
+    await act(async () => {
+      checkButton.click();
+    });
+
+    expect(onPreferenceChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lmstudio_url: "http://localhost:1234",
+        lmstudio_api_key: null,
+      })
+    );
+    expect(api.getAiStatus).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("#lmstudio-server-url").value).toBe(
+      "http://localhost:1234"
+    );
+    expect(container.querySelector("#lmstudio-api-key").placeholder).toBe(
+      "Paste the token from Manage Tokens"
+    );
+    expect(
+      Array.from(container.querySelectorAll("button")).some(
+        (button) => button.textContent.trim() === "Clear"
+      )
+    ).toBe(false);
+  });
+});

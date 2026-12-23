@@ -990,7 +990,7 @@ export default function ModelManager({
     }));
     try {
       if (onPreferenceChange) {
-        await onPreferenceChange({
+        const saved = await onPreferenceChange({
           backend: status.preference?.backend || "auto",
           model_key: modelKey,
           ollama_model: selectedOllamaModel,
@@ -998,6 +998,18 @@ export default function ModelManager({
           lmstudio_url: nextUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
+        if (saved && typeof saved === "object") {
+          if (typeof saved.lmstudio_url === "string") {
+            const savedUrl = normalizeLmStudioUrl(saved.lmstudio_url);
+            setLmStudioUrl(savedUrl);
+            setLmStudioUrlDraft(savedUrl);
+          }
+          if (typeof saved.lmstudio_api_key_configured === "boolean") {
+            setLmStudioApiKeyConfigured(saved.lmstudio_api_key_configured);
+          }
+          lmStudioApiKeyChangedRef.current = false;
+          setLmStudioApiKeyDraft("");
+        }
       }
       await refreshStatus();
     } catch {

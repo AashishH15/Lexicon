@@ -2404,7 +2404,7 @@ export default function Settings({
                           pref.lmstudio_url || "",
                           pref.lmstudio_api_key ?? null,
                           pref.device ?? null
-                        ).catch(() => { });
+                        ).catch(() => null);
                       }}
                       onConfigured={() =>
                         window.dispatchEvent(
