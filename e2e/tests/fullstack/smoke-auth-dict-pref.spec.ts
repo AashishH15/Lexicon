@@ -54,13 +54,39 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
     expect(extHandshake.headers()["access-control-allow-origin"]).toBe(
       PINNED_EXTENSION_ORIGIN,
     );
+    const extToken = ((await extHandshake.json()) as { token: string }).token;
 
-    // A valid token reaches a protected endpoint.
+    // A valid desktop token reaches a protected endpoint.
     const token = await fetchBearerToken(request, fullstackEnv);
+    expect(extToken).not.toBe(token);
     const ok = await request.get(`${backendUrl}/dictionary`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(ok.status()).toBe(200);
+
+    // The extension token reaches allowed routes and cannot mutate desktop settings.
+    const extDictionary = await request.get(`${backendUrl}/dictionary`, {
+      headers: { Authorization: `Bearer ${extToken}` },
+    });
+    expect(extDictionary.status()).toBe(200);
+    for (const path of [
+      "/ai/preference",
+      "/proofreading/language",
+      "/model/cancel",
+    ]) {
+      const forbidden = await request.post(`${backendUrl}${path}`, {
+        headers: {
+          Authorization: `Bearer ${extToken}`,
+          Origin: PINNED_EXTENSION_ORIGIN,
+        },
+        data: {},
+      });
+      expect(forbidden.status()).toBe(403);
+      expect(await forbidden.text()).not.toMatch(/"token"/);
+      expect(forbidden.headers()["access-control-allow-origin"]).toBe(
+        PINNED_EXTENSION_ORIGIN,
+      );
+    }
   });
 
   test("packaged backend rejects local and Tauri handshake origins", async ({
@@ -111,6 +137,12 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
       headers: { Authorization: `Bearer ${token}` },
     });
     expect(dict.status()).toBe(200);
+
+    const forbidden = await request.post(`${backendUrl}/ai/preference`, {
+      headers: { Authorization: `Bearer ${token}` },
+      data: { backend: "bundled" },
+    });
+    expect(forbidden.status()).toBe(403);
   });
 
   test("applies dictionary words to /grammar/check through the real pipeline", async ({

@@ -19,6 +19,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import auth  # noqa: E402
+import main  # noqa: E402
 from main import app  # noqa: E402
 
 CHROME_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg"
@@ -31,12 +32,36 @@ def client():
         yield test_client
 
 
+@pytest.fixture
+def extension_headers(client):
+    """Handshake as the pinned extension and return its bearer header."""
+    response = client.post(
+        "/auth/handshake",
+        headers={"Origin": CHROME_EXTENSION_ORIGIN},
+    )
+    token = response.json()["token"]
+    assert token == app.state.extension_auth_token
+    assert token != app.state.auth_token
+    return {"Authorization": f"Bearer {token}"}
+
+
 def test_generate_token_format():
     """The generated token must be a 64-character hexadecimal string."""
     token = auth.generate_token()
     assert isinstance(token, str)
     assert len(token) == 64
     int(token, 16)
+
+
+def test_generate_extension_token_format():
+    """Extension tokens must use the same random 64-character hex shape."""
+    first = auth.generate_extension_token()
+    second = auth.generate_extension_token()
+    assert isinstance(first, str)
+    assert len(first) == 64
+    int(first, 16)
+    assert first != second
+    assert first != auth.generate_token()
 
 
 def test_validate_token_constant_time():
@@ -74,6 +99,7 @@ def test_importing_main_does_not_create_auth_token(tmp_path):
         "import main\n"
         f"assert not Path({str(token_path)!r}).exists()\n"
         "assert not getattr(main.app.state, 'auth_token', None)\n"
+        "assert not getattr(main.app.state, 'extension_auth_token', None)\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script],
@@ -86,17 +112,29 @@ def test_importing_main_does_not_create_auth_token(tmp_path):
 
 
 def test_lifespan_creates_token_once_for_requests():
-    """Lifespan creates one token. Requests must not create more tokens."""
-    calls = []
-    original = auth.get_or_create_token
+    """Lifespan creates one desktop token and one extension token."""
+    desktop_calls = []
+    extension_calls = []
+    original_desktop = auth.get_or_create_token
+    original_extension = auth.generate_extension_token
 
-    def counting_get_or_create():
-        calls.append(1)
-        return original()
+    def counting_desktop():
+        desktop_calls.append(1)
+        return original_desktop()
 
-    with patch.object(auth, "get_or_create_token", side_effect=counting_get_or_create):
+    def counting_extension():
+        extension_calls.append(1)
+        return original_extension()
+
+    with (
+        patch.object(auth, "get_or_create_token", side_effect=counting_desktop),
+        patch.object(auth, "generate_extension_token", side_effect=counting_extension),
+    ):
         with TestClient(app) as client:
             token = app.state.auth_token
+            extension_token = app.state.extension_auth_token
+            assert len(extension_token) == 64
+            assert extension_token != token
             token_file = auth.get_auth_token_path()
             assert token_file.read_text(encoding="utf-8") == token
             handshake = client.post(
@@ -104,23 +142,31 @@ def test_lifespan_creates_token_once_for_requests():
                 headers={"Origin": CHROME_EXTENSION_ORIGIN},
             )
             assert handshake.status_code == 200
-            assert handshake.json()["token"] == token
+            assert handshake.json()["token"] == extension_token
+            assert handshake.json()["token"] != token
             dictionary = client.get(
+                "/dictionary",
+                headers={"Authorization": f"Bearer {extension_token}"},
+            )
+            assert dictionary.status_code == 200
+            desktop_dictionary = client.get(
                 "/dictionary",
                 headers={"Authorization": f"Bearer {token}"},
             )
-            assert dictionary.status_code == 200
+            assert desktop_dictionary.status_code == 200
 
-    assert len(calls) == 1
+    assert len(desktop_calls) == 1
+    assert len(extension_calls) == 1
     assert not token_file.exists()
 
 
 def test_requests_without_lifespan_do_not_create_token():
-    """A request must not replace the missing lifespan token."""
-    had_token = hasattr(app.state, "auth_token")
-    original = getattr(app.state, "auth_token", None)
-    if had_token:
-        delattr(app.state, "auth_token")
+    """A request must not replace the missing lifespan tokens."""
+    saved = {}
+    for attr in ("auth_token", "extension_auth_token"):
+        if hasattr(app.state, attr):
+            saved[attr] = getattr(app.state, attr)
+            delattr(app.state, attr)
     try:
         client = TestClient(app)
         handshake = client.post(
@@ -130,39 +176,76 @@ def test_requests_without_lifespan_do_not_create_token():
         assert handshake.status_code == 503
         assert handshake.json()["error"] == "auth_unavailable"
 
-        protected = client.get("/dictionary")
+        protected = client.get(
+            "/dictionary",
+            headers={"Authorization": f"Bearer {auth.generate_token()}"},
+        )
         assert protected.status_code == 401
         assert not auth.get_auth_token_path().exists()
     finally:
-        if had_token:
-            app.state.auth_token = original
+        for attr in ("auth_token", "extension_auth_token"):
+            if attr in saved:
+                setattr(app.state, attr, saved[attr])
+            elif hasattr(app.state, attr):
+                delattr(app.state, attr)
 
 
-def test_restarted_session_uses_injected_token_and_rejects_old_token(monkeypatch):
-    """A new session must use the injected token and reject the old token."""
-    stale_token = auth.generate_token()
-    fresh_token = auth.generate_token()
-    monkeypatch.setenv("LEXICON_AUTH_TOKEN", stale_token)
-    with TestClient(app) as client:
-        handshake = client.post(
+def test_extension_handshake_does_not_fall_back_to_desktop_token(client):
+    """The extension handshake must fail closed when its token is missing."""
+    original = app.state.extension_auth_token
+    delattr(app.state, "extension_auth_token")
+    try:
+        response = client.post(
             "/auth/handshake",
             headers={"Origin": CHROME_EXTENSION_ORIGIN},
         )
-        assert handshake.status_code == 200
-        assert handshake.json()["token"] == stale_token
+        assert response.status_code == 503
+        assert response.json() == {"error": "auth_unavailable"}
+    finally:
+        app.state.extension_auth_token = original
+
+
+def test_restarted_session_uses_injected_token_and_rejects_old_token(monkeypatch):
+    """A new session must rotate both tokens and reject old tokens."""
+    stale_token = auth.generate_token()
+    fresh_token = auth.generate_token()
+    monkeypatch.setenv("LEXICON_AUTH_TOKEN", stale_token)
+    with TestClient(app):
+        assert app.state.auth_token == stale_token
+        stale_extension_token = app.state.extension_auth_token
+        assert stale_extension_token != stale_token
 
     monkeypatch.setenv("LEXICON_AUTH_TOKEN", fresh_token)
     with TestClient(app) as client:
+        assert app.state.extension_auth_token != stale_extension_token
         old_token_response = client.get(
             "/dictionary",
             headers={"Authorization": f"Bearer {stale_token}"},
         )
         assert old_token_response.status_code == 401
+        old_extension_response = client.get(
+            "/dictionary",
+            headers={"Authorization": f"Bearer {stale_extension_token}"},
+        )
+        assert old_extension_response.status_code == 401
         new_token_response = client.get(
             "/dictionary",
             headers={"Authorization": f"Bearer {fresh_token}"},
         )
         assert new_token_response.status_code == 200
+        handshake = client.post(
+            "/auth/handshake",
+            headers={"Origin": CHROME_EXTENSION_ORIGIN},
+        )
+        assert handshake.status_code == 200
+        assert handshake.json()["token"] == app.state.extension_auth_token
+        extension_response = client.get(
+            "/dictionary",
+            headers={
+                "Authorization": f"Bearer {handshake.json()['token']}"
+            },
+        )
+        assert extension_response.status_code == 200
 
 
 def test_save_auth_token_file_applies_windows_dacl_on_nt(tmp_path, monkeypatch):
@@ -486,6 +569,7 @@ def test_dev_flag_handshake_accepts_local_vite_origins(client, monkeypatch, orig
     data = response.json()
     assert data["ok"] is True
     assert data["token"] == app.state.auth_token
+    assert data["token"] != app.state.extension_auth_token
 
 
 @pytest.mark.parametrize(
@@ -513,7 +597,8 @@ def test_handshake_accepts_extra_chrome_extension_origin(client, monkeypatch):
     monkeypatch.setenv("LEXICON_EXTENSION_ORIGINS", origin)
     response = client.post("/auth/handshake", headers={"Origin": origin})
     assert response.status_code == 200
-    assert response.json()["token"] == app.state.auth_token
+    assert response.json()["token"] == app.state.extension_auth_token
+    assert response.json()["token"] != app.state.auth_token
 
 
 def test_handshake_rejects_web_origins_from_extension_override(client, monkeypatch):
@@ -530,7 +615,7 @@ def test_handshake_rejects_web_origins_from_extension_override(client, monkeypat
 
 
 def test_handshake_accepts_pinned_chrome_extension(client):
-    """Handshake must return the active session token for pinned Chrome origins."""
+    """Handshake must return the extension token for pinned Chrome origins."""
     response = client.post(
         "/auth/handshake",
         headers={"Origin": CHROME_EXTENSION_ORIGIN},
@@ -540,7 +625,8 @@ def test_handshake_accepts_pinned_chrome_extension(client):
     assert data["ok"] is True
     assert isinstance(data["token"], str)
     assert len(data["token"]) == 64
-    assert data["token"] == app.state.auth_token
+    assert data["token"] == app.state.extension_auth_token
+    assert data["token"] != app.state.auth_token
 
 
 def test_handshake_accepts_valid_firefox_extension(client):
@@ -552,16 +638,18 @@ def test_handshake_accepts_valid_firefox_extension(client):
     assert data["ok"] is True
     assert isinstance(data["token"], str)
     assert len(data["token"]) == 64
-    assert data["token"] == app.state.auth_token
+    assert data["token"] == app.state.extension_auth_token
+    assert data["token"] != app.state.auth_token
 
 
 def test_authenticated_request_succeeds_with_handshake_token(client):
-    """Requests with a token from the handshake must succeed."""
+    """Requests with the extension handshake token must succeed on allowed routes."""
     handshake = client.post(
         "/auth/handshake",
         headers={"Origin": CHROME_EXTENSION_ORIGIN},
     )
     token = handshake.json()["token"]
+    assert token == app.state.extension_auth_token
 
     response = client.get(
         "/dictionary",
@@ -569,6 +657,140 @@ def test_authenticated_request_succeeds_with_handshake_token(client):
     )
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_extension_token_succeeds_on_allowed_routes(
+    client, extension_headers, monkeypatch
+):
+    """The extension token must reach every allowed extension route."""
+
+    class StubBackend:
+        name = "bundled"
+        model_key = "2b"
+
+        def _chat_models(self):
+            return []
+
+        def _models(self):
+            return []
+
+        def loaded_models(self):
+            return []
+
+        def server_reachable(self):
+            return False
+
+        def authentication_required(self):
+            return False
+
+        def complete(self, *_args, **_kwargs):
+            return "Rewritten."
+
+    prefs = {"backend": "bundled", "model_key": "2b"}
+    monkeypatch.setattr(main, "OllamaBackend", lambda *_a, **_k: StubBackend())
+    monkeypatch.setattr(main, "LMStudioBackend", lambda *_a, **_k: StubBackend())
+    monkeypatch.setattr(main, "load_prefs", lambda: dict(prefs))
+    monkeypatch.setattr(main, "public_prefs", lambda _prefs=None: dict(prefs))
+    monkeypatch.setattr(main, "get_backend", lambda *_a, **_k: StubBackend())
+    monkeypatch.setattr(
+        main,
+        "get_loaded_bundled_model_info",
+        lambda: {"loaded": False, "model_key": None, "device": None},
+    )
+    monkeypatch.setattr(
+        main, "get_upgrade_info", lambda _key: {"upgrade_available": False}
+    )
+    monkeypatch.setattr(main, "get_hardware_diagnostics", lambda: {})
+    monkeypatch.setattr(main, "gpu_summary_from_diagnostics", lambda _diag: {})
+    monkeypatch.setattr(main, "active_model_download", lambda: None)
+    monkeypatch.setattr(main, "models_ready", lambda: {"2b": True})
+    monkeypatch.setattr(
+        main.gpu_manager, "active_package_download", lambda: None
+    )
+    monkeypatch.setattr(
+        main, "get_dictionary", lambda: {"words": [], "revision": 1}
+    )
+    monkeypatch.setattr(
+        main,
+        "add_dictionary_word",
+        lambda word: {"words": [word], "revision": 2},
+    )
+    monkeypatch.setattr(
+        main,
+        "remove_dictionary_word",
+        lambda _word: {"words": [], "revision": 3},
+    )
+    monkeypatch.setattr(main, "check_text", lambda *_a, **_k: [])
+
+    cases = [
+        ("GET", "/dictionary", None, "words"),
+        ("POST", "/dictionary/add", {"word": "lexicon"}, "words"),
+        ("POST", "/dictionary/remove", {"word": "lexicon"}, "words"),
+        ("POST", "/grammar/check", {"text": "Hello"}, "matches"),
+        ("POST", "/transform", {"prompt": "Rewrite.", "text": "Hi."}, "text"),
+        ("GET", "/ai/status", None, "ollama_available"),
+        ("GET", "/ai/status/lite", None, "models_ready"),
+    ]
+    for method, path, body, expected_key in cases:
+        response = client.request(
+            method, path, headers=extension_headers, json=body
+        )
+        assert response.status_code == 200, (method, path, response.text)
+        assert expected_key in response.json(), (method, path, response.json())
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("POST", "/shutdown"),
+        ("POST", "/ai/restart"),
+        ("POST", "/ai/load"),
+        ("POST", "/model/load"),
+        ("POST", "/ai/unload"),
+        ("POST", "/model/unload"),
+        ("POST", "/languagetool/unload"),
+        ("GET", "/model/status"),
+        ("GET", "/ai/hardware"),
+        ("GET", "/ai/gpu/packages"),
+        ("POST", "/ai/gpu/packages/install"),
+        ("POST", "/ai/gpu/packages/cancel"),
+        ("POST", "/ai/gpu/packages/uninstall"),
+        ("POST", "/ai/gpu/packages/activate"),
+        ("POST", "/ai/hardware/settings"),
+        ("GET", "/ai/preference"),
+        ("POST", "/ai/preference"),
+        ("POST", "/proofreading/language"),
+        ("POST", "/model/cancel"),
+        ("POST", "/transform/cancel"),
+        ("POST", "/model/delete"),
+        ("POST", "/model/cleanup-legacy"),
+        ("POST", "/model/verify"),
+        ("POST", "/model/download"),
+    ],
+)
+def test_extension_token_gets_403_on_desktop_only_routes(
+    client, extension_headers, method, path
+):
+    """The extension token must not reach desktop-only routes."""
+    headers = {**extension_headers, "Origin": CHROME_EXTENSION_ORIGIN}
+    response = client.request(method, path, headers=headers)
+    assert response.status_code == 403
+    assert response.json() == {
+        "error": "forbidden",
+        "detail": "Token scope does not allow this endpoint",
+    }
+    assert response.headers.get("access-control-allow-origin") == CHROME_EXTENSION_ORIGIN
+
+
+def test_desktop_token_reaches_desktop_only_endpoint(client, monkeypatch):
+    """The desktop token must keep full access to desktop-only routes."""
+    monkeypatch.setattr(main, "public_prefs", lambda: {"backend": "bundled"})
+    response = client.get(
+        "/ai/preference",
+        headers={"Authorization": f"Bearer {app.state.auth_token}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["backend"] == "bundled"
 
 
 def test_unauthorized_response_includes_cors_for_allowed_origins(client):

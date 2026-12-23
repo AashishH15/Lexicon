@@ -20,6 +20,15 @@ def generate_token() -> str:
     return secrets.token_hex(TOKEN_BYTE_LENGTH)
 
 
+def generate_extension_token() -> str:
+    """Generate a random token for a browser extension session.
+
+    The function uses the same 32-byte cryptographic source as the desktop
+    token. The daemon keeps this token in memory only.
+    """
+    return generate_token()
+
+
 def get_auth_token_path() -> Path:
     """Resolve the platform path for the ephemeral auth token file.
 

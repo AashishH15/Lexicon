@@ -76,6 +76,7 @@ async def lifespan(app: FastAPI):
     # stopped local server can take several seconds to time out, and Tauri
     # waits for this sidecar before showing the first window.
     app.state.auth_token = auth.get_or_create_token()
+    app.state.extension_auth_token = auth.generate_extension_token()
     try:
         yield
     finally:
@@ -144,31 +145,47 @@ def _cors_origin_regex() -> str:
     return EXTENSION_ORIGIN_REGEX
 
 
-def _handshake_origin_allowed(origin: str) -> bool:
-    """Return True only for pinned extensions and enabled dev origins.
+def _handshake_origin_scope(origin: str) -> str | None:
+    """Return the token scope for an allowed handshake origin.
 
-    The function rejects Tauri WebView origins. The desktop WebView gets
-    its token from the Tauri command, not from the handshake.
-    The function rejects local development origins unless
-    LEXICON_DEV_ORIGINS=1 is set.
+    Extension origins get the extension scope. Local development origins
+    get the desktop scope only when LEXICON_DEV_ORIGINS=1 is set.
+    Tauri WebView origins never get a token from the handshake.
     """
     if origin in EXTENSION_ORIGINS:
-        return True
+        return "extension"
     if origin in _extra_extension_origins() and origin.startswith(
         "chrome-extension://"
     ):
-        return True
+        return "extension"
     if re.fullmatch(EXTENSION_ORIGIN_REGEX, origin):
-        return True
-    return bool(
-        _dev_origins_enabled() and re.fullmatch(DEV_ORIGIN_REGEX, origin)
-    )
+        return "extension"
+    if _dev_origins_enabled() and re.fullmatch(DEV_ORIGIN_REGEX, origin):
+        return "desktop"
+    return None
+
+
+# Routes that an extension-scoped token may call. The method is part of the
+# allow list so the token gets one action at each path.
+EXTENSION_ALLOWED_ROUTES = frozenset(
+    {
+        ("POST", "/grammar/check"),
+        ("GET", "/dictionary"),
+        ("POST", "/dictionary/add"),
+        ("POST", "/dictionary/remove"),
+        ("POST", "/transform"),
+        ("GET", "/ai/status"),
+        ("GET", "/ai/status/lite"),
+    }
+)
 
 
 @app.middleware("http")
 async def authenticate_request(request: Request, call_next):
     """Verify that requests to protected endpoints include a valid bearer token.
 
+    The desktop token can call every protected endpoint. The extension token
+    can call only the extension allow list and gets 403 on other endpoints.
     Public probes (/health, /extension/ping) and handshake (/auth/handshake)
     stay accessible without a token. OPTIONS preflight passes through.
     """
@@ -181,15 +198,27 @@ async def authenticate_request(request: Request, call_next):
 
     header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
     candidate = header[7:].strip() if header.startswith("Bearer ") else ""
-    expected = getattr(app.state, "auth_token", None) or ""
+    desktop_token = getattr(app.state, "auth_token", None) or ""
 
-    if not auth.validate_token(candidate, expected):
+    if auth.validate_token(candidate, desktop_token):
+        return await call_next(request)
+
+    extension_token = getattr(app.state, "extension_auth_token", None) or ""
+    if auth.validate_token(candidate, extension_token):
+        if (request.method, path) in EXTENSION_ALLOWED_ROUTES:
+            return await call_next(request)
         return JSONResponse(
-            status_code=401,
-            content={"error": "unauthorized", "detail": "Missing or invalid bearer token"},
+            status_code=403,
+            content={
+                "error": "forbidden",
+                "detail": "Token scope does not allow this endpoint",
+            },
         )
 
-    return await call_next(request)
+    return JSONResponse(
+        status_code=401,
+        content={"error": "unauthorized", "detail": "Missing or invalid bearer token"},
+    )
 
 
 # Register CORS after authentication so FastAPI executes it outermost.
@@ -207,18 +236,22 @@ app.add_middleware(
 def auth_handshake(request: Request):
     """Return the active bearer token to verified extension or dev origins.
 
+    Extension origins get the extension-scoped token. Local development
+    origins get the desktop token only when LEXICON_DEV_ORIGINS=1 is set.
     The function rejects Tauri WebView and local origins in packaged builds.
     It returns 403 Forbidden for origins outside the handshake allow list.
     It returns 503 if the token is not ready.
     """
     origin = request.headers.get("origin") or request.headers.get("Origin") or ""
-    if not _handshake_origin_allowed(origin):
+    scope = _handshake_origin_scope(origin)
+    if scope is None:
         return JSONResponse(
             status_code=403,
             content={"error": "forbidden", "detail": "Disallowed handshake origin"},
         )
 
-    token = getattr(app.state, "auth_token", None)
+    state_attr = "extension_auth_token" if scope == "extension" else "auth_token"
+    token = getattr(app.state, state_attr, None)
     if not token:
         return JSONResponse(
             status_code=503,
