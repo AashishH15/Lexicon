@@ -231,6 +231,329 @@ function sanitizeCssText(css) {
   return String(css ?? "").replace(/</g, "\\3c ");
 }
 
+const ALLOWED_EXPORT_TAGS = new Set([
+  "a",
+  "abbr",
+  "annotation",
+  "b",
+  "blockquote",
+  "br",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "del",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "hr",
+  "i",
+  "img",
+  "input",
+  "ins",
+  "kbd",
+  "label",
+  "li",
+  "mark",
+  "math",
+  "menclose",
+  "mfrac",
+  "mi",
+  "mlabeledtr",
+  "mn",
+  "mo",
+  "mover",
+  "mpadded",
+  "mphantom",
+  "mrel",
+  "mroot",
+  "mrow",
+  "mspace",
+  "msqrt",
+  "mstyle",
+  "msub",
+  "msubsup",
+  "msup",
+  "mtable",
+  "mtd",
+  "mtext",
+  "mtr",
+  "munder",
+  "munderover",
+  "ol",
+  "p",
+  "path",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "semantics",
+  "small",
+  "span",
+  "strike",
+  "strong",
+  "sub",
+  "sup",
+  "svg",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "time",
+  "tr",
+  "u",
+  "ul",
+  "var",
+]);
+
+const DROPPED_EXPORT_TAGS = new Set([
+  "applet",
+  "base",
+  "embed",
+  "form",
+  "frame",
+  "frameset",
+  "iframe",
+  "link",
+  "meta",
+  "noscript",
+  "object",
+  "script",
+  "style",
+  "template",
+]);
+
+const GLOBAL_EXPORT_ATTRS = new Set([
+  "aria-hidden",
+  "class",
+  "dir",
+  "lang",
+  "role",
+  "style",
+  "title",
+]);
+
+const TAG_EXPORT_ATTRS = {
+  annotation: new Set(["encoding"]),
+  col: new Set(["span", "width"]),
+  colgroup: new Set(["span"]),
+  div: new Set(["data-latex", "data-type"]),
+  img: new Set(["alt", "height", "width"]),
+  input: new Set(["checked", "disabled", "type"]),
+  li: new Set(["data-checked", "data-type"]),
+  math: new Set(["xmlns"]),
+  mi: new Set(["mathvariant"]),
+  ol: new Set(["start"]),
+  path: new Set(["d"]),
+  span: new Set(["data-latex", "data-type"]),
+  svg: new Set(["height", "preserveaspectratio", "viewbox", "width", "xmlns"]),
+  td: new Set(["colspan", "rowspan"]),
+  th: new Set(["colspan", "rowspan"]),
+  ul: new Set(["data-type"]),
+};
+
+const EXPORT_ATTR_NAME_MAP = {
+  preserveaspectratio: "preserveAspectRatio",
+  viewbox: "viewBox",
+};
+
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+
+const ALLOWED_STYLE_PROPERTIES = new Set([
+  "background-color",
+  "border",
+  "border-bottom",
+  "border-bottom-color",
+  "border-bottom-width",
+  "border-collapse",
+  "border-color",
+  "border-left",
+  "border-right",
+  "border-right-width",
+  "border-style",
+  "border-top",
+  "border-top-width",
+  "border-width",
+  "bottom",
+  "color",
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
+  "height",
+  "line-height",
+  "margin",
+  "margin-bottom",
+  "margin-left",
+  "margin-right",
+  "margin-top",
+  "min-width",
+  "padding",
+  "padding-left",
+  "padding-right",
+  "position",
+  "text-align",
+  "text-decoration",
+  "text-indent",
+  "top",
+  "vertical-align",
+  "width",
+]);
+
+const UNSAFE_STYLE_VALUE_RE =
+  /[<>\\]|url\s*\(|expression\s*\(|@import|javascript:|vbscript:|behavior\s*:|-moz-binding/i;
+const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+const SAFE_DATA_IMAGE_RE =
+  /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=]+$/i;
+const SAFE_IMAGE_URL_BASE = "https://lexicon.invalid/";
+const SAFE_IMAGE_URL_ORIGIN = "https://lexicon.invalid";
+
+function sanitizeStyleValue(value) {
+  const declarations = [];
+  for (const declaration of String(value ?? "").split(";")) {
+    const colon = declaration.indexOf(":");
+    if (colon <= 0) continue;
+    const property = declaration.slice(0, colon).trim().toLowerCase();
+    const propertyValue = declaration.slice(colon + 1).trim();
+    if (!ALLOWED_STYLE_PROPERTIES.has(property)) continue;
+    if (!propertyValue || UNSAFE_STYLE_VALUE_RE.test(propertyValue)) continue;
+    if (property === "position" && propertyValue.toLowerCase() !== "relative") {
+      continue;
+    }
+    declarations.push(`${property}: ${propertyValue}`);
+  }
+  return declarations.join("; ");
+}
+
+function sanitizeLinkHref(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  try {
+    const parsed = new URL(raw);
+    return SAFE_LINK_PROTOCOLS.has(parsed.protocol) ? raw : "";
+  } catch {
+    return "";
+  }
+}
+
+function sanitizeImageSrc(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  if (SAFE_DATA_IMAGE_RE.test(raw)) return raw;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) return "";
+  try {
+    const parsed = new URL(raw, SAFE_IMAGE_URL_BASE);
+    if (parsed.protocol !== "https:" || parsed.origin !== SAFE_IMAGE_URL_ORIGIN) {
+      return "";
+    }
+  } catch {
+    return "";
+  }
+  return raw;
+}
+
+function copyAllowedAttributes(source, target, tag) {
+  const tagAttrs = TAG_EXPORT_ATTRS[tag];
+  for (const attr of Array.from(source.attributes)) {
+    const name = attr.name.toLowerCase();
+    if (name === "style") {
+      const safeStyle = sanitizeStyleValue(attr.value);
+      if (safeStyle) target.setAttribute("style", safeStyle);
+      continue;
+    }
+    if (GLOBAL_EXPORT_ATTRS.has(name) || tagAttrs?.has(name)) {
+      target.setAttribute(EXPORT_ATTR_NAME_MAP[name] || name, attr.value);
+    }
+  }
+}
+
+function appendSanitizedChildren(source, target, outDoc) {
+  for (const child of Array.from(source.childNodes)) {
+    appendSanitizedNode(child, target, outDoc);
+  }
+}
+
+function appendSanitizedNode(source, target, outDoc) {
+  if (source.nodeType === 3) {
+    target.appendChild(outDoc.createTextNode(source.nodeValue || ""));
+    return;
+  }
+  if (source.nodeType !== 1) return;
+
+  const tag = source.tagName.toLowerCase();
+  if (DROPPED_EXPORT_TAGS.has(tag)) return;
+  if (!ALLOWED_EXPORT_TAGS.has(tag)) {
+    appendSanitizedChildren(source, target, outDoc);
+    return;
+  }
+
+  if (tag === "a") {
+    const href = sanitizeLinkHref(source.getAttribute("href"));
+    if (!href) {
+      appendSanitizedChildren(source, target, outDoc);
+      return;
+    }
+    const link = outDoc.createElement("a");
+    copyAllowedAttributes(source, link, tag);
+    link.setAttribute("href", href);
+    // Keep document links out of the privileged print preview origin.
+    link.setAttribute("target", "_blank");
+    link.setAttribute("rel", "noopener noreferrer");
+    appendSanitizedChildren(source, link, outDoc);
+    target.appendChild(link);
+    return;
+  }
+
+  if (tag === "img") {
+    const src = sanitizeImageSrc(source.getAttribute("src"));
+    if (!src) return;
+    const image = outDoc.createElement("img");
+    copyAllowedAttributes(source, image, tag);
+    image.setAttribute("src", src);
+    target.appendChild(image);
+    return;
+  }
+
+  if (tag === "input") {
+    if ((source.getAttribute("type") || "").toLowerCase() !== "checkbox") return;
+    const input = outDoc.createElement("input");
+    copyAllowedAttributes(source, input, tag);
+    input.setAttribute("type", "checkbox");
+    if (source.hasAttribute("checked")) input.setAttribute("checked", "checked");
+    if (source.hasAttribute("disabled")) input.setAttribute("disabled", "");
+    target.appendChild(input);
+    return;
+  }
+
+  const element =
+    tag === "svg" || tag === "path"
+      ? outDoc.createElementNS(SVG_NAMESPACE, tag)
+      : outDoc.createElement(tag);
+  copyAllowedAttributes(source, element, tag);
+  appendSanitizedChildren(source, element, outDoc);
+  target.appendChild(element);
+}
+
+function sanitizeExportHtml(html) {
+  const source = new DOMParser().parseFromString(String(html ?? ""), "text/html");
+  const container = source.createElement("div");
+  appendSanitizedChildren(source.body, container, source);
+  return container.innerHTML;
+}
+
 function appendCustomStyle(doc, customCss) {
   const safeCss = sanitizeCssText(customCss);
   const container = doc?.head || doc?.body || doc?.documentElement;
@@ -262,12 +585,12 @@ export async function buildExportHtml(html, css, title = "Document") {
 <style>
 ${BASE_EXPORT_CSS}
 ${sanitizeCssText(css)}
-${katexCss}
+${sanitizeCssText(katexCss)}
 </style>
 </head>
 <body>
 <main class="lex-export ProseMirror">
-${html}
+${sanitizeExportHtml(html)}
 </main>
 </body>
 </html>

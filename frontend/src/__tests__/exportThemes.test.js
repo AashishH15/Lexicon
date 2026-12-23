@@ -7,6 +7,10 @@ import {
   printExportHtml,
 } from "../exportThemes.js";
 
+vi.mock("katex/dist/katex.min.css?inline", () => ({
+  default: ".katex-test {} </style><script>alert(9)</script>",
+}));
+
 describe("theme catalog", () => {
   it("exports four themes with unique ids and complete metadata", () => {
     expect(EXPORT_THEMES.length).toBe(4);
@@ -130,6 +134,190 @@ describe("buildExportHtml", () => {
     expect(html).not.toContain("<script>alert(1)</script>");
     expect(html).not.toContain("<script>alert(2)</script>");
     expect(html).toContain("<title>Doc &lt;/title&gt;&lt;script&gt;alert(2)&lt;/script&gt;</title>");
+  });
+
+  it("escapes style breakouts in KaTeX CSS", async () => {
+    const html = await buildExportHtml("<p>Math</p>", "");
+    expect(html).toContain(".katex-test {}");
+    expect(html).not.toContain("</style><script>");
+    expect(html).not.toContain("<script>alert(9)</script>");
+  });
+
+  it("neutralizes active HTML and unsafe URLs in exported body content", async () => {
+    const malicious = [
+      "<h1>Safe heading</h1>",
+      '<p style="color: navy; position: fixed; background-image: url(https://evil.example/bg.png)" onclick="alert(1)">Safe <strong>bold</strong> <a href="https://example.com/docs">safe link</a> <a href="javascript:alert(1)">bad link</a> <a href="vbscript:msgbox(1)">vb link</a> <a href="java&#10;script:alert(2)">split link</a></p>',
+      "<script>window.__exportPwned = true</script>",
+      "<style>.x { color: red; }</style></style><script>window.__exportPwned = true</script>",
+      '<iframe src="https://evil.example/frame" srcdoc="<script>alert(1)</script>"></iframe>',
+      '<object data="https://evil.example/object"></object><embed src="https://evil.example/embed">',
+      '<link rel="stylesheet" href="https://evil.example/x.css"><meta http-equiv="refresh" content="0;url=https://evil.example"><base href="https://evil.example/">',
+      '<form action="https://evil.example/submit"><input type="text" name="q"><button type="submit">Send</button></form>',
+      '<img src="https://evil.example/pixel.png" alt="remote" onerror="window.__exportPwned = true">',
+      '<p><img src="x" alt="relative" onerror="window.__exportPwned = true"></p>',
+      '<p><img src="data:image/png;base64,AA" alt="local" onerror="window.__exportPwned = true"></p>',
+      '<svg onload="window.__exportPwned = true"><script>alert(1)</script><foreignObject><img src="https://evil.example/nested.png" onerror="window.__exportPwned = true"></foreignObject><a xlink:href="javascript:alert(3)">svg link</a><path d="M0 0"></path></svg>',
+      "<p>Tail text</p>",
+    ].join("");
+
+    const html = await buildExportHtml(
+      malicious,
+      getThemeById("minimal").css,
+      "Safe"
+    );
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.querySelector("main.lex-export");
+
+    expect(main).toBeTruthy();
+    expect(main.querySelector("script")).toBeNull();
+    expect(main.querySelector("style")).toBeNull();
+    expect(main.querySelector("iframe")).toBeNull();
+    expect(main.querySelector("object")).toBeNull();
+    expect(main.querySelector("embed")).toBeNull();
+    expect(main.querySelector("link")).toBeNull();
+    expect(main.querySelector("meta")).toBeNull();
+    expect(main.querySelector("base")).toBeNull();
+    expect(main.querySelector("form")).toBeNull();
+    expect(main.querySelector("button")).toBeNull();
+    expect(main.querySelector('input[type="text"]')).toBeNull();
+    expect(main.querySelectorAll("[onerror], [onclick], [onload]")).toHaveLength(0);
+    expect(main.querySelectorAll("svg script, svg foreignObject")).toHaveLength(0);
+    expect(main.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(html).not.toContain("xlink:href");
+    expect(html).not.toContain("javascript:alert(3)");
+    expect(main.querySelector("svg path").getAttribute("d")).toBe("M0 0");
+    expect(main.querySelector('a[href^="vbscript:"]')).toBeNull();
+    expect(main.querySelectorAll("a")).toHaveLength(1);
+    const safeLink = main.querySelector('a[href="https://example.com/docs"]');
+    expect(safeLink).toBeTruthy();
+    expect(safeLink.textContent).toBe("safe link");
+    expect(safeLink.getAttribute("target")).toBe("_blank");
+    expect(safeLink.getAttribute("rel")).toBe("noopener noreferrer");
+    const imgs = Array.from(main.querySelectorAll("img"));
+    expect(imgs.map((img) => img.getAttribute("src")).sort()).toEqual([
+      "data:image/png;base64,AA",
+      "x",
+    ]);
+    const styledParagraph = Array.from(main.querySelectorAll("p")).find(
+      (p) => p.textContent.includes("Safe")
+    );
+    expect(styledParagraph.getAttribute("style")).toContain("color");
+    expect(styledParagraph.getAttribute("style")).not.toContain("url");
+    expect(styledParagraph.getAttribute("style")).not.toContain("position");
+    expect(main.textContent).toContain("bad link");
+    expect(main.textContent).toContain("vb link");
+    expect(main.textContent).toContain("split link");
+    expect(main.textContent).toContain("Tail text");
+    expect(html).not.toContain("__exportPwned");
+    expect(html).not.toContain("srcdoc");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("evil.example");
+  });
+
+  it("drops ambiguous and remote image URLs while keeping local paths", async () => {
+    const content = [
+      "<p>",
+      '<img src="//evil.example/a.png" alt="a">',
+      '<img src="/\\evil.example/b.png" alt="b">',
+      '<img src="\\\\evil.example/c.png" alt="c">',
+      '<img src="https:evil.example/d.png" alt="d">',
+      '<img src="data:image/svg+xml;base64,AA" alt="e">',
+      '<img src="/local.png" alt="local">',
+      "</p>",
+    ].join("");
+
+    const html = await buildExportHtml(content, "");
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const imgs = Array.from(parsed.querySelectorAll("main.lex-export img"));
+
+    expect(imgs.map((img) => img.getAttribute("src"))).toEqual(["/local.png"]);
+  });
+
+  it("preserves rich text, tables, task lists, code, math, links, and local images", async () => {
+    const content = [
+      "<h1>Heading</h1>",
+      '<p style="text-indent: 2em; text-align: center"><strong>Bold</strong> <em>Italic</em> <u>Under</u> <s>Strike</s> <mark>Highlight</mark> <code>inline()</code> <a href="mailto:docs@example.com">mail</a></p>',
+      '<table><thead><tr><th colspan="2">Metric</th></tr></thead><tbody><tr><td>Alpha</td><td>1</td></tr></tbody></table>',
+      '<ul data-type="taskList"><li data-type="taskItem" data-checked="true"><label><input type="checkbox" checked="checked"><span></span></label><div><p>Done</p></div></li><li data-type="taskItem" data-checked="false"><label><input type="checkbox"><span></span></label><div><p>Todo</p></div></li></ul>',
+      '<pre><code class="language-js">const x = 1 &lt; 2;</code></pre>',
+      "<blockquote><p>Quoted</p></blockquote>",
+      '<div data-type="block-math" data-latex="a^2 + b^2 = c^2"></div>',
+      '<p>Inline <span data-type="inline-math" data-latex="E = mc^2"></span></p>',
+      '<p><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mfrac><mi mathvariant="double-struck">R</mi><mi>x</mi></mfrac><msqrt><mi>x</mi></msqrt></mrow><annotation encoding="application/x-tex">frac</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="sqrt mord" style="position: relative; top: 0em;"><svg xmlns="http://www.w3.org/2000/svg" width="400em" height="1.08em" viewBox="0 0 400000 1080" preserveAspectRatio="xMinYMin slice"><path d="M95,702c-2.7,0,-7.17,-2.7"></path></svg></span></span></span></p>',
+      '<ol start="3"><li><p>Third</p></li></ol>',
+      '<p><img src="data:image/png;base64,AA" alt="Chart"></p>',
+    ].join("");
+
+    const html = await buildExportHtml(
+      content,
+      getThemeById("academic").css,
+      "Rich Doc"
+    );
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    const main = parsed.querySelector("main.lex-export");
+
+    expect(main.querySelector("h1").textContent).toBe("Heading");
+    expect(main.querySelector("p[style]").getAttribute("style")).toContain(
+      "text-indent: 2em"
+    );
+    expect(main.querySelector("p[style]").getAttribute("style")).toContain(
+      "text-align: center"
+    );
+    expect(main.querySelector("strong").textContent).toBe("Bold");
+    expect(main.querySelector("em").textContent).toBe("Italic");
+    expect(main.querySelector("u").textContent).toBe("Under");
+    expect(main.querySelector("s").textContent).toBe("Strike");
+    expect(main.querySelector("mark").textContent).toBe("Highlight");
+    expect(main.querySelector("code").textContent).toBe("inline()");
+    expect(
+      main.querySelector('a[href="mailto:docs@example.com"]').textContent
+    ).toBe("mail");
+    expect(main.querySelector("table th").textContent).toBe("Metric");
+    expect(main.querySelector("table th").getAttribute("colspan")).toBe("2");
+    expect(main.querySelector("table td").textContent).toBe("Alpha");
+    expect(main.querySelector('ul[data-type="taskList"]')).toBeTruthy();
+    const items = main.querySelectorAll('li[data-type="taskItem"]');
+    expect(items).toHaveLength(2);
+    expect(items[0].getAttribute("data-checked")).toBe("true");
+    expect(
+      items[0].querySelector('input[type="checkbox"]').hasAttribute("checked")
+    ).toBe(true);
+    expect(
+      items[1].querySelector('input[type="checkbox"]').hasAttribute("checked")
+    ).toBe(false);
+    expect(main.querySelector("pre code").getAttribute("class")).toBe(
+      "language-js"
+    );
+    expect(main.querySelector("pre code").textContent).toBe("const x = 1 < 2;");
+    expect(main.querySelector("blockquote p").textContent).toBe("Quoted");
+    expect(
+      main.querySelector('[data-type="block-math"]').getAttribute("data-latex")
+    ).toBe("a^2 + b^2 = c^2");
+    expect(
+      main.querySelector('[data-type="inline-math"]').getAttribute("data-latex")
+    ).toBe("E = mc^2");
+    expect(main.querySelector("span.katex")).toBeTruthy();
+    const fraction = main.querySelector("math mfrac mi");
+    expect(fraction.textContent).toBe("R");
+    expect(fraction.getAttribute("mathvariant")).toBe("double-struck");
+    expect(main.querySelector("math msqrt mi").textContent).toBe("x");
+    expect(
+      main.querySelector('annotation[encoding="application/x-tex"]').textContent
+    ).toBe("frac");
+    const svg = main.querySelector("svg");
+    expect(svg).toBeTruthy();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 400000 1080");
+    expect(svg.getAttribute("preserveAspectRatio")).toBe("xMinYMin slice");
+    expect(main.querySelector("svg path").getAttribute("d")).toBe(
+      "M95,702c-2.7,0,-7.17,-2.7"
+    );
+    expect(main.querySelector("span.sqrt").getAttribute("style")).toContain(
+      "position: relative"
+    );
+    expect(main.querySelector("ol").getAttribute("start")).toBe("3");
+    const img = main.querySelector("img");
+    expect(img.getAttribute("src")).toBe("data:image/png;base64,AA");
+    expect(img.getAttribute("alt")).toBe("Chart");
   });
 });
 
