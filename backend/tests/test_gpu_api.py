@@ -16,9 +16,9 @@ from main import app  # noqa: E402
 
 @pytest.fixture
 def client():
-    c = TestClient(app)
-    c.headers["Authorization"] = f"Bearer {app.state.auth_token}"
-    return c
+    with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        yield c
 
 
 def test_ai_gpu_packages_get(client):

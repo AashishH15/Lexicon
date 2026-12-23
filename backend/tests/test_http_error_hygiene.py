@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -19,10 +20,11 @@ SECRET_PATH = r"C:\Users\secret\AppData\Lexicon\models\secret.gguf"
 SECRET_MARKER = "secret.gguf"
 
 
-def _auth_client():
-    client = TestClient(app)
-    client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
-    return client
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        test_client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        yield test_client
 
 
 def test_grammar_check_keeps_java_hint_without_exception_text(monkeypatch):
@@ -54,9 +56,9 @@ def test_grammar_check_uses_generic_detail_for_other_failures(monkeypatch):
     assert SECRET_PATH not in json.dumps(body)
 
 
-def test_model_delete_does_not_echo_oserror_text():
+def test_model_delete_does_not_echo_oserror_text(client):
     with patch("main.delete_model", side_effect=OSError(f"locked {SECRET_PATH}")):
-        response = _auth_client().post("/model/delete", json={"model_key": "2b"})
+        response = client.post("/model/delete", json={"model_key": "2b"})
 
     body = response.json()
     assert response.status_code == 500
@@ -64,12 +66,12 @@ def test_model_delete_does_not_echo_oserror_text():
     assert SECRET_PATH not in json.dumps(body)
 
 
-def test_model_download_does_not_echo_runtime_error_text():
+def test_model_download_does_not_echo_runtime_error_text(client):
     with patch(
         "main.download_model",
         side_effect=RuntimeError(f"disk full at {SECRET_PATH}"),
     ):
-        response = _auth_client().post("/model/download", json={"model_key": "2b"})
+        response = client.post("/model/download", json={"model_key": "2b"})
 
     body = response.json()
     assert response.status_code == 500
@@ -77,7 +79,7 @@ def test_model_download_does_not_echo_runtime_error_text():
     assert SECRET_PATH not in json.dumps(body)
 
 
-def test_transform_does_not_echo_inference_error_text():
+def test_transform_does_not_echo_inference_error_text(client):
     class BoomBackend:
         name = "bundled"
 
@@ -85,7 +87,7 @@ def test_transform_does_not_echo_inference_error_text():
             raise InferenceUnavailable(f"missing weights at {SECRET_PATH}")
 
     with patch("main.get_backend", return_value=BoomBackend()):
-        response = _auth_client().post(
+        response = client.post(
             "/transform",
             json={"prompt": "Rewrite.", "text": "Hello."},
         )
@@ -96,7 +98,7 @@ def test_transform_does_not_echo_inference_error_text():
     assert SECRET_PATH not in json.dumps(body)
 
 
-def test_model_cleanup_legacy_does_not_echo_oserror_text(tmp_path):
+def test_model_cleanup_legacy_does_not_echo_oserror_text(tmp_path, client):
     import model_manager
 
     legacy_file = tmp_path / model_manager.MODELS["legacy-2b"]["filename"]
@@ -111,7 +113,7 @@ def test_model_cleanup_legacy_does_not_echo_oserror_text(tmp_path):
         patch("main.verify_model_runs", return_value=True),
         patch("model_manager.os.remove", side_effect=PermissionError(f"locked {SECRET_PATH}")),
     ):
-        response = _auth_client().post("/model/cleanup-legacy", json={"model_key": "2b"})
+        response = client.post("/model/cleanup-legacy", json={"model_key": "2b"})
 
     assert response.status_code == 500
     serialized = json.dumps(response.json())
@@ -119,7 +121,7 @@ def test_model_cleanup_legacy_does_not_echo_oserror_text(tmp_path):
     assert SECRET_PATH not in response.text
 
 
-def test_model_download_does_not_echo_returned_status_errors():
+def test_model_download_does_not_echo_returned_status_errors(client):
     status = {
         "state": "error",
         "bytes_done": 0,
@@ -128,14 +130,16 @@ def test_model_download_does_not_echo_returned_status_errors():
         "cleanup_error": f"locked {SECRET_PATH}",
     }
     with patch("main.download_model", return_value=status):
-        response = _auth_client().post("/model/download", json={"model_key": "2b"})
+        response = client.post("/model/download", json={"model_key": "2b"})
 
     serialized = json.dumps(response.json())
     assert SECRET_MARKER not in serialized
     assert SECRET_PATH not in response.text
 
 
-def test_model_status_does_not_leak_exception_text_after_failed_download(tmp_path):
+def test_model_status_does_not_leak_exception_text_after_failed_download(
+    tmp_path, client
+):
     import model_manager
 
     model_manager.MODEL_STATUS.clear()
@@ -148,8 +152,8 @@ def test_model_status_does_not_leak_exception_text_after_failed_download(tmp_pat
                 side_effect=OSError(f"cannot access {SECRET_PATH}"),
             ),
         ):
-            _auth_client().post("/model/download", json={"model_key": "2b"})
-            status_resp = _auth_client().get("/model/status?key=2b")
+            client.post("/model/download", json={"model_key": "2b"})
+            status_resp = client.get("/model/status?key=2b")
 
         serialized = json.dumps(status_resp.json())
         assert SECRET_MARKER not in serialized

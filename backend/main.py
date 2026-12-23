@@ -83,7 +83,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-app.state.auth_token = auth.get_or_create_token()
 
 # Pinned extension origins. The local API is not open to arbitrary
 # extensions.
@@ -147,7 +146,7 @@ async def authenticate_request(request: Request, call_next):
 
     header = request.headers.get("authorization") or request.headers.get("Authorization") or ""
     candidate = header[7:].strip() if header.startswith("Bearer ") else ""
-    expected = getattr(app.state, "auth_token", None) or auth.get_or_create_token()
+    expected = getattr(app.state, "auth_token", None) or ""
 
     if not auth.validate_token(candidate, expected):
         return JSONResponse(
@@ -175,6 +174,7 @@ def auth_handshake(request: Request):
 
     The endpoint checks the Origin header against the CORS whitelist.
     It returns 403 Forbidden for untrusted origins.
+    It returns 503 if the token is not ready.
     """
     origin = request.headers.get("origin") or request.headers.get("Origin") or ""
     allowed = _cors_origins()
@@ -190,7 +190,12 @@ def auth_handshake(request: Request):
             content={"error": "forbidden", "detail": "Disallowed handshake origin"},
         )
 
-    token = getattr(app.state, "auth_token", None) or auth.get_or_create_token()
+    token = getattr(app.state, "auth_token", None)
+    if not token:
+        return JSONResponse(
+            status_code=503,
+            content={"error": "auth_unavailable"},
+        )
     return {"ok": True, "token": token}
 
 

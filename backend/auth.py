@@ -40,11 +40,149 @@ def get_auth_token_path() -> Path:
     return Path.home() / ".local" / "share" / "lexicon" / "auth_token"
 
 
+def _apply_current_user_only_dacl(path: Path) -> None:
+    """Set a Windows DACL that gives full access to the current user only.
+
+    The function removes inherited access control entries.
+    It adds one explicit entry for the current user SID.
+    It raises OSError when a Windows API call fails.
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    TOKEN_QUERY = 0x0008
+    TOKEN_USER_CLASS = 1
+    SE_FILE_OBJECT = 1
+    DACL_SECURITY_INFORMATION = 0x00000004
+    PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+    GRANT_ACCESS = 1
+    NO_INHERITANCE = 0
+    TRUSTEE_IS_SID = 0
+    TRUSTEE_IS_USER = 1
+    FILE_ALL_ACCESS = 0x001F01FF
+
+    class SID_AND_ATTRIBUTES(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wintypes.DWORD)]
+
+    class TOKEN_USER(ctypes.Structure):
+        _fields_ = [("User", SID_AND_ATTRIBUTES)]
+
+    class TRUSTEE_W(ctypes.Structure):
+        _fields_ = [
+            ("pMultipleTrustee", ctypes.c_void_p),
+            ("MultipleTrusteeOperation", ctypes.c_int),
+            ("TrusteeForm", ctypes.c_int),
+            ("TrusteeType", ctypes.c_int),
+            ("ptstrName", ctypes.c_void_p),
+        ]
+
+    class EXPLICIT_ACCESS_W(ctypes.Structure):
+        _fields_ = [
+            ("grfAccessPermissions", wintypes.DWORD),
+            ("grfAccessMode", ctypes.c_int),
+            ("grfInheritance", wintypes.DWORD),
+            ("Trustee", TRUSTEE_W),
+        ]
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.HANDLE),
+    ]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+    advapi32.SetEntriesInAclW.argtypes = [
+        ctypes.c_ulong,
+        ctypes.POINTER(EXPLICIT_ACCESS_W),
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.SetEntriesInAclW.restype = wintypes.DWORD
+    advapi32.SetNamedSecurityInfoW.argtypes = [
+        wintypes.LPWSTR,
+        ctypes.c_int,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+    token = wintypes.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), TOKEN_QUERY, ctypes.byref(token)
+    ):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        needed = wintypes.DWORD(0)
+        advapi32.GetTokenInformation(
+            token, TOKEN_USER_CLASS, None, 0, ctypes.byref(needed)
+        )
+        if needed.value == 0:
+            raise ctypes.WinError(ctypes.get_last_error())
+        buffer = ctypes.create_string_buffer(needed.value)
+        if not advapi32.GetTokenInformation(
+            token, TOKEN_USER_CLASS, buffer, needed.value, ctypes.byref(needed)
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        user_info = ctypes.cast(buffer, ctypes.POINTER(TOKEN_USER)).contents
+
+        access = EXPLICIT_ACCESS_W()
+        access.grfAccessPermissions = FILE_ALL_ACCESS
+        access.grfAccessMode = GRANT_ACCESS
+        access.grfInheritance = NO_INHERITANCE
+        access.Trustee.pMultipleTrustee = None
+        access.Trustee.MultipleTrusteeOperation = 0
+        access.Trustee.TrusteeForm = TRUSTEE_IS_SID
+        access.Trustee.TrusteeType = TRUSTEE_IS_USER
+        access.Trustee.ptstrName = ctypes.c_void_p(user_info.User.Sid)
+
+        new_acl = ctypes.c_void_p()
+        acl_error = advapi32.SetEntriesInAclW(
+            1, ctypes.byref(access), None, ctypes.byref(new_acl)
+        )
+        if acl_error != 0:
+            raise ctypes.WinError(acl_error)
+        try:
+            security_error = advapi32.SetNamedSecurityInfoW(
+                str(path),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                new_acl,
+                None,
+            )
+            if security_error != 0:
+                raise ctypes.WinError(security_error)
+        finally:
+            kernel32.LocalFree(new_acl)
+    finally:
+        kernel32.CloseHandle(token)
+
+
 def save_auth_token_file(token: str) -> Path:
     """Write the bearer token to disk with restricted permissions.
 
     The function creates parent directories if they do not exist.
-    It writes the token string with read and write permissions for the owner only.
+    It gives file access to the owner only.
     """
     path = get_auth_token_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,6 +192,10 @@ def save_auth_token_file(token: str) -> Path:
         with open(fd, "w", encoding="utf-8") as file:
             file.write(token)
     else:
+        # Truncate first, restrict the DACL, then write the token.
+        # A failed DACL update leaves an empty file, not a readable token.
+        path.write_text("", encoding="utf-8")
+        _apply_current_user_only_dacl(path)
         path.write_text(token, encoding="utf-8")
 
     return path

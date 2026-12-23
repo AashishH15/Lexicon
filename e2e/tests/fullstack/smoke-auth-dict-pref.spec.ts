@@ -41,6 +41,10 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
     expect(await evilHandshake.text()).not.toMatch(/"token"/);
     const noOriginHandshake = await request.post(`${backendUrl}/auth/handshake`);
     expect(noOriginHandshake.status()).toBe(403);
+    const otherExtensionHandshake = await request.post(`${backendUrl}/auth/handshake`, {
+      headers: { Origin: "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    });
+    expect(otherExtensionHandshake.status()).toBe(403);
 
     // The pinned Chrome extension origin gets a token and a matching CORS header.
     const extHandshake = await request.post(`${backendUrl}/auth/handshake`, {
