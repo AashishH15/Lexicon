@@ -23,11 +23,19 @@ PACKAGE_REGISTRY = {
         "version": "0.3.34-cu124",
         "download_size_bytes": 536551897,
         "extracted_size_bytes": 1717986918,  # ~1.6 GB uncompressed
-        "url": (
-            "https://github.com/abetlen/llama-cpp-python/releases/download/"
-            "v0.3.34-cu124/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
-        ),
-        "sha256": "d4655623f6256316bd66981d06dd35f2d54bccfd35b4b62ca6665ded2d237a3d",
+        "platforms": {
+            "win32": {
+                "amd64": {
+                    "url": (
+                        "https://github.com/abetlen/llama-cpp-python/releases/download/"
+                        "v0.3.34-cu124/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
+                    ),
+                    "sha256": (
+                        "d4655623f6256316bd66981d06dd35f2d54bccfd35b4b62ca6665ded2d237a3d"
+                    ),
+                },
+            },
+        },
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-cuda.dll" if sys.platform == "win32" else "libggml-cuda.so",
@@ -42,11 +50,19 @@ PACKAGE_REGISTRY = {
         "version": "0.3.34-vulkan",
         "download_size_bytes": 42323234,
         "extracted_size_bytes": 104857600,  # ~100 MB uncompressed
-        "url": (
-            "https://github.com/abetlen/llama-cpp-python/releases/download/"
-            "v0.3.34-vulkan/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
-        ),
-        "sha256": "8cfeb11af0405a2c76e7b93a677573575c631e8bc176b9af57a49dca7caffb17",
+        "platforms": {
+            "win32": {
+                "amd64": {
+                    "url": (
+                        "https://github.com/abetlen/llama-cpp-python/releases/download/"
+                        "v0.3.34-vulkan/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
+                    ),
+                    "sha256": (
+                        "8cfeb11af0405a2c76e7b93a677573575c631e8bc176b9af57a49dca7caffb17"
+                    ),
+                },
+            },
+        },
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-vulkan.dll" if sys.platform == "win32" else "libggml-vulkan.so",
@@ -66,12 +82,36 @@ _CANCELLED_PACKAGES: set[str] = set()
 PACKAGE_STATUS: dict[str, dict] = {}
 
 
+def _resolve_package_spec(package_id: str) -> dict | None:
+    """Return package metadata and download details for this OS and architecture."""
+    spec = PACKAGE_REGISTRY.get(package_id)
+    if not spec:
+        return None
+    machine = str(platform.machine() or "").lower()
+    if machine in ("amd64", "x86_64", "x64"):
+        machine = "amd64"
+    variant = spec.get("platforms", {}).get(sys.platform.lower(), {}).get(machine)
+    if not variant:
+        return None
+    common = {key: value for key, value in spec.items() if key != "platforms"}
+    return {**common, **variant}
+
+
 def _require_package_spec(package_id: str) -> tuple[str, dict]:
     """Return the canonical registry ID and metadata for a package."""
     spec = PACKAGE_REGISTRY.get(package_id)
     if not spec:
         raise ValueError(f"Unknown package {package_id!r}")
     return str(spec["id"]), spec
+
+
+def _require_platform_spec(package_id: str) -> tuple[str, dict]:
+    """Return package ID and download metadata, or raise when unsupported."""
+    canonical_id, _ = _require_package_spec(package_id)
+    spec = _resolve_package_spec(canonical_id)
+    if spec is None:
+        raise ValueError(f"Package {package_id!r} is not supported on this platform")
+    return canonical_id, spec
 
 
 def get_backends_dir() -> Path:
@@ -369,8 +409,9 @@ def configure_engine_library_path(has_nvidia: bool | None = None) -> Path | None
 
 def get_available_packages(accelerators: dict, nv_info: dict) -> list[dict]:
     """List accelerator packs that can be installed on current machine."""
-    # macOS Apple Silicon uses system-level Metal with zero external downloads.
-    if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+    cuda_spec = _resolve_package_spec("cuda")
+    vulkan_spec = _resolve_package_spec("vulkan")
+    if cuda_spec is None and vulkan_spec is None:
         return []
 
     results = []
@@ -389,24 +430,26 @@ def get_available_packages(accelerators: dict, nv_info: dict) -> list[dict]:
                 break
 
     if has_nvidia:
-        cuda_status = get_package_status("cuda")
-        results.append({
-            **PACKAGE_REGISTRY["cuda"],
-            "installed": is_package_installed("cuda"),
-            "recommended": True,
-            "status": cuda_status,
-        })
+        if cuda_spec is not None:
+            cuda_status = get_package_status("cuda")
+            results.append({
+                **cuda_spec,
+                "installed": is_package_installed("cuda"),
+                "recommended": True,
+                "status": cuda_status,
+            })
+        if vulkan_spec is not None:
+            vulkan_status = get_package_status("vulkan")
+            results.append({
+                **vulkan_spec,
+                "installed": is_package_installed("vulkan"),
+                "recommended": False,
+                "status": vulkan_status,
+            })
+    elif has_amd_or_intel and vulkan_spec is not None:
         vulkan_status = get_package_status("vulkan")
         results.append({
-            **PACKAGE_REGISTRY["vulkan"],
-            "installed": is_package_installed("vulkan"),
-            "recommended": False,
-            "status": vulkan_status,
-        })
-    elif has_amd_or_intel:
-        vulkan_status = get_package_status("vulkan")
-        results.append({
-            **PACKAGE_REGISTRY["vulkan"],
+            **vulkan_spec,
             "installed": is_package_installed("vulkan"),
             "recommended": True,
             "status": vulkan_status,
@@ -583,7 +626,11 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
                     time_delta = now - last_time
                     if time_delta >= 0.2:
                         speed = (bytes_since_last / (1024 * 1024)) / time_delta
-                        pct = round((downloaded / actual_total) * 100, 1)
+                        pct = (
+                            round((downloaded / actual_total) * 100, 1)
+                            if actual_total > 0
+                            else 0.0
+                        )
                         PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
                         PACKAGE_STATUS[canonical_id]["progress_pct"] = min(99.0, pct)
                         PACKAGE_STATUS[canonical_id]["speed_mbps"] = round(speed * 8, 2)
@@ -641,7 +688,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
 
 def download_and_install_package(package_id: str) -> dict:
     """Stream download wheel archive and extract shared libraries synchronously."""
-    canonical_id, spec = _require_package_spec(package_id)
+    canonical_id, spec = _require_platform_spec(package_id)
 
     with _DOWNLOAD_LOCKS[canonical_id]:
         reset_cancellation(canonical_id)
@@ -650,7 +697,7 @@ def download_and_install_package(package_id: str) -> dict:
 
 def start_package_download_async(package_id: str) -> dict:
     """Initiate package installation in a background thread."""
-    canonical_id, spec = _require_package_spec(package_id)
+    canonical_id, spec = _require_platform_spec(package_id)
     lock = _DOWNLOAD_LOCKS[canonical_id]
 
     with _START_LOCKS[canonical_id]:
