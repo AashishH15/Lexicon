@@ -46,7 +46,7 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Privacy Policy</h1>
-      <p class="legal-meta">Last updated: September 8, 2026</p>
+      <p class="legal-meta">Last updated: December 24, 2026</p>
 
       <p>
         Lexicon is a local-first desktop writing app, with an optional browser
@@ -80,7 +80,8 @@
         <li>I do not operate a cloud backend that stores your writing.</li>
         <li>
           The desktop app may automatically check for updates. Installing an
-          update, downloading a model, or contacting support is still your choice.
+          update, downloading a model, installing a GPU acceleration pack, or
+          contacting support is still your choice.
         </li>
       </ul>
 
@@ -232,14 +233,30 @@
           queued changes remain local until a later connection.
         </li>
         <li>
-          <strong>Local API trust boundary:</strong> the desktop application
-          exposes an unauthenticated HTTP API on loopback
+          <strong>Local API trust boundary:</strong> protected sidecar
+          endpoints require an ephemeral session bearer token. In the desktop
+          app, the shell generates that token for the sidecar and passes it to
+          the desktop UI over local IPC; a token file in user app data (with
+          owner-only permissions on macOS/Linux and a current-user access list
+          on Windows) is also used for local coordination and non-Tauri
+          development runs. The Chrome extension obtains a scoped
+          extension-only token from <code>POST /auth/handshake</code> when the
+          request Origin is allowed. Local development origins can obtain the
+          desktop token from that handshake only in development builds, not
+          packaged builds. The Firefox extension pairs with a one-time desktop
+          code through <code>POST /auth/pair</code>. Public probes
+          <code>/health</code> and <code>/extension/ping</code> stay open. The
+          API still uses plaintext HTTP on loopback
           (<code>127.0.0.1:18000</code> in packaged builds and
           <code>127.0.0.1:8000</code> in development) for the desktop UI and
-          extension. It is not an encrypted or authenticated channel. Other
-          software running on the same device may be able to connect to that
-          port and submit or read request data, so do not run untrusted local
-          software while using Lexicon.
+          extension. Loopback HTTP is not encrypted. Bearer-token checks and
+          Origin allow-lists block ordinary websites, but they are not a hard
+          boundary against untrusted software on the same device. A local
+          program can spoof the <code>Origin</code> header, and software
+          running as the same OS user can read the token file in app data.
+          Other software on the same device may therefore still be able to
+          submit or read request data, so do not run untrusted local software
+          while using Lexicon.
         </li>
         <li>
           <strong>Local processing:</strong> the packaged LanguageTool engine,
@@ -317,11 +334,22 @@
           GitHub’s API when you open that UI.
         </li>
         <li>
-        <strong>Optional model download:</strong> when you choose
+          <strong>Optional model download:</strong> when you choose
           <strong>Download &amp; enable</strong>, Lexicon retrieves a local
           model file from Hugging Face (or its CDN). Your document text is not
           sent as part of that download. Model files are subject to their own
           third-party licenses.
+        </li>
+        <li>
+          <strong>Optional GPU acceleration packs:</strong> when you install a
+          CUDA or Vulkan acceleration pack, Lexicon downloads the selected
+          binaries from GitHub releases of
+          <code>abetlen/llama-cpp-python</code>. On Windows, a CUDA install may
+          also download a companion CUDA runtime zip from GitHub releases of
+          <code>ggml-org/llama.cpp</code> when those runtime files are missing
+          from the machine. Lexicon verifies pinned SHA-256 checksums before
+          unpacking. Your document text is not sent as part of those
+          downloads.
         </li>
         <li>
           <strong>Optional Ollama:</strong> if you select Ollama, requests go to

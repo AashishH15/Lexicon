@@ -46,7 +46,7 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Terms of Service</h1>
-      <p class="legal-meta">Last updated: September 8, 2026</p>
+      <p class="legal-meta">Last updated: December 24, 2026</p>
 
       <p>
         These Terms govern your use of the Lexicon desktop application, related
@@ -121,13 +121,27 @@
         prompt may then be sent to that endpoint under its terms.
       </p>
       <p>
-        The desktop integration uses an unauthenticated HTTP API on loopback.
-        It is intended as a same-device trust boundary, not as an encrypted
-        or authenticated service for untrusted local software. Other software
-        running on the device may be able to connect to the API. Advanced
-        configurations can also change backend destinations or expose the
-        standalone API beyond loopback; you are responsible for securing those
-        configurations and using HTTPS where credentials or writing are sent.
+        Protected sidecar endpoints require an ephemeral session bearer token.
+        In the desktop app, the shell generates that token for the sidecar and
+        passes it to the desktop UI over local IPC; a token file in user app
+        data (with owner-only permissions on macOS/Linux and a current-user
+        access list on Windows) is also used for local coordination and
+        non-Tauri development runs. The Chrome extension obtains a scoped
+        extension-only token from POST /auth/handshake when the request Origin
+        is allowed. Local development origins can obtain the desktop token
+        from that handshake only in development builds, not packaged builds.
+        The Firefox extension pairs with a one-time desktop code through
+        POST /auth/pair. Public probes /health and /extension/ping stay open.
+        The desktop integration still uses plaintext HTTP on loopback. It is
+        intended as a same-device trust boundary for ordinary websites, not as
+        an encrypted service and not as a hard boundary against untrusted
+        local software. A local program can spoof the Origin header or, when
+        running as the same OS user, read the token file. Other software
+        running on the device may be able to connect to the API. Do not run
+        untrusted local software while using Lexicon. Advanced configurations
+        can also change backend destinations or expose the standalone API
+        beyond loopback; you are responsible for securing those configurations
+        and using HTTPS where credentials or writing are sent.
       </p>
 
       <h2>4. Your content</h2>
@@ -257,7 +271,9 @@
       <h2>12. Third-party services and components</h2>
       <p>
         Lexicon may interact with or bundle third-party technology (for example
-        LanguageTool, local model downloads via Hugging Face, optional Ollama,
+        LanguageTool, local model downloads via Hugging Face, optional GPU
+        acceleration pack downloads from GitHub releases of
+        abetlen/llama-cpp-python and ggml-org/llama.cpp, optional Ollama,
         LM Studio, user-configured AI or LanguageTool-compatible endpoints,
         GitHub for releases/updates and browser-extension distribution, browser
         extension APIs, websites where the extension is enabled, Discord for

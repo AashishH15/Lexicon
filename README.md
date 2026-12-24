@@ -202,14 +202,32 @@ Lexicon is local-first:
 - Downloaded models remain in your platform's Lexicon app-data directory.
 - A user-triggered model download connects to Hugging Face or its CDN only to
   retrieve the selected model file.
+- A user-triggered GPU acceleration pack install downloads CUDA or Vulkan
+  binaries from GitHub releases of `abetlen/llama-cpp-python`. On Windows, a
+  CUDA install may also download a companion CUDA runtime zip from GitHub
+  releases of `ggml-org/llama.cpp` when those runtime files are missing.
+  Lexicon verifies pinned SHA-256 checksums before unpacking. Document text
+  is not sent as part of those downloads.
 - Ollama and LM Studio availability/model checks contact the configured server.
 - LM Studio's API token, when used, is stored locally in `ai_prefs.json` and
   sent to the configured LM Studio server for authentication.
 - Local app storage is not an encrypted backup. Protect your OS account and
   review which folders your backup or synchronization tools include.
-- The desktop sidecar API uses an unauthenticated loopback HTTP connection
-  (`127.0.0.1:18000` in packaged builds and `127.0.0.1:8000` in development).
-  Other software on the same device may be able to connect to it; do not run
+- Protected sidecar endpoints require an ephemeral session bearer token. In
+  the desktop app, the shell generates that token for the sidecar and passes
+  it to the desktop UI over local IPC; a token file in user app data (with
+  owner-only permissions on macOS/Linux and a current-user access list on
+  Windows) is also used for local coordination and non-Tauri development
+  runs. The Chrome extension obtains a scoped extension-only token from
+  `POST /auth/handshake` when the request Origin is allowed. Local
+  development origins can obtain the desktop token from that handshake only
+  in development builds, not packaged builds. The Firefox extension pairs
+  with a one-time desktop code through `POST /auth/pair`. Public probes
+  `/health` and `/extension/ping` stay open. The API still uses plaintext
+  loopback HTTP (`127.0.0.1:18000` in packaged builds and `127.0.0.1:8000`
+  in development). This is not a hard boundary against untrusted software on
+  the same device: a local program can spoof the `Origin` header, and
+  software running as the same OS user can read the token file. Do not run
   untrusted local software.
 - Remote images in documents may be fetched when displayed or reopened.
   User-triggered clipboard copies and DOCX/EPUB exports can also expose content
