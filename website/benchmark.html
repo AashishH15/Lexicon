@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Benchmark Suite | Lexicon</title>
   <meta name="description"
-    content="Independent Lexicon benchmark on a fixed 1,050-sentence grammar and fluency corpus, including Lexicon tiers and publicly available Free versions of Grammarly and QuillBot. Results depend on method; see disclaimer." />
+    content="Lexicon benchmark on a fixed 1,050-sentence grammar and fluency corpus, including Lexicon tiers and publicly available Free versions of Grammarly and QuillBot. Results depend on method; see disclaimer." />
   <link rel="canonical" href="https://lexicon-writer.pages.dev/benchmark.html" />
   <link rel="icon" type="image/png" href="assets/lexicon-logo-windows.png" />
 
@@ -109,6 +109,12 @@
       color: var(--text-primary);
       text-decoration: underline;
       text-underline-offset: 2px;
+    }
+
+    .benchmark-meta {
+      color: var(--text-muted);
+      font-size: 0.85rem;
+      margin-top: 12px;
     }
 
     /* Preset Filter Bar */
@@ -1528,12 +1534,13 @@
           <div>
             <h1 class="hero-title">Lexicon Engine <em>Benchmark Suite</em></h1>
             <p class="hero-subtitle">
-              Independent scores on a fixed 1,050-sentence corpus (350 JFLEG, 350 BEA-2019, 350 LOCNESS).
+              Self-published scores on a fixed 1,050-sentence corpus (350 JFLEG, 350 BEA-2019, 350 LOCNESS).
               Lexicon tiers and publicly available <strong>Free</strong> Grammarly and QuillBot interfaces are measured under the protocols on this page.
               Figures describe this suite only. They are not a claim that any product is better or worse in every real-world use.
               All Lexicon scoring uses <strong>en-US</strong>; BEA and LOCNESS lean British, so dialect mismatches can affect local models.
               See the <a href="#benchmark-disclaimer">disclaimer</a>.
             </p>
+            <p class="benchmark-meta">Last updated: <time id="benchmark-last-updated" datetime="2026-09-08">September 8, 2026</time></p>
           </div>
         </div>
       </header>
@@ -1823,10 +1830,10 @@
       </div>
 
       <details class="benchmark-disclaimer" id="benchmark-disclaimer">
-        <summary>Independent evaluation of Free interfaces on this suite. Not affiliated with Grammarly or QuillBot. Expand for full disclaimer.</summary>
+        <summary>First-party evaluation of Free interfaces on this suite. Not affiliated with Grammarly or QuillBot. Expand for full disclaimer.</summary>
         <div class="benchmark-disclaimer-body">
           <p>
-            These results are an independent evaluation published by Lexicon for informational and comparative research purposes.
+            These results are a self-published, unaffiliated evaluation by Lexicon for informational and comparative research purposes.
             They were produced by me (Aashish Harishchandre) using the methods described on this page.
             Lexicon is not sponsored by, affiliated with, endorsed by, or certified by Grammarly Inc., QuillBot, their parents, or any other third-party vendor named here.
             Product names and marks are trademarks of their respective owners and appear only under nominative fair use to identify the publicly available tools that were tested.
