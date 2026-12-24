@@ -276,7 +276,9 @@ function skipCssTrivia(css, index) {
     }
     if (ch === "/" && css[i + 1] === "*") {
       const end = css.indexOf("*/", i + 2);
-      return end === -1 ? css.length : skipCssTrivia(css, end + 2);
+      if (end === -1) return css.length;
+      i = end + 2;
+      continue;
     }
     break;
   }
@@ -324,7 +326,8 @@ function findBalancedCssClose(css, openIndex) {
 function matchCssImageFunction(css, index) {
   if (index > 0 && isCssIdentChar(css[index - 1])) return null;
   const names = ["-webkit-image-set", "image-set", "image"];
-  const slice = css.slice(index).toLowerCase();
+  // Longest name is `-webkit-image-set` (17). A bounded slice keeps matching O(n).
+  const slice = css.slice(index, index + 18).toLowerCase();
   for (const name of names) {
     if (!slice.startsWith(name)) continue;
     const afterName = index + name.length;

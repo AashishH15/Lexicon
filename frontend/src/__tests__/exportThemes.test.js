@@ -198,6 +198,17 @@ describe("buildExportHtml", () => {
     expect(html).not.toContain("evil.example/image-fn.png");
   });
 
+  it("strips image-set URLs after repeated comments between the name and (", async () => {
+    const css =
+      "p { background-image: image-set" +
+      "/*gap*/".repeat(200000) +
+      '("https://evil.example/comment-gap.png" 1x); }';
+    const html = await buildExportHtml("<p>Safe</p>", css, "CommentGap");
+
+    expect(html).not.toContain("https://evil.example");
+    expect(html).not.toContain("evil.example/comment-gap.png");
+  });
+
   it("neutralizes active HTML and unsafe URLs in exported body content", async () => {
     const malicious = [
       "<h1>Safe heading</h1>",
