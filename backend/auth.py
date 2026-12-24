@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import secrets
+import tempfile
 from pathlib import Path
 
 TOKEN_BYTE_LENGTH = 32
@@ -134,10 +135,23 @@ def _write_restricted_text(path: Path, content: str) -> None:
         with open(fd, "w", encoding="utf-8") as file:
             file.write(content)
         return
-    # Truncate first, restrict the DACL, then write the content.
-    path.write_text("", encoding="utf-8")
-    _apply_current_user_only_dacl(path)
-    path.write_text(content, encoding="utf-8")
+    # Restrict the temp file DACL before writing content, then replace atomically.
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.",
+        suffix=".tmp",
+        dir=str(path.parent),
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        _apply_current_user_only_dacl(tmp_path)
+        with tmp_path.open("w", encoding="utf-8") as file:
+            file.write(content)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(tmp_path, path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 def save_paired_extension_token(token: str) -> Path:

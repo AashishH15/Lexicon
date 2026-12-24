@@ -283,31 +283,52 @@ def test_restarted_session_uses_injected_token_and_rejects_old_token(monkeypatch
 
 
 def test_save_auth_token_file_applies_windows_dacl_on_nt(tmp_path, monkeypatch):
-    """The Windows save path must apply the user-only DACL helper."""
+    """The Windows save path must apply the user-only DACL before replacing."""
     token_file = tmp_path / "auth_token"
     calls = []
     monkeypatch.setattr(auth, "get_auth_token_path", lambda: token_file)
-    monkeypatch.setattr(auth, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(
+        auth,
+        "os",
+        types.SimpleNamespace(
+            name="nt",
+            close=os.close,
+            fsync=os.fsync,
+            replace=os.replace,
+        ),
+    )
     monkeypatch.setattr(
         auth,
         "_apply_current_user_only_dacl",
-        lambda path: calls.append(path),
+        lambda path: calls.append(Path(path)),
         raising=False,
     )
 
     auth.save_auth_token_file("secret-token")
 
-    assert calls == [token_file]
+    assert len(calls) == 1
+    assert calls[0].parent == tmp_path
+    assert calls[0] != token_file
+    assert not calls[0].exists()
     assert token_file.read_text(encoding="utf-8") == "secret-token"
 
 
 def test_save_auth_token_file_does_not_write_token_when_dacl_fails(
     tmp_path, monkeypatch
 ):
-    """A failed DACL update must leave an empty file, not the token."""
+    """A failed DACL update must preserve the old file and remove the temp file."""
     token_file = tmp_path / "auth_token"
     monkeypatch.setattr(auth, "get_auth_token_path", lambda: token_file)
-    monkeypatch.setattr(auth, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(
+        auth,
+        "os",
+        types.SimpleNamespace(
+            name="nt",
+            close=os.close,
+            fsync=os.fsync,
+            replace=os.replace,
+        ),
+    )
 
     def fail_dacl(path):
         raise OSError("dacl update failed")
@@ -320,7 +341,8 @@ def test_save_auth_token_file_does_not_write_token_when_dacl_fails(
     with pytest.raises(OSError, match="dacl update failed"):
         auth.save_auth_token_file("secret-token")
 
-    assert not token_file.exists() or token_file.read_text(encoding="utf-8") == ""
+    assert token_file.read_text(encoding="utf-8") == "old-token"
+    assert list(tmp_path.glob("*.tmp")) == []
 
 
 def _windows_dacl_sddl(path: Path) -> str:
