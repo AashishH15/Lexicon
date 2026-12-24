@@ -910,6 +910,8 @@ def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
     try:
         with (
             patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
             patch("gpu_manager.threading.Thread", DeferredThread),
             patch(
                 "urllib.request.urlopen",
@@ -926,8 +928,9 @@ def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
             captured_threads[0].real_start()
             captured_threads[0].join(timeout=3.0)
 
-        assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "cancelled"
-        assert gpu_manager.is_package_installed("vulkan") is False
+            assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "cancelled"
+            assert gpu_manager.is_package_installed("vulkan") is False
+
         assert not gpu_manager._DOWNLOAD_LOCKS["vulkan"].locked()
     finally:
         gpu_manager.PACKAGE_STATUS.clear()
