@@ -42,6 +42,24 @@ test.describe("Website Marketing Pages & Navigation", () => {
     });
   }
 
+  test("shows the benchmark last-updated date", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    await page.goto(`${websiteServer.url}/benchmark.html`);
+
+    const lastUpdated = page.locator("#benchmark-last-updated");
+    await expect(lastUpdated).toHaveAttribute("datetime", "2026-09-08");
+    await expect(lastUpdated).toHaveText("September 8, 2026");
+    await expect(page.locator(".benchmark-meta")).toContainText(
+      "Last updated:",
+    );
+  });
+
   test("toggles mobile hamburger navigation menu on narrow viewports", async ({
     page,
     websiteServer,
