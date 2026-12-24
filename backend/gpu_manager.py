@@ -667,7 +667,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
         set_preferred_backend(canonical_id)
 
         PACKAGE_STATUS[canonical_id]["state"] = "ready"
-        PACKAGE_STATUS[canonical_id]["bytes_done"] = actual_total
+        PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
         PACKAGE_STATUS[canonical_id]["progress_pct"] = 100.0
         PACKAGE_STATUS[canonical_id]["speed_mbps"] = 0.0
 
@@ -675,13 +675,32 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
         configure_engine_library_path(has_nvidia=(canonical_id == "cuda"))
         _invalidate_hardware_cache()
 
-    except Exception as exc:
+    except RuntimeError as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         if _is_cancelled(canonical_id):
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
             return dict(PACKAGE_STATUS[canonical_id])
         PACKAGE_STATUS[canonical_id]["state"] = "error"
         PACKAGE_STATUS[canonical_id]["error"] = str(exc)
+    except zipfile.BadZipFile:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+        PACKAGE_STATUS[canonical_id]["state"] = "error"
+        PACKAGE_STATUS[canonical_id]["error"] = (
+            "The downloaded package archive is invalid. Try again."
+        )
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+        PACKAGE_STATUS[canonical_id]["state"] = "error"
+        PACKAGE_STATUS[canonical_id]["error"] = (
+            "Could not install the package. Check the network connection "
+            "and disk space, then try again."
+        )
 
     return dict(PACKAGE_STATUS[canonical_id])
 

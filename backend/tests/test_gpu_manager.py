@@ -569,7 +569,7 @@ def test_download_package_with_zero_content_length_completes(tmp_path):
 
     assert status["state"] == "ready"
     assert status["bytes_total"] == 0
-    assert status["bytes_done"] == 0
+    assert status["bytes_done"] == len(whl_bytes)
     assert status["progress_pct"] == 100.0
     assert status["error"] is None
     assert (tmp_path / "vulkan" / "llama.dll").exists()
@@ -936,6 +936,41 @@ def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
         gpu_manager.PACKAGE_STATUS.clear()
         with gpu_manager._CANCEL_LOCK:
             gpu_manager._CANCELLED_PACKAGES.clear()
+
+
+def test_download_package_hides_raw_unexpected_exception_details(tmp_path):
+    """Unexpected download errors must not leak host paths or raw exception text."""
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+
+    secret_path = r"C:\Users\alice\secret\internal.whl"
+    spec = {
+        "id": "vulkan",
+        "name": "Vulkan GPU Acceleration Pack",
+        "url": "https://example.invalid/vulkan.whl",
+        "sha256": "a" * 64,
+        "download_size_bytes": 16,
+        "extracted_size_bytes": 32,
+    }
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch(
+                "urllib.request.urlopen",
+                side_effect=OSError(f"cannot open {secret_path}"),
+            ),
+        ):
+            status = gpu_manager._download_and_install_locked("vulkan", spec)
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "error"
+    assert secret_path not in status["error"]
+    assert "try again" in status["error"].lower()
 
 
 
