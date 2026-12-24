@@ -262,19 +262,118 @@ function neutralizeCssUrls(css, allowKatexFonts) {
   );
 }
 
-function neutralizeCssImageSets(css) {
-  // Chromium treats a quoted string inside image-set() as a URL fetch.
-  return css.replace(
-    /(?:-webkit-)?image-set\s*\((?:[^()]|\([^()]*\))*\)/gi,
-    "image-set()"
-  );
+function isCssIdentChar(ch) {
+  return /[A-Za-z0-9_-]/.test(ch);
+}
+
+function skipCssTrivia(css, index) {
+  let i = index;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r") {
+      i += 1;
+      continue;
+    }
+    if (ch === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      return end === -1 ? css.length : skipCssTrivia(css, end + 2);
+    }
+    break;
+  }
+  return i;
+}
+
+function skipCssString(css, index) {
+  const quote = css[index];
+  let i = index + 1;
+  while (i < css.length) {
+    if (css[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (css[i] === quote) return i + 1;
+    i += 1;
+  }
+  return css.length;
+}
+
+function findBalancedCssClose(css, openIndex) {
+  let depth = 0;
+  let i = openIndex;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      i = end === -1 ? css.length : end + 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    if (ch === "(") depth += 1;
+    else if (ch === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+function matchCssImageFunction(css, index) {
+  if (index > 0 && isCssIdentChar(css[index - 1])) return null;
+  const names = ["-webkit-image-set", "image-set", "image"];
+  const slice = css.slice(index).toLowerCase();
+  for (const name of names) {
+    if (!slice.startsWith(name)) continue;
+    const afterName = index + name.length;
+    if (afterName < css.length && isCssIdentChar(css[afterName])) continue;
+    const openIndex = skipCssTrivia(css, afterName);
+    if (css[openIndex] !== "(") continue;
+    return { name, openIndex };
+  }
+  return null;
+}
+
+function neutralizeCssImageFunctions(css) {
+  // Chromium fetches a quoted string inside image-set(). Nested functions such as
+  // linear-gradient() defeat a one-level parenthesis regex, so this walks depth.
+  let out = "";
+  let i = 0;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === "/" && css[i + 1] === "*") {
+      const end = css.indexOf("*/", i + 2);
+      const stop = end === -1 ? css.length : end + 2;
+      out += css.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const stop = skipCssString(css, i);
+      out += css.slice(i, stop);
+      i = stop;
+      continue;
+    }
+    const match = matchCssImageFunction(css, i);
+    if (match) {
+      const closeIndex = findBalancedCssClose(css, match.openIndex);
+      out += `${match.name}()`;
+      i = closeIndex === -1 ? css.length : closeIndex + 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
 }
 
 function sanitizeCssText(css, { allowKatexFonts = false } = {}) {
   // Decode escapes first so `@\69mport` and `u\72l(` cannot bypass the filter.
   // Escape `<` last so a decoded `</style>` still cannot close the style block.
   const decoded = decodeCssEscapes(css).replace(/@import\b[^;]*;?/gi, "");
-  return neutralizeCssUrls(neutralizeCssImageSets(decoded), allowKatexFonts).replace(
+  return neutralizeCssUrls(neutralizeCssImageFunctions(decoded), allowKatexFonts).replace(
     /</g,
     "\\3c "
   );

@@ -182,6 +182,22 @@ describe("buildExportHtml", () => {
     expect(html).not.toContain("evil.example/y.png");
   });
 
+  it("strips nested image-set bodies and image() string URLs", async () => {
+    const css = [
+      'p { background-image: image-set(linear-gradient(rgb(0,0,0), rgb(1,1,1)) 1x, "https://evil.example/nested.png" 2x); }',
+      'h1 { background-image: -webkit-image-set("https://evil.example/webkit-nested.png" 1x, linear-gradient(rgb(0,0,0), rgb(1,1,1)) 2x); }',
+      'h2 { background-image: image-set("https://evil.example/paren).png" 1x); }',
+      'h3 { background-image: image("https://evil.example/image-fn.png"); }',
+    ].join("\n");
+    const html = await buildExportHtml("<p>Safe</p>", css, "NestedImageSet");
+
+    expect(html).not.toContain("https://evil.example");
+    expect(html).not.toContain("evil.example/nested.png");
+    expect(html).not.toContain("evil.example/webkit-nested.png");
+    expect(html).not.toContain("evil.example/paren).png");
+    expect(html).not.toContain("evil.example/image-fn.png");
+  });
+
   it("neutralizes active HTML and unsafe URLs in exported body content", async () => {
     const malicious = [
       "<h1>Safe heading</h1>",
@@ -510,7 +526,7 @@ describe("printExportHtml", () => {
 
   it("strips @import and external url() from print customCss", async () => {
     const customCss =
-      '@import url("https://evil.example/print.css"); .ProseMirror { background: url(https://evil.example/bg.png); }';
+      '@import url("https://evil.example/print.css"); .ProseMirror { background: url(https://evil.example/bg.png); } h1 { background-image: image-set(linear-gradient(rgb(0,0,0), rgb(1,1,1)) 1x, "https://evil.example/print-nested.png" 2x); }';
     const printPromise = printExportHtml(
       "<!doctype html><html><head></head><body><p>Doc</p></body></html>",
       { customCss }
