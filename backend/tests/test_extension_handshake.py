@@ -44,12 +44,15 @@ def test_cors_origins_pin_chrome_id_derived_from_manifest_key():
 
 
 def test_cors_origins_keep_desktop_origins_without_dev_origins():
-    origins = set(main._cors_origins())
-    assert "tauri://localhost" in origins
-    assert "http://tauri.localhost" in origins
-    assert "https://tauri.localhost" in origins
-    assert "http://localhost:5173" not in origins
-    assert "http://127.0.0.1:18000" not in origins
+    expected_chrome = (
+        f"{CHROME_ORIGIN_PREFIX}{extension_id_from_key(manifest_key(CHROME_MANIFEST))}"
+    )
+    assert set(main._cors_origins()) == {
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        expected_chrome,
+    }
 
 
 def test_cors_origin_regex_includes_dev_origins_only_with_dev_flag(monkeypatch):
