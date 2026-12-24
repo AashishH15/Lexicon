@@ -112,8 +112,11 @@ test.describe("LM Studio preference token state", () => {
 
     await expect(urlInput).toHaveValue("http://192.168.1.25:1234");
     await expect(clearButton).toBeVisible();
+    const plaintextWarning = details.getByRole("status");
+    await expect(plaintextWarning).toContainText(/unencrypted HTTP/i);
 
     await urlInput.fill("http://localhost:1234");
+    await expect(plaintextWarning).toHaveCount(0);
     const checkButton = details.getByRole("button", {
       name: "Check",
       exact: true,

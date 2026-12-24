@@ -21,7 +21,9 @@ vi.mock("../api.js", () => ({
 }));
 
 import * as api from "../api.js";
-import ModelManager from "../ModelManager.jsx";
+import ModelManager, {
+  needsPlaintextLmStudioWarning,
+} from "../ModelManager.jsx";
 
 describe("ModelManager Upgrade Popover & Storage Migration", () => {
   let container;
@@ -1306,5 +1308,87 @@ describe("ModelManager LM Studio URL and API key state", () => {
       urlInput.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("warns on non-loopback HTTP URLs without blocking save", async () => {
+    localStorage.setItem("lexicon:provider-open", "lmstudio");
+    api.getAiStatus.mockResolvedValue(lmStudioStatus(true));
+    const onPreferenceChange = vi.fn().mockResolvedValue({
+      ...lmStudioStatus(true).preference,
+    });
+
+    await act(async () => {
+      root.render(
+        <ModelManager
+          mode="settings"
+          onPreferenceChange={onPreferenceChange}
+        />
+      );
+    });
+
+    const warning = container.querySelector('[role="status"]');
+    expect(warning).not.toBeNull();
+    expect(warning.textContent).toMatch(/unencrypted HTTP/i);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+
+    const checkButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent.trim() === "Check"
+    );
+    await act(async () => {
+      checkButton.click();
+    });
+    expect(onPreferenceChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        lmstudio_url: "http://192.168.1.25:1234",
+      })
+    );
+  });
+
+  it("hides the plaintext HTTP warning for loopback and HTTPS URLs", async () => {
+    localStorage.setItem("lexicon:provider-open", "lmstudio");
+    api.getAiStatus.mockResolvedValue({
+      ...lmStudioStatus(true),
+      preference: {
+        ...lmStudioStatus(true).preference,
+        lmstudio_url: "http://localhost:1234",
+      },
+    });
+
+    await act(async () => {
+      root.render(<ModelManager mode="settings" />);
+    });
+
+    expect(container.querySelector('[role="status"]')).toBeNull();
+
+    const urlInput = container.querySelector("#lmstudio-server-url");
+    const setInputValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    ).set;
+
+    await act(async () => {
+      setInputValue.call(urlInput, "https://192.168.1.25:1234");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector('[role="status"]')).toBeNull();
+
+    await act(async () => {
+      setInputValue.call(urlInput, "http://[::1]:1234");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  });
+});
+
+describe("needsPlaintextLmStudioWarning", () => {
+  it("warns only for plaintext HTTP URLs whose host is not loopback", () => {
+    expect(needsPlaintextLmStudioWarning("http://192.168.1.25:1234")).toBe(true);
+    expect(needsPlaintextLmStudioWarning("http://example.local:1234")).toBe(true);
+    expect(needsPlaintextLmStudioWarning("http://localhost:1234")).toBe(false);
+    expect(needsPlaintextLmStudioWarning("http://127.0.0.1:1234")).toBe(false);
+    expect(needsPlaintextLmStudioWarning("http://[::1]:1234")).toBe(false);
+    expect(needsPlaintextLmStudioWarning("https://192.168.1.25:1234")).toBe(false);
+    expect(needsPlaintextLmStudioWarning("")).toBe(false);
+    expect(needsPlaintextLmStudioWarning("not a url")).toBe(false);
   });
 });

@@ -49,6 +49,22 @@ function normalizeLmStudioUrl(value) {
   return trimmed || DEFAULT_LM_STUDIO_URL;
 }
 
+const LOOPBACK_LM_STUDIO_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
+
+export function needsPlaintextLmStudioWarning(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) return false;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return !LOOPBACK_LM_STUDIO_HOSTS.has(host);
+}
+
 async function probeOllamaDirect() {
   try {
     const resp = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(3000) });
@@ -1672,6 +1688,16 @@ export default function ModelManager({
                       <p className="mt-1 font-sans text-[10px] text-muted">
                         Use the address shown in LM Studio. The default is {DEFAULT_LM_STUDIO_URL}.
                       </p>
+                      {needsPlaintextLmStudioWarning(lmStudioUrlDraft) && (
+                        <p
+                          role="status"
+                          className="mt-1 font-sans text-[11px] text-amber-800"
+                        >
+                          This URL uses unencrypted HTTP to a host other than this
+                          computer. Network traffic can be read. Saving is still
+                          allowed.
+                        </p>
+                      )}
                       {lmStudioUrlError && (
                         <p
                           role="alert"
