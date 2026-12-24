@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import sys
@@ -864,9 +865,11 @@ def test_gpu_manager_install_and_uninstall_invalidate_hardware_cache(tmp_path):
         "device_id": 0,
         "cuda_available": False,
     }
+    payload = b"dummy-whl-bytes"
     pkg_spec = {
         "id": "vulkan",
         "url": "https://example.invalid/vulkan.whl",
+        "sha256": hashlib.sha256(payload).hexdigest(),
         "download_size_bytes": 16,
         "extracted_size_bytes": 32,
     }
@@ -890,7 +893,7 @@ def test_gpu_manager_install_and_uninstall_invalidate_hardware_cache(tmp_path):
             ),
             patch.object(inference, "is_engine_gpu_supported", return_value=False),
             patch.object(inference, "load_prefs", return_value={"device": "cpu"}),
-            patch("urllib.request.urlopen", return_value=DummyResp(b"dummy-whl-bytes")),
+            patch("urllib.request.urlopen", return_value=DummyResp(payload)),
             patch.object(gpu_manager, "_extract_whl_libraries", return_value=1),
             patch.object(gpu_manager, "configure_engine_library_path"),
         ):

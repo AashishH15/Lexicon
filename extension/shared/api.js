@@ -1,8 +1,10 @@
 // Lexicon backend client. Ports: 18000 (app), 8000 (dev).
 
 export const BACKEND_PORTS = [18000, 8000];
+export const PAIRED_TOKEN_STORAGE_KEY = "lexiconPairedToken";
 
 const PING_PATH = "/extension/ping";
+const PAIR_PATH = "/auth/pair";
 const GRAMMAR_PATH = "/grammar/check";
 const DICTIONARY_PATH = "/dictionary";
 const DICTIONARY_ADD_PATH = "/dictionary/add";
@@ -14,6 +16,7 @@ const REQUEST_TIMEOUT_MS = 30000;
 
 let baseUrl = null;
 let authToken = null;
+let pairedToken = null;
 
 export function getBackendBaseUrl() {
   return baseUrl;
@@ -25,6 +28,71 @@ export function getAuthToken() {
 
 export function setAuthToken(token) {
   authToken = token;
+  if (!token) pairedToken = null;
+}
+
+function pairingStorage() {
+  const local =
+    globalThis.browser?.storage?.local || globalThis.chrome?.storage?.local;
+  if (
+    local &&
+    typeof local.get === "function" &&
+    typeof local.set === "function"
+  ) {
+    return local;
+  }
+  return null;
+}
+
+async function loadStoredPairedToken() {
+  const storage = pairingStorage();
+  if (!storage) return pairedToken;
+  try {
+    const stored = await storage.get(PAIRED_TOKEN_STORAGE_KEY);
+    const value = stored?.[PAIRED_TOKEN_STORAGE_KEY];
+    if (typeof value === "string" && value.trim()) {
+      pairedToken = value.trim();
+      authToken = pairedToken;
+    } else if (pairedToken && authToken === pairedToken) {
+      pairedToken = null;
+      authToken = null;
+    }
+  } catch {
+    // A storage read error keeps the in-memory token for this session.
+  }
+  return pairedToken;
+}
+
+async function savePairedToken(token) {
+  const value = typeof token === "string" ? token.trim() : "";
+  if (!value) throw new Error("Pairing failed.");
+  const storage = pairingStorage();
+  if (storage) {
+    await storage.set({ [PAIRED_TOKEN_STORAGE_KEY]: value });
+  }
+  pairedToken = value;
+  authToken = value;
+}
+
+async function clearPairedToken() {
+  const previous = pairedToken || authToken;
+  pairedToken = null;
+  if (previous && authToken === previous) authToken = null;
+  const storage = pairingStorage();
+  if (!storage) return;
+  try {
+    if (typeof storage.remove === "function") {
+      await storage.remove(PAIRED_TOKEN_STORAGE_KEY);
+    } else {
+      await storage.set({ [PAIRED_TOKEN_STORAGE_KEY]: null });
+    }
+  } catch {
+    // Storage may be unavailable during unload. Memory stays cleared.
+  }
+}
+
+export async function hasPairedExtensionToken() {
+  return Boolean(await loadStoredPairedToken());
 }
 
 export function isValidPing(body) {
@@ -120,12 +188,18 @@ async function jsonRequest(path, options = {}) {
   }
   let response = await fetchWithTimeout(`${baseUrl}${path}`, { ...options, headers });
   if (response.status === 401 && baseUrl) {
-    const freshToken = await performHandshake(baseUrl);
-    if (freshToken) {
-      const retryHeaders = Object.assign({}, options.headers, {
-        Authorization: `Bearer ${freshToken}`,
-      });
-      response = await fetchWithTimeout(`${baseUrl}${path}`, { ...options, headers: retryHeaders });
+    const storedPairedToken = await loadStoredPairedToken();
+    if (storedPairedToken) {
+      // A paired token that gets 401 was revoked. Drop the local pairing.
+      await clearPairedToken();
+    } else {
+      const freshToken = await performHandshake(baseUrl);
+      if (freshToken) {
+        const retryHeaders = Object.assign({}, options.headers, {
+          Authorization: `Bearer ${freshToken}`,
+        });
+        response = await fetchWithTimeout(`${baseUrl}${path}`, { ...options, headers: retryHeaders });
+      }
     }
   }
   if (!response.ok) {
@@ -147,7 +221,12 @@ export async function discoverBackend() {
       const body = await response.json();
       if (!isValidPing(body)) continue;
       baseUrl = `http://127.0.0.1:${port}`;
-      await performHandshake(baseUrl);
+      const storedPairedToken = await loadStoredPairedToken();
+      if (storedPairedToken) {
+        authToken = storedPairedToken;
+      } else {
+        await performHandshake(baseUrl);
+      }
       return baseUrl;
     } catch {
       // Port not available.
@@ -156,6 +235,39 @@ export async function discoverBackend() {
   baseUrl = null;
   authToken = null;
   return null;
+}
+
+export async function pairExtension(code) {
+  const value = typeof code === "string" ? code.trim() : "";
+  if (!value) throw new Error("Enter a pairing code.");
+  if (!baseUrl) await discoverBackend();
+  if (!baseUrl) throw new Error("backend_unreachable");
+  let response;
+  try {
+    response = await fetchWithTimeout(`${baseUrl}${PAIR_PATH}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: value }),
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") throw error;
+    throw new Error("backend_unreachable");
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    if (data?.error === "invalid_pairing_code") {
+      throw new Error("Invalid or expired pairing code.");
+    }
+    throw new Error(
+      data?.detail || data?.error || `Pairing failed: ${response.status}`,
+    );
+  }
+  const data = await response.json();
+  if (!data?.ok || typeof data.token !== "string" || !data.token.trim()) {
+    throw new Error("Pairing failed.");
+  }
+  await savePairedToken(data.token);
+  return { ok: true, paired: true };
 }
 
 export async function checkGrammar(text, language = "en-US", ignore = []) {

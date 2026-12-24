@@ -1,3 +1,4 @@
+import hashlib
 import io
 import os
 import shutil
@@ -33,6 +34,14 @@ def create_dummy_package(base_dir: Path, package_id: str) -> Path:
     for lib_name in gpu_manager.PACKAGE_REGISTRY[package_id]["required_dlls"]:
         (pkg_dir / lib_name).write_bytes(b"dummy")
     return pkg_dir
+
+
+def set_windows_package_sha(monkeypatch, package_id: str, digest: str) -> None:
+    """Replace the Windows x64 digest in the test registry."""
+    platform_specs = gpu_manager.PACKAGE_REGISTRY[package_id]["platforms"]["win32"]
+    variant = dict(platform_specs["amd64"])
+    variant["sha256"] = digest
+    monkeypatch.setitem(platform_specs, "amd64", variant)
 
 
 def test_get_backends_dir_respects_env_override(tmp_path):
@@ -111,6 +120,8 @@ def test_get_available_packages_for_hardware():
         assert "vulkan" in pkg_ids
         cuda_pkg = next(p for p in pkgs if p["id"] == "cuda")
         assert cuda_pkg["recommended"] is True
+        assert cuda_pkg["url"].endswith("win_amd64.whl")
+        assert "platforms" not in cuda_pkg
 
     # Windows with AMD GPU only
     with patch("sys.platform", "win32"), patch("platform.machine", return_value="AMD64"):
@@ -127,6 +138,56 @@ def test_get_available_packages_for_hardware():
         assert "cuda" not in pkg_ids
         vulkan_pkg = next(p for p in pkgs if p["id"] == "vulkan")
         assert vulkan_pkg["recommended"] is True
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "machine"),
+    [
+        ("linux", "x86_64"),
+        ("linux", "aarch64"),
+        ("darwin", "x86_64"),
+        ("win32", "ARM64"),
+        ("freebsd", "amd64"),
+    ],
+)
+def test_get_available_packages_rejects_unsupported_platforms(
+    platform_name, machine
+):
+    accelerators = {
+        "dedicated": [{"name": "NVIDIA GeForce RTX 4070", "vendor": "NVIDIA"}],
+        "integrated": [],
+        "npu": [],
+    }
+    with (
+        patch("sys.platform", platform_name),
+        patch("platform.machine", return_value=machine),
+    ):
+        pkgs = gpu_manager.get_available_packages(
+            accelerators=accelerators,
+            nv_info={"cuda_available": True, "name": "NVIDIA GeForce RTX 4070"},
+        )
+
+    assert pkgs == []
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "machine"),
+    [("linux", "x86_64"), ("win32", "ARM64")],
+)
+def test_download_package_rejects_unsupported_platform(platform_name, machine):
+    gpu_manager.PACKAGE_STATUS.clear()
+    try:
+        with (
+            patch("sys.platform", platform_name),
+            patch("platform.machine", return_value=machine),
+            patch("urllib.request.urlopen") as urlopen_mock,
+        ):
+            with pytest.raises(ValueError, match="not supported on this platform"):
+                gpu_manager.download_and_install_package("vulkan")
+        urlopen_mock.assert_not_called()
+        assert gpu_manager.PACKAGE_STATUS == {}
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
 
 
 def test_extract_whl_libraries(tmp_path):
@@ -267,7 +328,7 @@ def test_start_and_cancel_package_reject_unknown_id():
     assert "../evil" not in gpu_manager._CANCELLED_PACKAGES
 
 
-def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path):
+def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path, monkeypatch):
     gpu_manager.PACKAGE_STATUS.clear()
     with gpu_manager._CANCEL_LOCK:
         gpu_manager._CANCELLED_PACKAGES.clear()
@@ -276,6 +337,7 @@ def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path):
         "llama_cpp/lib/llama.dll": b"llama",
         "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
     })
+    set_windows_package_sha(monkeypatch, "vulkan", hashlib.sha256(whl_bytes).hexdigest())
 
     class FakeResp:
         headers = {"Content-Length": str(len(whl_bytes))}
@@ -322,6 +384,8 @@ def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path):
     try:
         with (
             patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
             patch.object(gpu_manager, "get_package_status", side_effect=paused_get_status),
             patch("urllib.request.urlopen", side_effect=slow_urlopen),
             patch("gpu_manager.configure_engine_library_path"),
@@ -348,7 +412,7 @@ def test_start_package_download_async_deduplicates_concurrent_calls(tmp_path):
         gpu_manager.PACKAGE_STATUS.clear()
 
 
-def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_path):
+def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_path, monkeypatch):
     gpu_manager.PACKAGE_STATUS.clear()
     with gpu_manager._CANCEL_LOCK:
         gpu_manager._CANCELLED_PACKAGES.clear()
@@ -357,6 +421,7 @@ def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_
         "llama_cpp/lib/llama.dll": b"llama",
         "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
     })
+    set_windows_package_sha(monkeypatch, "vulkan", hashlib.sha256(whl_bytes).hexdigest())
 
     class FakeResp:
         headers = {"Content-Length": str(len(whl_bytes))}
@@ -390,6 +455,8 @@ def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_
     try:
         with (
             patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
             patch("urllib.request.urlopen", return_value=FakeResp(whl_bytes)),
             patch.object(gpu_manager, "_extract_whl_libraries", side_effect=paused_extract),
             patch("gpu_manager.configure_engine_library_path"),
@@ -427,6 +494,404 @@ def test_uninstall_package_waits_for_active_download_and_prevents_overwrite(tmp_
         gpu_manager.PACKAGE_STATUS.clear()
 
 
+class FakeDownloadResponse:
+    def __init__(self, payload: bytes):
+        self._buffer = io.BytesIO(payload)
+        self.headers = {"Content-Length": str(len(payload))}
+
+    def read(self, size: int = -1) -> bytes:
+        return self._buffer.read(size)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+
+def clear_cuda_search_dirs(monkeypatch):
+    for name in (
+        "CUDA_PATH",
+        "CUDA_PATH_V12_4",
+        "CUDA_PATH_V12_5",
+        "CUDA_PATH_V12_0",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_download_package_with_zero_content_length_completes(tmp_path):
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+    whl_bytes = create_dummy_whl_bytes(
+        {
+            "llama_cpp/lib/llama.dll": b"llama",
+            "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
+        }
+    )
+    spec = {
+        "id": "vulkan",
+        "url": "https://example.invalid/vulkan.whl",
+        "sha256": hashlib.sha256(whl_bytes).hexdigest(),
+        "download_size_bytes": len(whl_bytes),
+        "extracted_size_bytes": len(whl_bytes) * 2,
+    }
+
+    class ZeroLengthResponse(FakeDownloadResponse):
+        def __init__(self, payload: bytes):
+            super().__init__(payload)
+            self.headers = {"Content-Length": "0"}
+
+    fake_now = [100.0]
+
+    def advancing_time():
+        fake_now[0] += 0.25
+        return fake_now[0]
+
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch.object(gpu_manager, "set_preferred_backend"),
+            patch.object(gpu_manager, "configure_engine_library_path"),
+            patch.object(gpu_manager, "_invalidate_hardware_cache"),
+            patch.object(gpu_manager.time, "time", side_effect=advancing_time),
+            patch(
+                "urllib.request.urlopen",
+                return_value=ZeroLengthResponse(whl_bytes),
+            ),
+        ):
+            status = gpu_manager._download_and_install_locked("vulkan", spec)
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "ready"
+    assert status["bytes_total"] == 0
+    assert status["bytes_done"] == len(whl_bytes)
+    assert status["progress_pct"] == 100.0
+    assert status["error"] is None
+    assert (tmp_path / "vulkan" / "llama.dll").exists()
+
+
+def test_gpu_package_checksums_are_pinned():
+    """GPU packs and the CUDA runtime ZIP must match the published digests."""
+    cuda_windows = gpu_manager.PACKAGE_REGISTRY["cuda"]["platforms"]["win32"]["amd64"]
+    vulkan_windows = gpu_manager.PACKAGE_REGISTRY["vulkan"]["platforms"]["win32"][
+        "amd64"
+    ]
+    assert cuda_windows["url"].endswith("win_amd64.whl")
+    assert cuda_windows["sha256"] == (
+        "d4655623f6256316bd66981d06dd35f2d54bccfd35b4b62ca6665ded2d237a3d"
+    )
+    assert vulkan_windows["url"].endswith("win_amd64.whl")
+    assert vulkan_windows["sha256"] == (
+        "8cfeb11af0405a2c76e7b93a677573575c631e8bc176b9af57a49dca7caffb17"
+    )
+    assert gpu_manager.CUDA_RUNTIME_ZIP_SHA256 == (
+        "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+    )
+
+
+def test_download_package_verifies_checksum_and_extracts(tmp_path, monkeypatch):
+    gpu_manager.PACKAGE_STATUS.clear()
+    whl_bytes = create_dummy_whl_bytes(
+        {
+            "llama_cpp/lib/llama.dll": b"llama",
+            "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
+        }
+    )
+    set_windows_package_sha(monkeypatch, "vulkan", hashlib.sha256(whl_bytes).hexdigest())
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch.object(gpu_manager, "set_preferred_backend"),
+            patch.object(gpu_manager, "configure_engine_library_path"),
+            patch.object(gpu_manager, "_invalidate_hardware_cache"),
+            patch(
+                "urllib.request.urlopen",
+                return_value=FakeDownloadResponse(whl_bytes),
+            ),
+        ):
+            status = gpu_manager.download_and_install_package("vulkan")
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "ready"
+    pkg_dir = tmp_path / "vulkan"
+    assert (pkg_dir / "llama.dll").read_bytes() == b"llama"
+    assert (pkg_dir / "ggml-vulkan.dll").read_bytes() == b"vulkan"
+    assert not (tmp_path / ".tmp_vulkan").exists()
+
+
+def test_download_package_rejects_bad_checksum_before_extraction(
+    tmp_path, monkeypatch
+):
+    gpu_manager.PACKAGE_STATUS.clear()
+    whl_bytes = create_dummy_whl_bytes(
+        {
+            "llama_cpp/lib/llama.dll": b"llama",
+            "llama_cpp/lib/ggml-vulkan.dll": b"vulkan",
+        }
+    )
+    set_windows_package_sha(monkeypatch, "vulkan", "0" * 64)
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch.object(gpu_manager, "set_preferred_backend"),
+            patch.object(gpu_manager, "configure_engine_library_path"),
+            patch.object(gpu_manager, "_invalidate_hardware_cache"),
+            patch.object(gpu_manager, "_extract_whl_libraries") as extract_mock,
+            patch(
+                "urllib.request.urlopen",
+                return_value=FakeDownloadResponse(whl_bytes),
+            ),
+        ):
+            status = gpu_manager.download_and_install_package("vulkan")
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "error"
+    assert "Checksum mismatch" in status["error"]
+    assert "try again" in status["error"].lower()
+    extract_mock.assert_not_called()
+    assert not (tmp_path / ".tmp_vulkan").exists()
+    assert not list(tmp_path.rglob("*.whl"))
+    assert not list(tmp_path.rglob("*.dll"))
+
+
+def test_ensure_cuda_dependencies_verifies_zip_checksum_and_extracts(
+    tmp_path, monkeypatch
+):
+    pkg_dir = tmp_path / "cuda"
+    pkg_dir.mkdir()
+    zip_bytes = create_dummy_whl_bytes(
+        {
+            "cublas64_12.dll": b"cublas",
+            "cublasLt64_12.dll": b"cublasLt",
+            "cudart64_12.dll": b"cudart",
+            "unrelated.dll": b"unrelated",
+        }
+    )
+    monkeypatch.setattr(
+        gpu_manager,
+        "CUDA_RUNTIME_ZIP_SHA256",
+        hashlib.sha256(zip_bytes).hexdigest(),
+    )
+    clear_cuda_search_dirs(monkeypatch)
+    seen = []
+
+    def fake_urlopen(request, timeout=0):
+        seen.append((request.full_url, timeout))
+        return FakeDownloadResponse(zip_bytes)
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("glob.glob", return_value=[]),
+        patch("urllib.request.urlopen", side_effect=fake_urlopen),
+    ):
+        assert gpu_manager.ensure_cuda_dependencies(pkg_dir) is True
+
+    assert seen == [(gpu_manager.CUDA_RUNTIME_ZIP_URL, 30)]
+    assert {item.name for item in pkg_dir.iterdir()} == {
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+    }
+    assert (pkg_dir / "cublas64_12.dll").read_bytes() == b"cublas"
+    assert (pkg_dir / "cublasLt64_12.dll").read_bytes() == b"cublasLt"
+    assert (pkg_dir / "cudart64_12.dll").read_bytes() == b"cudart"
+
+
+def test_ensure_cuda_dependencies_rejects_bad_zip_checksum(tmp_path, monkeypatch):
+    pkg_dir = tmp_path / "cuda"
+    pkg_dir.mkdir()
+    zip_bytes = create_dummy_whl_bytes(
+        {
+            "cublas64_12.dll": b"cublas",
+            "cublasLt64_12.dll": b"cublasLt",
+            "cudart64_12.dll": b"cudart",
+        }
+    )
+    monkeypatch.setattr(gpu_manager, "CUDA_RUNTIME_ZIP_SHA256", "0" * 64)
+    clear_cuda_search_dirs(monkeypatch)
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("glob.glob", return_value=[]),
+        patch(
+            "urllib.request.urlopen",
+            return_value=FakeDownloadResponse(zip_bytes),
+        ),
+        patch.object(gpu_manager.zipfile, "ZipFile") as zip_mock,
+    ):
+        with pytest.raises(RuntimeError, match="Checksum mismatch") as excinfo:
+            gpu_manager.ensure_cuda_dependencies(pkg_dir)
+
+    zip_mock.assert_not_called()
+    assert "try again" in str(excinfo.value).lower()
+    assert list(pkg_dir.iterdir()) == []
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_verify_sha256_rejects_unpinned_digest():
+    with pytest.raises(RuntimeError, match="no valid pinned SHA-256 checksum"):
+        gpu_manager._verify_sha256("GPU wheel", "", "a" * 64)
+
+
+def test_ensure_cuda_dependencies_rejects_zip_missing_required_files(
+    tmp_path, monkeypatch
+):
+    pkg_dir = tmp_path / "cuda"
+    pkg_dir.mkdir()
+    zip_bytes = create_dummy_whl_bytes(
+        {
+            "cublas64_12.dll": b"cublas",
+            "cublasLt64_12.dll": b"cublasLt",
+        }
+    )
+    monkeypatch.setattr(
+        gpu_manager,
+        "CUDA_RUNTIME_ZIP_SHA256",
+        hashlib.sha256(zip_bytes).hexdigest(),
+    )
+    clear_cuda_search_dirs(monkeypatch)
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("glob.glob", return_value=[]),
+        patch(
+            "urllib.request.urlopen",
+            return_value=FakeDownloadResponse(zip_bytes),
+        ),
+    ):
+        with pytest.raises(
+            RuntimeError, match="missing required files: cudart64_12.dll"
+        ) as excinfo:
+            gpu_manager.ensure_cuda_dependencies(pkg_dir)
+
+    assert "try again" in str(excinfo.value).lower()
+    assert list(pkg_dir.iterdir()) == []
+
+
+def test_ensure_cuda_dependencies_reports_invalid_zip_archive(
+    tmp_path, monkeypatch
+):
+    pkg_dir = tmp_path / "cuda"
+    pkg_dir.mkdir()
+    bad_zip_bytes = b"not a zip archive"
+    monkeypatch.setattr(
+        gpu_manager,
+        "CUDA_RUNTIME_ZIP_SHA256",
+        hashlib.sha256(bad_zip_bytes).hexdigest(),
+    )
+    clear_cuda_search_dirs(monkeypatch)
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("glob.glob", return_value=[]),
+        patch(
+            "urllib.request.urlopen",
+            return_value=FakeDownloadResponse(bad_zip_bytes),
+        ),
+    ):
+        with pytest.raises(RuntimeError, match="not a valid ZIP archive") as excinfo:
+            gpu_manager.ensure_cuda_dependencies(pkg_dir)
+
+    assert "network" not in str(excinfo.value).lower()
+    assert "try again" in str(excinfo.value).lower()
+    assert list(pkg_dir.iterdir()) == []
+
+
+def test_cuda_install_with_bad_zip_checksum_writes_no_dlls(
+    tmp_path, monkeypatch
+):
+    gpu_manager.PACKAGE_STATUS.clear()
+    whl_bytes = create_dummy_whl_bytes(
+        {
+            "llama_cpp/lib/llama.dll": b"llama",
+            "llama_cpp/lib/ggml-cuda.dll": b"cuda",
+        }
+    )
+    zip_bytes = create_dummy_whl_bytes(
+        {
+            "cublas64_12.dll": b"cublas",
+            "cublasLt64_12.dll": b"cublasLt",
+            "cudart64_12.dll": b"cudart",
+        }
+    )
+    set_windows_package_sha(monkeypatch, "cuda", hashlib.sha256(whl_bytes).hexdigest())
+    monkeypatch.setattr(
+        gpu_manager,
+        "CUDA_RUNTIME_ZIP_SHA256",
+        "0" * 64,
+    )
+    clear_cuda_search_dirs(monkeypatch)
+    responses = iter(
+        (FakeDownloadResponse(whl_bytes), FakeDownloadResponse(zip_bytes))
+    )
+
+    def fake_urlopen(*_args, **_kwargs):
+        return next(responses)
+
+    try:
+        with (
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
+            patch("glob.glob", return_value=[]),
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch.object(gpu_manager, "set_preferred_backend"),
+            patch.object(gpu_manager, "configure_engine_library_path"),
+            patch.object(gpu_manager, "_invalidate_hardware_cache"),
+            patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        ):
+            status = gpu_manager.download_and_install_package("cuda")
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "error"
+    assert "Checksum mismatch" in status["error"]
+    assert "CUDA runtime ZIP" in status["error"]
+    assert not list(tmp_path.rglob("*.dll"))
+    assert not (tmp_path / ".tmp_cuda").exists()
+    assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_ensure_cuda_dependencies_surfaces_zip_download_error(
+    tmp_path, monkeypatch
+):
+    pkg_dir = tmp_path / "cuda"
+    pkg_dir.mkdir()
+    clear_cuda_search_dirs(monkeypatch)
+
+    with (
+        patch("sys.platform", "win32"),
+        patch("glob.glob", return_value=[]),
+        patch("urllib.request.urlopen", side_effect=OSError("network down")),
+    ):
+        with pytest.raises(
+            RuntimeError, match="Check the network connection"
+        ) as excinfo:
+            gpu_manager.ensure_cuda_dependencies(pkg_dir)
+
+    assert "try again" in str(excinfo.value).lower()
+    assert list(pkg_dir.iterdir()) == []
+
+
 def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
     gpu_manager.PACKAGE_STATUS.clear()
     with gpu_manager._CANCEL_LOCK:
@@ -445,6 +910,8 @@ def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
     try:
         with (
             patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch("sys.platform", "win32"),
+            patch("platform.machine", return_value="AMD64"),
             patch("gpu_manager.threading.Thread", DeferredThread),
             patch(
                 "urllib.request.urlopen",
@@ -461,13 +928,49 @@ def test_start_then_immediate_cancel_does_not_overwrite_cancellation(tmp_path):
             captured_threads[0].real_start()
             captured_threads[0].join(timeout=3.0)
 
-        assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "cancelled"
-        assert gpu_manager.is_package_installed("vulkan") is False
+            assert gpu_manager.PACKAGE_STATUS["vulkan"]["state"] == "cancelled"
+            assert gpu_manager.is_package_installed("vulkan") is False
+
         assert not gpu_manager._DOWNLOAD_LOCKS["vulkan"].locked()
     finally:
         gpu_manager.PACKAGE_STATUS.clear()
         with gpu_manager._CANCEL_LOCK:
             gpu_manager._CANCELLED_PACKAGES.clear()
+
+
+def test_download_package_hides_raw_unexpected_exception_details(tmp_path):
+    """Unexpected download errors must not leak host paths or raw exception text."""
+    gpu_manager.PACKAGE_STATUS.clear()
+    with gpu_manager._CANCEL_LOCK:
+        gpu_manager._CANCELLED_PACKAGES.clear()
+
+    secret_path = r"C:\Users\alice\secret\internal.whl"
+    spec = {
+        "id": "vulkan",
+        "name": "Vulkan GPU Acceleration Pack",
+        "url": "https://example.invalid/vulkan.whl",
+        "sha256": "a" * 64,
+        "download_size_bytes": 16,
+        "extracted_size_bytes": 32,
+    }
+    try:
+        with (
+            patch.dict(os.environ, {"LEXICON_BACKENDS_DIR": str(tmp_path)}),
+            patch.object(gpu_manager, "_free_disk_bytes", return_value=10**12),
+            patch(
+                "urllib.request.urlopen",
+                side_effect=OSError(f"cannot open {secret_path}"),
+            ),
+        ):
+            status = gpu_manager._download_and_install_locked("vulkan", spec)
+    finally:
+        gpu_manager.PACKAGE_STATUS.clear()
+        with gpu_manager._CANCEL_LOCK:
+            gpu_manager._CANCELLED_PACKAGES.clear()
+
+    assert status["state"] == "error"
+    assert secret_path not in status["error"]
+    assert "try again" in status["error"].lower()
 
 
 

@@ -5,6 +5,7 @@ import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 from fastapi.testclient import TestClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -26,6 +27,13 @@ from model_manager import (  # noqa: E402
     primary_model_path,
     verify_model_runs,
 )
+
+
+@pytest.fixture
+def auth_client():
+    with TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        yield client
 
 
 def create_sized_file(path, size):
@@ -94,7 +102,7 @@ def test_cleanup_legacy_model_removes_only_legacy_file(tmp_path):
         assert os.path.exists(primary_file)  # Primary file must NOT be deleted
 
 
-def test_ai_status_endpoint_exposes_upgrade_metadata(tmp_path):
+def test_ai_status_endpoint_exposes_upgrade_metadata(tmp_path, auth_client):
     legacy_file = tmp_path / "Qwen_Qwen3.5-2B-Q4_K_M.gguf"
     create_sized_file(legacy_file, int(MODELS["legacy-2b"]["size"] * 0.95))
 
@@ -102,8 +110,7 @@ def test_ai_status_endpoint_exposes_upgrade_metadata(tmp_path):
          patch("inference.OllamaBackend._chat_models", return_value=[]), \
          patch("inference.LMStudioBackend._models", return_value=[]), \
          patch("inference.LMStudioBackend.loaded_models", return_value=[]):
-        client = TestClient(app)
-        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        client = auth_client
         resp = client.get("/ai/status")
         assert resp.status_code == 200
         data = resp.json()
@@ -116,7 +123,7 @@ def test_ai_status_endpoint_exposes_upgrade_metadata(tmp_path):
         assert data["tier_upgrades"]["2b"]["upgrade_available"] is True
 
 
-def test_ai_preference_endpoint_preserves_quality_tier():
+def test_ai_preference_endpoint_preserves_quality_tier(auth_client):
     saved = {
         "backend": "bundled",
         "model_key": "quality",
@@ -127,8 +134,7 @@ def test_ai_preference_endpoint_preserves_quality_tier():
     }
     with patch("main.save_prefs", return_value=saved), \
          patch("main.get_backend"):
-        client = TestClient(app)
-        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        client = auth_client
         response = client.post(
             "/ai/preference",
             json={"backend": "bundled", "model_key": "quality"},
@@ -138,7 +144,7 @@ def test_ai_preference_endpoint_preserves_quality_tier():
     assert response.json()["model_key"] == "quality"
 
 
-def test_model_cleanup_legacy_endpoint(tmp_path):
+def test_model_cleanup_legacy_endpoint(tmp_path, auth_client):
     legacy_file = tmp_path / "Qwen_Qwen3.5-2B-Q4_K_M.gguf"
     legacy_file.write_bytes(b"data-to-cleanup")
     primary_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
@@ -148,8 +154,7 @@ def test_model_cleanup_legacy_endpoint(tmp_path):
 
     with patch("model_manager.models_dir", return_value=str(tmp_path)), \
          patch("main.verify_model_runs", return_value=True):
-        client = TestClient(app)
-        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        client = auth_client
         resp = client.post("/model/cleanup-legacy", json={"model_key": "2b"})
         assert resp.status_code == 200
         data = resp.json()
@@ -277,20 +282,18 @@ def test_delete_model_surfaces_file_removal_failure(tmp_path):
             model_manager.delete_model("2b")
 
 
-def test_model_delete_endpoint_surfaces_file_removal_failure():
+def test_model_delete_endpoint_surfaces_file_removal_failure(auth_client):
     with patch("main.delete_model", side_effect=OSError("locked")):
-        client = TestClient(app)
-        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        client = auth_client
         response = client.post("/model/delete", json={"model_key": "2b"})
 
     assert response.status_code == 500
     assert response.json()["error"] == "model_delete_failed"
 
 
-def test_model_verify_endpoint(tmp_path):
+def test_model_verify_endpoint(tmp_path, auth_client):
     with patch("main.verify_model_runs", return_value=True):
-        client = TestClient(app)
-        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        client = auth_client
         resp = client.post("/model/verify", json={"model_key": "2b"})
         assert resp.status_code == 200
         assert resp.json() == {"verified": True, "model_key": "2b"}

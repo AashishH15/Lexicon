@@ -30,25 +30,38 @@ export interface FullstackEnv {
   frontendUrl: string;
 }
 
-export const test = base.extend<{}, { fullstackEnv: FullstackEnv }>({
+export interface PackagedBackendEnv {
+  backendUrl: string;
+}
+
+function spawnBackendProcess(port: number, devOrigins: boolean) {
+  const backendScript = path.join(E2E_DIR, "mocks", "backend-server.py");
+  const pythonBin = resolvePythonExecutable();
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    LEXICON_HOST: "127.0.0.1",
+    LEXICON_PORT: String(port),
+  };
+  delete env.LEXICON_DEV_ORIGINS;
+  delete env.LEXICON_EXTENSION_ORIGINS;
+  if (devOrigins) env.LEXICON_DEV_ORIGINS = "1";
+  return spawn(pythonBin, [backendScript], {
+    cwd: path.join(E2E_DIR, "mocks"),
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+export const test = base.extend<
+  {},
+  { fullstackEnv: FullstackEnv; packagedBackendEnv: PackagedBackendEnv }
+>({
   fullstackEnv: [
     async ({}, use) => {
       const backendPort = await getFreePort();
       const vitePort = await getFreePort();
       const backendUrl = `http://127.0.0.1:${backendPort}`;
-      const backendScript = path.join(E2E_DIR, "mocks", "backend-server.py");
-      const pythonBin = resolvePythonExecutable();
-
-      const backendProc = spawn(pythonBin, [backendScript], {
-        cwd: path.join(E2E_DIR, "mocks"),
-        env: {
-          ...process.env,
-          LEXICON_HOST: "127.0.0.1",
-          LEXICON_PORT: String(backendPort),
-          LEXICON_EXTENSION_ORIGINS: `http://localhost:${vitePort},http://127.0.0.1:${vitePort}`,
-        },
-        stdio: ["ignore", "pipe", "pipe"],
-      });
+      const backendProc = spawnBackendProcess(backendPort, true);
 
       let viteServer: ManagedServer | null = null;
       try {
@@ -63,6 +76,20 @@ export const test = base.extend<{}, { fullstackEnv: FullstackEnv }>({
         });
       } finally {
         if (viteServer) await viteServer.stop();
+        terminateChildTree(backendProc);
+      }
+    },
+    { scope: "worker" },
+  ],
+  packagedBackendEnv: [
+    async ({}, use) => {
+      const backendPort = await getFreePort();
+      const backendUrl = `http://127.0.0.1:${backendPort}`;
+      const backendProc = spawnBackendProcess(backendPort, false);
+      try {
+        await waitForHttp(`${backendUrl}/health`, 30_000);
+        await use({ backendUrl });
+      } finally {
         terminateChildTree(backendProc);
       }
     },

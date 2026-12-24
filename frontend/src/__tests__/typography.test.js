@@ -185,6 +185,12 @@ describe("Paper texture catalog invariants", () => {
     expect(contrastRatio("#9a9791", "#2c2c2c")).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio("#9a9791", "#1b1b1b")).toBeGreaterThanOrEqual(4.5);
   });
+
+  it("keeps pale-yellow warning text readable on Dark Slate surfaces", () => {
+    expect(contrastRatio("#956400", "#ffffff")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#e0c36a", "#2c2c2c")).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio("#e0c36a", "#242424")).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe("Bionic prefix transforms", () => {

@@ -11,11 +11,13 @@
     "test:fullstack": "playwright test --project=fullstack",
     "test:visual": "playwright test --project=visual",
     "test:tauri": "node tests/tauri/native-smoke.mjs",
+    "test:firefox": "node tests/firefox/addon-smoke.mjs",
     "report": "playwright show-report"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",
     "@types/node": "^22.0.0",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "webdriverio": "9.32.0"
   }
 }

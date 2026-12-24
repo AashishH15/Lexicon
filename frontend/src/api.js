@@ -41,13 +41,12 @@ export async function getAuthToken(forceRefresh = false) {
       cachedAuthToken = forceRefresh
         ? await invoke("get_auth_token", { refresh: true })
         : await invoke("get_auth_token");
-      return cachedAuthToken;
     } catch {
-      if (forceRefresh) {
-        cachedAuthToken = null;
-      }
-      // Failed to retrieve via Tauri IPC
+      cachedAuthToken = null;
     }
+    // Packaged Tauri builds get the token from IPC only. Never fall back to
+    // the HTTP handshake, which packaged builds reject.
+    return cachedAuthToken;
   }
   if (import.meta.env.VITE_LEXICON_AUTH_TOKEN) {
     cachedAuthToken = import.meta.env.VITE_LEXICON_AUTH_TOKEN;
@@ -308,7 +307,7 @@ export async function setAiPreference(
   modelKey = "2b",
   ollamaModel = "",
   lmstudioModel = "",
-  lmstudioUrl = "",
+  lmstudioUrl = null,
   lmstudioApiKey = null,
   device = undefined,
 ) {
@@ -547,6 +546,49 @@ export async function cleanupLegacyModel(modelKey = "2b") {
   const cleaned = await response.json();
   invalidateAiStatus();
   return cleaned;
+}
+
+export async function getExtensionPairingStatus() {
+  const response = await request("/extension/pairing");
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Extension pairing status failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
+export async function createExtensionPairingCode() {
+  const response = await request("/extension/pairing-code", {
+    method: "POST",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Pairing code creation failed: ${response.status}`,
+    );
+  }
+  return response.json();
+}
+
+export async function revokeExtensionPairing() {
+  const response = await request("/extension/pairing", {
+    method: "DELETE",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(
+      data.detail ||
+        data.error ||
+        `Extension pairing revoke failed: ${response.status}`,
+    );
+  }
+  return response.json();
 }
 
 // Open a URL in the default OS browser (Tauri) or a new tab (web fallback).

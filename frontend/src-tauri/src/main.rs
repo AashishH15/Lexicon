@@ -56,6 +56,14 @@ impl BackendState {
         }
     }
 
+    fn set_auth_token(&self, token: String) {
+        let mut auth_lock = self
+            .auth_token
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *auth_lock = token;
+    }
+
     fn effective_auth_token_at(&self, token_path: Option<&Path>) -> Option<String> {
         let cached = self
             .auth_token
@@ -107,6 +115,7 @@ const PROCESS_TERMINATE_WAIT: Duration = Duration::from_secs(3);
 const PROCESS_POLL: Duration = Duration::from_millis(50);
 const AUTOSTART_ARG: &str = "--autostart";
 const NATIVE_PDF_WINDOW_LABEL: &str = "lexicon-pdf-preview";
+const AUTH_TOKEN_BYTES: usize = 32;
 #[cfg(target_os = "windows")]
 const NATIVE_PDF_TIMEOUT: Duration = Duration::from_secs(900);
 
@@ -163,6 +172,62 @@ fn remove_auth_token_at(path: Option<&Path>) {
     if let Some(path) = path {
         let _ = std::fs::remove_file(path);
     }
+}
+
+fn encode_hex(bytes: &[u8]) -> String {
+    const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        out.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+#[cfg(target_os = "windows")]
+fn fill_random_bytes(buffer: &mut [u8]) -> Result<(), String> {
+    use std::ffi::c_void;
+
+    type NTSTATUS = i32;
+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x00000002;
+
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(
+            h_algorithm: *mut c_void,
+            pb_buffer: *mut u8,
+            cb_buffer: u32,
+            dw_flags: u32,
+        ) -> NTSTATUS;
+    }
+
+    // A null algorithm handle selects the system preferred random source.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+        )
+    };
+    if status < 0 {
+        return Err(format!("BCryptGenRandom failed with status {status}"));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn fill_random_bytes(buffer: &mut [u8]) -> Result<(), String> {
+    let mut file = std::fs::File::open("/dev/urandom")
+        .map_err(|error| format!("failed to open /dev/urandom: {error}"))?;
+    file.read_exact(buffer)
+        .map_err(|error| format!("failed to read /dev/urandom: {error}"))
+}
+
+fn generate_auth_token() -> Result<String, String> {
+    let mut bytes = [0u8; AUTH_TOKEN_BYTES];
+    fill_random_bytes(&mut bytes)?;
+    Ok(encode_hex(&bytes))
 }
 
 fn post_backend_endpoint(endpoint: &str, token: Option<&str>) -> bool {
@@ -294,7 +359,10 @@ fn resolve_bundled_java_home(resource_dir: &std::path::Path) -> String {
     }
 }
 
-fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, String> {
+fn start_backend(
+    _app_handle: &tauri::AppHandle,
+) -> Result<(BackendProcess, String), String> {
+    let auth_token = generate_auth_token()?;
     #[cfg(not(debug_assertions))]
     let java_home = {
         let resource_dir = _app_handle
@@ -400,6 +468,13 @@ fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, Strin
     // 8000 cannot steal the desktop app's requests.
     cmd.env("LEXICON_PORT", BACKEND_PORT.to_string());
     cmd.env("LEXICON_HOST", "127.0.0.1");
+    cmd.env("LEXICON_AUTH_TOKEN", &auth_token);
+    // Only development builds enable local Vite origins. Packaged builds
+    // remove any inherited flag so the handshake rejects localhost origins.
+    #[cfg(debug_assertions)]
+    cmd.env("LEXICON_DEV_ORIGINS", "1");
+    #[cfg(not(debug_assertions))]
+    cmd.env_remove("LEXICON_DEV_ORIGINS");
     if !java_home.is_empty() {
         cmd.env("LEXICON_JAVA_HOME", &java_home);
         cmd.env("JAVA_HOME", &java_home);
@@ -433,11 +508,14 @@ fn start_backend(_app_handle: &tauri::AppHandle) -> Result<BackendProcess, Strin
         terminate_backend_tree(&mut process);
         return Err(error);
     }
-    Ok(BackendProcess {
-        child,
-        #[cfg(target_os = "windows")]
-        job,
-    })
+    Ok((
+        BackendProcess {
+            child,
+            #[cfg(target_os = "windows")]
+            job,
+        },
+        auth_token,
+    ))
 }
 
 #[cfg(target_os = "windows")]
@@ -626,7 +704,9 @@ fn ensure_backend(
             terminate_backend_tree(&mut old_process);
         }
         state.clear_auth_token();
-        *child = Some(start_backend(&app_handle)?);
+        let (process, token) = start_backend(&app_handle)?;
+        state.set_auth_token(token);
+        *child = Some(process);
 
         if let Ok(mut t1) = state.tier1_offloaded.lock() {
             *t1 = false;
@@ -655,11 +735,19 @@ fn restart_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
     ensure_backend(app_handle, Some(true))
 }
 
+fn auth_token_ipc_allowed(window_label: &str) -> bool {
+    window_label == "main"
+}
+
 #[tauri::command]
 fn get_auth_token(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     refresh: Option<bool>,
 ) -> Result<String, String> {
+    if !auth_token_ipc_allowed(window.label()) {
+        return Err("The auth token is only available to the main window.".to_string());
+    }
     let state = app_handle.state::<BackendState>();
     let disk_path = resolve_auth_token_path();
     state.resolve_auth_token_at(disk_path.as_deref(), refresh.unwrap_or(false))
@@ -1224,7 +1312,10 @@ fn main() {
                     if let Ok(mut child_lock) = state.child.lock() {
                         if child_lock.is_none() {
                             match start_backend(&handle_clone) {
-                                Ok(child) => *child_lock = Some(child),
+                                Ok((child, token)) => {
+                                    state.set_auth_token(token);
+                                    *child_lock = Some(child);
+                                }
                                 Err(error) => {
                                     eprintln!(
                                         "Warning: initial backend sidecar start failed: {error}"
@@ -1339,6 +1430,42 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_generate_auth_token_shape() {
+        let token = generate_auth_token().unwrap();
+        assert_eq!(token.len(), 64);
+        assert!(token
+            .chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    }
+
+    #[test]
+    fn test_generate_auth_token_is_unique() {
+        let first = generate_auth_token().unwrap();
+        let second = generate_auth_token().unwrap();
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn test_encode_hex() {
+        assert_eq!(encode_hex(&[0x00, 0x0f, 0xa5, 0xff]), "000fa5ff");
+    }
+
+    #[test]
+    fn test_backend_state_set_auth_token_syncs_cache() {
+        let state = BackendState::new();
+        state.set_auth_token("generated-token".to_string());
+        assert_eq!(
+            state.effective_auth_token_at(None).as_deref(),
+            Some("generated-token")
+        );
+        state.set_auth_token("rotated-token".to_string());
+        assert_eq!(
+            state.effective_auth_token_at(None).as_deref(),
+            Some("rotated-token")
+        );
+    }
 
     #[test]
     fn test_user_disabled_in_task_manager_execution() {
@@ -1486,5 +1613,76 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn capability_json(file_name: &str) -> serde_json::Value {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("capabilities")
+            .join(file_name);
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("failed to read capability file {}: {error}", path.display())
+        });
+        serde_json::from_str(&raw).unwrap_or_else(|error| {
+            panic!("failed to parse capability file {}: {error}", path.display())
+        })
+    }
+
+    fn permission_ids(capability: &serde_json::Value) -> Vec<String> {
+        capability["permissions"]
+            .as_array()
+            .expect("capability permissions must be an array")
+            .iter()
+            .map(|entry| {
+                entry
+                    .as_str()
+                    .unwrap_or_else(|| panic!("capability permission must be a string: {entry}"))
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_main_capability_covers_only_the_main_window() {
+        let capability = capability_json("default.json");
+        let windows = capability["windows"]
+            .as_array()
+            .expect("main capability windows must be an array");
+        assert_eq!(windows, &vec![serde_json::json!("main")]);
+        assert!(!windows
+            .iter()
+            .any(|window| window.as_str() == Some(NATIVE_PDF_WINDOW_LABEL)));
+    }
+
+    #[test]
+    fn test_pdf_preview_capability_is_minimal() {
+        let capability = capability_json("pdf-preview.json");
+        let windows = capability["windows"]
+            .as_array()
+            .expect("PDF preview capability windows must be an array");
+        assert_eq!(
+            windows,
+            &vec![serde_json::json!(NATIVE_PDF_WINDOW_LABEL)]
+        );
+        let permissions = permission_ids(&capability);
+        assert_eq!(permissions, vec!["core:default".to_string()]);
+        for forbidden in [
+            "process:default",
+            "updater:default",
+            "opener:default",
+            "core:webview:allow-set-webview-zoom",
+        ] {
+            assert!(
+                !permissions.iter().any(|permission| permission == forbidden),
+                "PDF preview capability must not include {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_auth_token_ipc_allows_only_the_main_window() {
+        assert!(auth_token_ipc_allowed("main"));
+        assert!(!auth_token_ipc_allowed(NATIVE_PDF_WINDOW_LABEL));
+        assert!(!auth_token_ipc_allowed(""));
+        assert!(!auth_token_ipc_allowed("Main"));
     }
 }

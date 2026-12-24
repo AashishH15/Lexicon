@@ -1,8 +1,10 @@
+import hashlib
 import json
 import os
 import platform
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -11,6 +13,7 @@ from collections import defaultdict
 from pathlib import Path
 
 # Pinned releases from abetlen/llama-cpp-python matching the bundled engine version.
+# SHA-256 digests come from the GitHub release asset metadata.
 PACKAGE_REGISTRY = {
     "cuda": {
         "id": "cuda",
@@ -20,10 +23,19 @@ PACKAGE_REGISTRY = {
         "version": "0.3.34-cu124",
         "download_size_bytes": 536551897,
         "extracted_size_bytes": 1717986918,  # ~1.6 GB uncompressed
-        "url": (
-            "https://github.com/abetlen/llama-cpp-python/releases/download/"
-            "v0.3.34-cu124/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
-        ),
+        "platforms": {
+            "win32": {
+                "amd64": {
+                    "url": (
+                        "https://github.com/abetlen/llama-cpp-python/releases/download/"
+                        "v0.3.34-cu124/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
+                    ),
+                    "sha256": (
+                        "d4655623f6256316bd66981d06dd35f2d54bccfd35b4b62ca6665ded2d237a3d"
+                    ),
+                },
+            },
+        },
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-cuda.dll" if sys.platform == "win32" else "libggml-cuda.so",
@@ -38,10 +50,19 @@ PACKAGE_REGISTRY = {
         "version": "0.3.34-vulkan",
         "download_size_bytes": 42323234,
         "extracted_size_bytes": 104857600,  # ~100 MB uncompressed
-        "url": (
-            "https://github.com/abetlen/llama-cpp-python/releases/download/"
-            "v0.3.34-vulkan/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
-        ),
+        "platforms": {
+            "win32": {
+                "amd64": {
+                    "url": (
+                        "https://github.com/abetlen/llama-cpp-python/releases/download/"
+                        "v0.3.34-vulkan/llama_cpp_python-0.3.34-py3-none-win_amd64.whl"
+                    ),
+                    "sha256": (
+                        "8cfeb11af0405a2c76e7b93a677573575c631e8bc176b9af57a49dca7caffb17"
+                    ),
+                },
+            },
+        },
         "required_dlls": [
             "llama.dll" if sys.platform == "win32" else "libllama.so",
             "ggml-vulkan.dll" if sys.platform == "win32" else "libggml-vulkan.so",
@@ -61,12 +82,36 @@ _CANCELLED_PACKAGES: set[str] = set()
 PACKAGE_STATUS: dict[str, dict] = {}
 
 
+def _resolve_package_spec(package_id: str) -> dict | None:
+    """Return package metadata and download details for this OS and architecture."""
+    spec = PACKAGE_REGISTRY.get(package_id)
+    if not spec:
+        return None
+    machine = str(platform.machine() or "").lower()
+    if machine in ("amd64", "x86_64", "x64"):
+        machine = "amd64"
+    variant = spec.get("platforms", {}).get(sys.platform.lower(), {}).get(machine)
+    if not variant:
+        return None
+    common = {key: value for key, value in spec.items() if key != "platforms"}
+    return {**common, **variant}
+
+
 def _require_package_spec(package_id: str) -> tuple[str, dict]:
     """Return the canonical registry ID and metadata for a package."""
     spec = PACKAGE_REGISTRY.get(package_id)
     if not spec:
         raise ValueError(f"Unknown package {package_id!r}")
     return str(spec["id"]), spec
+
+
+def _require_platform_spec(package_id: str) -> tuple[str, dict]:
+    """Return package ID and download metadata, or raise when unsupported."""
+    canonical_id, _ = _require_package_spec(package_id)
+    spec = _resolve_package_spec(canonical_id)
+    if spec is None:
+        raise ValueError(f"Package {package_id!r} is not supported on this platform")
+    return canonical_id, spec
 
 
 def get_backends_dir() -> Path:
@@ -111,6 +156,9 @@ _PREFERRED_BACKEND: str | None = None
 CUDA_RUNTIME_ZIP_URL = (
     "https://github.com/ggml-org/llama.cpp/releases/download/"
     "b11117/cudart-llama-bin-win-cuda-12.4-x64.zip"
+)
+CUDA_RUNTIME_ZIP_SHA256 = (
+    "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
 )
 
 
@@ -161,8 +209,31 @@ def has_nvidia_gpu() -> bool:
     return bool(shutil.which("nvidia-smi"))
 
 
+def _verify_sha256(label: str, expected: str, actual: str) -> None:
+    """Check an archive digest and raise an actionable error on mismatch."""
+    expected_value = str(expected or "").strip().lower()
+    actual_value = str(actual or "").strip().lower()
+    expected_is_hex = len(expected_value) == 64 and all(
+        ch in "0123456789abcdef" for ch in expected_value
+    )
+    if not expected_is_hex:
+        raise RuntimeError(
+            f"{label} has no valid pinned SHA-256 checksum. "
+            "Reinstall Lexicon and try again."
+        )
+    if actual_value != expected_value:
+        raise RuntimeError(
+            f"Checksum mismatch for {label}. "
+            f"Expected {expected_value}, got {actual_value}. "
+            "Delete the package and try again."
+        )
+
+
 def ensure_cuda_dependencies(pkg_dir: Path) -> bool:
-    """Ensure cublas64_12.dll, cublasLt64_12.dll, and cudart64_12.dll exist in pkg_dir."""
+    """Ensure cublas64_12.dll, cublasLt64_12.dll, and cudart64_12.dll exist in pkg_dir.
+
+    Raise RuntimeError when the companion ZIP download, checksum, or files fail.
+    """
     if sys.platform != "win32":
         return True
 
@@ -233,23 +304,62 @@ def ensure_cuda_dependencies(pkg_dir: Path) -> bool:
     if not missing:
         return True
 
-    # 2. Fall back to downloading the official companion zip from llama.cpp releases
+    # 2. Fall back to the official companion zip from llama.cpp releases.
+    # Write to a temporary file so the digest is verified before extraction.
+    pkg_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    temp_zip_path = None
     try:
+        with tempfile.NamedTemporaryFile(
+            prefix=".cuda-runtime-",
+            suffix=".zip",
+            dir=str(pkg_dir),
+            delete=False,
+        ) as temporary_zip:
+            temp_zip_path = Path(temporary_zip.name)
+
         req = urllib.request.Request(
             CUDA_RUNTIME_ZIP_URL,
             headers={"User-Agent": "Lexicon/0.11.0"},
         )
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            import io
+        with urllib.request.urlopen(req, timeout=30) as resp, temp_zip_path.open(
+            "wb"
+        ) as out_file:
+            while chunk := resp.read(1024 * 1024):
+                out_file.write(chunk)
+                digest.update(chunk)
 
-            content = resp.read()
-            with zipfile.ZipFile(io.BytesIO(content)) as zf:
-                for name in missing:
-                    if name in zf.namelist():
-                        with zf.open(name) as src, open(pkg_dir / name, "wb") as dst:
-                            shutil.copyfileobj(src, dst)
-    except Exception:
-        pass
+        _verify_sha256(
+            "CUDA runtime ZIP",
+            CUDA_RUNTIME_ZIP_SHA256,
+            digest.hexdigest(),
+        )
+
+        with zipfile.ZipFile(temp_zip_path, "r") as zf:
+            names = set(zf.namelist())
+            absent = [name for name in missing if name not in names]
+            if absent:
+                raise RuntimeError(
+                    "The CUDA runtime ZIP is missing required files: "
+                    + ", ".join(absent)
+                    + ". Delete the package and try again."
+                )
+            for name in missing:
+                with zf.open(name) as src, open(pkg_dir / name, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+    except zipfile.BadZipFile as exc:
+        raise RuntimeError(
+            "The CUDA runtime ZIP is not a valid ZIP archive. "
+            "Delete the package and try again."
+        ) from exc
+    except OSError as exc:
+        raise RuntimeError(
+            "Could not install the CUDA runtime files. "
+            "Check the network connection and try again."
+        ) from exc
+    finally:
+        if temp_zip_path is not None:
+            temp_zip_path.unlink(missing_ok=True)
 
     return all((pkg_dir / name).exists() for name in required_cuda_dlls)
 
@@ -299,8 +409,9 @@ def configure_engine_library_path(has_nvidia: bool | None = None) -> Path | None
 
 def get_available_packages(accelerators: dict, nv_info: dict) -> list[dict]:
     """List accelerator packs that can be installed on current machine."""
-    # macOS Apple Silicon uses system-level Metal with zero external downloads.
-    if sys.platform == "darwin" and platform.machine().lower() in ("arm64", "aarch64"):
+    cuda_spec = _resolve_package_spec("cuda")
+    vulkan_spec = _resolve_package_spec("vulkan")
+    if cuda_spec is None and vulkan_spec is None:
         return []
 
     results = []
@@ -319,24 +430,26 @@ def get_available_packages(accelerators: dict, nv_info: dict) -> list[dict]:
                 break
 
     if has_nvidia:
-        cuda_status = get_package_status("cuda")
-        results.append({
-            **PACKAGE_REGISTRY["cuda"],
-            "installed": is_package_installed("cuda"),
-            "recommended": True,
-            "status": cuda_status,
-        })
+        if cuda_spec is not None:
+            cuda_status = get_package_status("cuda")
+            results.append({
+                **cuda_spec,
+                "installed": is_package_installed("cuda"),
+                "recommended": True,
+                "status": cuda_status,
+            })
+        if vulkan_spec is not None:
+            vulkan_status = get_package_status("vulkan")
+            results.append({
+                **vulkan_spec,
+                "installed": is_package_installed("vulkan"),
+                "recommended": False,
+                "status": vulkan_status,
+            })
+    elif has_amd_or_intel and vulkan_spec is not None:
         vulkan_status = get_package_status("vulkan")
         results.append({
-            **PACKAGE_REGISTRY["vulkan"],
-            "installed": is_package_installed("vulkan"),
-            "recommended": False,
-            "status": vulkan_status,
-        })
-    elif has_amd_or_intel:
-        vulkan_status = get_package_status("vulkan")
-        results.append({
-            **PACKAGE_REGISTRY["vulkan"],
+            **vulkan_spec,
             "installed": is_package_installed("vulkan"),
             "recommended": True,
             "status": vulkan_status,
@@ -440,7 +553,10 @@ def _invalidate_hardware_cache() -> None:
 
 
 def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
-    """Download wheel archive and extract libraries while caller holds download lock."""
+    """Download and verify a wheel archive, then extract libraries.
+
+    The caller holds the download lock.
+    """
     if _is_cancelled(canonical_id):
         status = get_package_status(canonical_id)
         status["state"] = "cancelled"
@@ -479,6 +595,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
     part_archive = temp_dir / f"{canonical_id}.whl"
 
     try:
+        digest = hashlib.sha256()
         req = urllib.request.Request(spec["url"], headers={"User-Agent": "Lexicon/1.0"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             actual_total = int(resp.headers.get("Content-Length", total_bytes))
@@ -503,12 +620,17 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
                     out_f.write(chunk)
                     downloaded += len(chunk)
                     bytes_since_last += len(chunk)
+                    digest.update(chunk)
 
                     now = time.time()
                     time_delta = now - last_time
                     if time_delta >= 0.2:
                         speed = (bytes_since_last / (1024 * 1024)) / time_delta
-                        pct = round((downloaded / actual_total) * 100, 1)
+                        pct = (
+                            round((downloaded / actual_total) * 100, 1)
+                            if actual_total > 0
+                            else 0.0
+                        )
                         PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
                         PACKAGE_STATUS[canonical_id]["progress_pct"] = min(99.0, pct)
                         PACKAGE_STATUS[canonical_id]["speed_mbps"] = round(speed * 8, 2)
@@ -520,16 +642,23 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
             return dict(PACKAGE_STATUS[canonical_id])
 
+        _verify_sha256(
+            str(spec.get("name") or canonical_id),
+            str(spec.get("sha256") or ""),
+            digest.hexdigest(),
+        )
+
         PACKAGE_STATUS[canonical_id]["state"] = "extracting"
         PACKAGE_STATUS[canonical_id]["progress_pct"] = 99.0
 
-        # Extract library files directly into package target directory
+        # Check CUDA runtime files before wheel extraction so a failed
+        # companion ZIP leaves no package DLLs behind.
+        if canonical_id == "cuda" and sys.platform == "win32":
+            ensure_cuda_dependencies(pkg_dir)
+
         pkg_dir.mkdir(parents=True, exist_ok=True)
         _extract_whl_libraries(part_archive, pkg_dir)
         shutil.rmtree(temp_dir, ignore_errors=True)
-
-        if canonical_id == "cuda" and sys.platform == "win32":
-            ensure_cuda_dependencies(pkg_dir)
 
         if _is_cancelled(canonical_id):
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
@@ -538,7 +667,7 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
         set_preferred_backend(canonical_id)
 
         PACKAGE_STATUS[canonical_id]["state"] = "ready"
-        PACKAGE_STATUS[canonical_id]["bytes_done"] = actual_total
+        PACKAGE_STATUS[canonical_id]["bytes_done"] = downloaded
         PACKAGE_STATUS[canonical_id]["progress_pct"] = 100.0
         PACKAGE_STATUS[canonical_id]["speed_mbps"] = 0.0
 
@@ -546,20 +675,39 @@ def _download_and_install_locked(canonical_id: str, spec: dict) -> dict:
         configure_engine_library_path(has_nvidia=(canonical_id == "cuda"))
         _invalidate_hardware_cache()
 
-    except Exception as exc:
+    except RuntimeError as exc:
         shutil.rmtree(temp_dir, ignore_errors=True)
         if _is_cancelled(canonical_id):
             PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
             return dict(PACKAGE_STATUS[canonical_id])
         PACKAGE_STATUS[canonical_id]["state"] = "error"
         PACKAGE_STATUS[canonical_id]["error"] = str(exc)
+    except zipfile.BadZipFile:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+        PACKAGE_STATUS[canonical_id]["state"] = "error"
+        PACKAGE_STATUS[canonical_id]["error"] = (
+            "The downloaded package archive is invalid. Try again."
+        )
+    except Exception:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        if _is_cancelled(canonical_id):
+            PACKAGE_STATUS[canonical_id]["state"] = "cancelled"
+            return dict(PACKAGE_STATUS[canonical_id])
+        PACKAGE_STATUS[canonical_id]["state"] = "error"
+        PACKAGE_STATUS[canonical_id]["error"] = (
+            "Could not install the package. Check the network connection "
+            "and disk space, then try again."
+        )
 
     return dict(PACKAGE_STATUS[canonical_id])
 
 
 def download_and_install_package(package_id: str) -> dict:
     """Stream download wheel archive and extract shared libraries synchronously."""
-    canonical_id, spec = _require_package_spec(package_id)
+    canonical_id, spec = _require_platform_spec(package_id)
 
     with _DOWNLOAD_LOCKS[canonical_id]:
         reset_cancellation(canonical_id)
@@ -568,7 +716,7 @@ def download_and_install_package(package_id: str) -> dict:
 
 def start_package_download_async(package_id: str) -> dict:
     """Initiate package installation in a background thread."""
-    canonical_id, spec = _require_package_spec(package_id)
+    canonical_id, spec = _require_platform_spec(package_id)
     lock = _DOWNLOAD_LOCKS[canonical_id]
 
     with _START_LOCKS[canonical_id]:

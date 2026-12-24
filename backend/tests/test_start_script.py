@@ -49,6 +49,12 @@ def test_start_sh_passes_bash_syntax_check(tmp_path):
     assert result.returncode == 0, result.stderr
 
 
+def test_start_bat_sets_dev_origins_for_backend():
+    """start.bat must enable local dev origins for the backend process."""
+    content = (REPO_ROOT / "start.bat").read_text(encoding="utf-8")
+    assert "set LEXICON_DEV_ORIGINS=1& uvicorn main:app" in content
+
+
 def test_start_sh_launches_uvicorn_inside_backend_directory(tmp_path):
     """start.sh must start uvicorn in backend/ so main:app imports cleanly."""
     bash = _find_bash()
@@ -85,7 +91,9 @@ def test_start_sh_launches_uvicorn_inside_backend_directory(tmp_path):
         "(log / 'uvicorn.args').write_text(os.environ['LEXICON_UVICORN_ARGS'], encoding='utf-8'); "
         "sys.path.insert(0, ''); "
         "import main; "
-        "(log / 'uvicorn.import').write_text(str(main.app), encoding='utf-8')"
+        "(log / 'uvicorn.import').write_text(str(main.app), encoding='utf-8'); "
+        "(log / 'uvicorn.dev_origins').write_text("
+        "os.environ.get('LEXICON_DEV_ORIGINS', ''), encoding='utf-8')"
         '" 2>"$LEXICON_TEST_LOG_DIR/uvicorn.err" || true\n',
     )
     _write_lf(
@@ -127,6 +135,7 @@ def test_start_sh_launches_uvicorn_inside_backend_directory(tmp_path):
     assert (log_dir / "uvicorn.import").read_text(encoding="utf-8").strip() == (
         "lexicon-backend"
     )
+    assert (log_dir / "uvicorn.dev_origins").read_text(encoding="utf-8").strip() == "1"
     npm_cwd = Path((log_dir / "npm.cwd").read_text(encoding="utf-8").strip())
     assert npm_cwd == (workspace / "frontend").resolve()
     assert (log_dir / "npm.args").read_text(encoding="utf-8").strip() == "run dev"

@@ -42,6 +42,32 @@
       <p id="proofread-language" class="proofread-language" role="status"></p>
     </section>
 
+    <section
+      id="pairing-section"
+      class="pairing"
+      aria-labelledby="pairing-title"
+      hidden
+    >
+      <h2 id="pairing-title">Connect to Lexicon</h2>
+      <p class="pairing-help">
+        Open Lexicon Settings, generate a pairing code under Browser
+        extensions, then enter it here.
+      </p>
+      <div class="pairing-row">
+        <input
+          id="pairing-code"
+          type="text"
+          placeholder="XXXX-XXXX"
+          aria-label="Pairing code"
+          maxlength="9"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="pairing-button" type="button">Pair</button>
+      </div>
+      <p id="pairing-status" class="pairing-status" role="status"></p>
+    </section>
+
     <section class="dictionary" aria-labelledby="dictionary-title">
       <div class="dictionary-heading">
         <h2 id="dictionary-title">Your Dictionary</h2>

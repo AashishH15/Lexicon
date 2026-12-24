@@ -30,6 +30,9 @@ vi.mock("../api.js", () => ({
   getHardwareProfile: vi.fn(),
   setHardwareSettings: vi.fn(),
   openExternalUrl: vi.fn(),
+  getExtensionPairingStatus: vi.fn(),
+  createExtensionPairingCode: vi.fn(),
+  revokeExtensionPairing: vi.fn(),
 }));
 
 import * as api from "../api.js";

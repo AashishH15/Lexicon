@@ -9,9 +9,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  createExtensionPairingCode,
   getAuthToken,
+  getExtensionPairingStatus,
   request,
   restartBackend,
+  revokeExtensionPairing,
+  setAiPreference,
   setCachedAuthToken,
 } from "../api.js";
 
@@ -27,6 +31,7 @@ describe("Frontend Auth & Bearer Token Management", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     delete globalThis.window;
     setCachedAuthToken("test-token");
   });
@@ -38,6 +43,31 @@ describe("Frontend Auth & Bearer Token Management", () => {
     const token = await getAuthToken();
     expect(token).toBe("tauri-secret-token");
     expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to HTTP handshake when Tauri IPC fails", async () => {
+    globalThis.window = { __TAURI_INTERNALS__: {} };
+    vi.stubEnv("VITE_LEXICON_AUTH_TOKEN", "stale-build-token");
+    mockInvoke.mockRejectedValueOnce(new Error("ipc unavailable"));
+
+    const token = await getAuthToken();
+
+    expect(token).toBeNull();
+    expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to HTTP handshake when Tauri IPC refresh fails", async () => {
+    globalThis.window = { __TAURI_INTERNALS__: {} };
+    setCachedAuthToken("cached-token");
+    mockInvoke.mockRejectedValueOnce(new Error("ipc unavailable"));
+
+    const token = await getAuthToken(true);
+
+    expect(token).toBeNull();
+    expect(mockInvoke).toHaveBeenCalledWith("get_auth_token", { refresh: true });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("retrieves token via HTTP handshake when running outside Tauri", async () => {
@@ -164,6 +194,53 @@ describe("Frontend Auth & Bearer Token Management", () => {
     expect(fetchMock.mock.calls[1][1].headers["Authorization"]).toBe("Bearer token-after-restart");
   });
 
+  it("uses the desktop bearer token for extension pairing endpoints", async () => {
+    setCachedAuthToken("desktop-pairing-token");
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, paired: false }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, code: "ABCD-EFGH", expires_in: 300 }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, paired: false }),
+      });
+
+    await expect(getExtensionPairingStatus()).resolves.toEqual({
+      ok: true,
+      paired: false,
+    });
+    await expect(createExtensionPairingCode()).resolves.toEqual({
+      ok: true,
+      code: "ABCD-EFGH",
+      expires_in: 300,
+    });
+    await expect(revokeExtensionPairing()).resolves.toEqual({
+      ok: true,
+      paired: false,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[0][0]).toContain("/extension/pairing");
+    expect(fetchMock.mock.calls[0][1].method).toBeUndefined();
+    expect(fetchMock.mock.calls[1][0]).toContain("/extension/pairing-code");
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST" });
+    expect(fetchMock.mock.calls[2][0]).toContain("/extension/pairing");
+    expect(fetchMock.mock.calls[2][1]).toMatchObject({ method: "DELETE" });
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1].headers.Authorization).toBe(
+        "Bearer desktop-pairing-token",
+      );
+    }
+  });
+
   it("clears JS cached token on restartBackend in Tauri runtime", async () => {
     globalThis.window = { __TAURI_INTERNALS__: {} };
     setCachedAuthToken("token-before-restart");
@@ -177,5 +254,19 @@ describe("Frontend Auth & Bearer Token Management", () => {
     expect(mockInvoke).toHaveBeenCalledWith("restart_backend");
     expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
     expect(token).toBe("token-after-restart");
+  });
+
+  it("sends lmstudio_url as null when omitted from setAiPreference", async () => {
+    setCachedAuthToken("active-bearer-token");
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ backend: "bundled" }),
+    });
+
+    await setAiPreference("bundled", "2b");
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.lmstudio_url).toBeNull();
   });
 });

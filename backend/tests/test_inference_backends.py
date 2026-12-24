@@ -724,34 +724,36 @@ def test_ai_load_and_unload_endpoints(monkeypatch):
 
     from main import app
 
-    client = TestClient(app)
-    client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+    with TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {app.state.auth_token}"
 
-    with monkeypatch.context() as m:
-        m.setattr(
-            "main.load_bundled_model",
-            lambda key=None: {
-                "loaded": True,
-                "model_key": key or "2b",
-                "device": "gpu",
-                "limit_vram": True,
-            },
-        )
-        resp = client.post("/ai/load", json={"model_key": "2b"})
-        assert resp.status_code == 200
-        assert resp.json()["loaded"] is True
-        assert resp.json()["model_key"] == "2b"
+        with monkeypatch.context() as m:
+            m.setattr(
+                "main.load_bundled_model",
+                lambda key=None: {
+                    "loaded": True,
+                    "model_key": key or "2b",
+                    "device": "gpu",
+                    "limit_vram": True,
+                },
+            )
+            resp = client.post("/ai/load", json={"model_key": "2b"})
+            assert resp.status_code == 200
+            assert resp.json()["loaded"] is True
+            assert resp.json()["model_key"] == "2b"
 
-    with monkeypatch.context() as m:
-        unloaded_called = False
-        def mock_unload():
-            nonlocal unloaded_called
-            unloaded_called = True
-        m.setattr("main.unload_active_backend", mock_unload)
-        resp = client.post("/ai/unload")
-        assert resp.status_code == 200
-        assert resp.json()["unloaded"] == "llm"
-        assert unloaded_called is True
+        with monkeypatch.context() as m:
+            unloaded_called = False
+
+            def mock_unload():
+                nonlocal unloaded_called
+                unloaded_called = True
+
+            m.setattr("main.unload_active_backend", mock_unload)
+            resp = client.post("/ai/unload")
+            assert resp.status_code == 200
+            assert resp.json()["unloaded"] == "llm"
+            assert unloaded_called is True
 
 
 def test_idle_timeout_unloads_active_bundled_model(monkeypatch):

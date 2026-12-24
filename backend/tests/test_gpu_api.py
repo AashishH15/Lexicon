@@ -16,9 +16,9 @@ from main import app  # noqa: E402
 
 @pytest.fixture
 def client():
-    c = TestClient(app)
-    c.headers["Authorization"] = f"Bearer {app.state.auth_token}"
-    return c
+    with TestClient(app) as c:
+        c.headers["Authorization"] = f"Bearer {app.state.auth_token}"
+        yield c
 
 
 def test_ai_gpu_packages_get(client):
@@ -60,6 +60,16 @@ def test_ai_gpu_packages_install(client):
         assert resp.status_code == 200
         assert resp.json()["state"] == "downloading"
         mock_start.assert_called_once_with("cuda")
+
+
+def test_ai_gpu_packages_install_returns_400_on_unsupported_platform(client):
+    with patch(
+        "gpu_manager.start_package_download_async",
+        side_effect=ValueError("Package 'cuda' is not supported on this platform"),
+    ):
+        resp = client.post("/ai/gpu/packages/install", json={"package": "cuda"})
+        assert resp.status_code == 400
+        assert resp.json() == {"error": "unsupported_platform"}
 
 
 def test_ai_gpu_packages_cancel(client):

@@ -83,6 +83,46 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     ).toBe(true);
   });
 
+  test("strips @import and external CSS urls from styled HTML export", async ({
+    page,
+    viteServer,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await page.keyboard.type("Styled export CSS check.");
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as Styled HTML…" }).click();
+    await page
+      .getByPlaceholder("/* e.g. .ProseMirror p { color: #333; } */")
+      .fill(
+        '@import url("https://evil.example/theme.css"); .ProseMirror p { color: navy; background: url(https://evil.example/pixel.png); } h1 { background-image: image-set("https://evil.example/x.png" 1x); } h2 { background-image: image-set(linear-gradient(rgb(0,0,0), rgb(1,1,1)) 1x, "https://evil.example/nested.png" 2x); } h3 { background-image: image("https://evil.example/image-fn.png"); }',
+      );
+
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download HTML" }).click();
+    const download = await downloadPromise;
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) {
+      chunks.push(Buffer.from(chunk));
+    }
+    const html = Buffer.concat(chunks).toString("utf8");
+    expect(html).toContain("Styled export CSS check.");
+    expect(html).toContain(".ProseMirror p { color: navy;");
+    expect(html).not.toMatch(/@import/i);
+    expect(html).not.toContain("https://evil.example");
+    expect(html).toMatch(
+      /url\((?:\/node_modules\/katex\/dist\/fonts\/|\/assets\/|fonts\/)KaTeX_[^)]+\)/,
+    );
+  });
+
   test("renders public/print.html via Tauri preview bridge and invokes ready/save/cancel commands", async ({
     page,
     viteServer,
