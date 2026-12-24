@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-capability",
   "description": "Permissions for the Lexicon desktop window.",
-  "windows": ["main", "lexicon-pdf-preview"],
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "process:default",

@@ -735,11 +735,19 @@ fn restart_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
     ensure_backend(app_handle, Some(true))
 }
 
+fn auth_token_ipc_allowed(window_label: &str) -> bool {
+    window_label == "main"
+}
+
 #[tauri::command]
 fn get_auth_token(
+    window: tauri::Window,
     app_handle: tauri::AppHandle,
     refresh: Option<bool>,
 ) -> Result<String, String> {
+    if !auth_token_ipc_allowed(window.label()) {
+        return Err("The auth token is only available to the main window.".to_string());
+    }
     let state = app_handle.state::<BackendState>();
     let disk_path = resolve_auth_token_path();
     state.resolve_auth_token_at(disk_path.as_deref(), refresh.unwrap_or(false))
@@ -1605,5 +1613,76 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn capability_json(file_name: &str) -> serde_json::Value {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("capabilities")
+            .join(file_name);
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("failed to read capability file {}: {error}", path.display())
+        });
+        serde_json::from_str(&raw).unwrap_or_else(|error| {
+            panic!("failed to parse capability file {}: {error}", path.display())
+        })
+    }
+
+    fn permission_ids(capability: &serde_json::Value) -> Vec<String> {
+        capability["permissions"]
+            .as_array()
+            .expect("capability permissions must be an array")
+            .iter()
+            .map(|entry| {
+                entry
+                    .as_str()
+                    .unwrap_or_else(|| panic!("capability permission must be a string: {entry}"))
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_main_capability_covers_only_the_main_window() {
+        let capability = capability_json("default.json");
+        let windows = capability["windows"]
+            .as_array()
+            .expect("main capability windows must be an array");
+        assert_eq!(windows, &vec![serde_json::json!("main")]);
+        assert!(!windows
+            .iter()
+            .any(|window| window.as_str() == Some(NATIVE_PDF_WINDOW_LABEL)));
+    }
+
+    #[test]
+    fn test_pdf_preview_capability_is_minimal() {
+        let capability = capability_json("pdf-preview.json");
+        let windows = capability["windows"]
+            .as_array()
+            .expect("PDF preview capability windows must be an array");
+        assert_eq!(
+            windows,
+            &vec![serde_json::json!(NATIVE_PDF_WINDOW_LABEL)]
+        );
+        let permissions = permission_ids(&capability);
+        assert_eq!(permissions, vec!["core:default".to_string()]);
+        for forbidden in [
+            "process:default",
+            "updater:default",
+            "opener:default",
+            "core:webview:allow-set-webview-zoom",
+        ] {
+            assert!(
+                !permissions.iter().any(|permission| permission == forbidden),
+                "PDF preview capability must not include {forbidden}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_auth_token_ipc_allows_only_the_main_window() {
+        assert!(auth_token_ipc_allowed("main"));
+        assert!(!auth_token_ipc_allowed(NATIVE_PDF_WINDOW_LABEL));
+        assert!(!auth_token_ipc_allowed(""));
+        assert!(!auth_token_ipc_allowed("Main"));
     }
 }
