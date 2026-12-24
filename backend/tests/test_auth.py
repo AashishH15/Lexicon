@@ -345,6 +345,71 @@ def test_save_auth_token_file_does_not_write_token_when_dacl_fails(
     assert list(tmp_path.glob("*.tmp")) == []
 
 
+def test_unix_write_repairs_existing_file_mode_with_fchmod(tmp_path, monkeypatch):
+    """Unix writes must chmod an existing token file back to 0o600."""
+    path = tmp_path / "auth_token"
+    calls = []
+
+    def fake_os_open(file_name, flags, mode=0o777):
+        calls.append(("open", file_name, flags, mode))
+        return 7
+
+    def fake_fchmod(fd, mode):
+        calls.append(("fchmod", fd, mode))
+
+    class FakeHandle:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def write(self, content):
+            calls.append(("write", content))
+
+    monkeypatch.setattr(auth.os, "name", "posix")
+    monkeypatch.setattr(auth.os, "open", fake_os_open)
+    monkeypatch.setattr(auth.os, "fchmod", fake_fchmod, raising=False)
+
+    real_open = open
+
+    def fake_builtin_open(file, mode="r", encoding=None):
+        if file == 7:
+            return FakeHandle()
+        return real_open(file, mode, encoding=encoding)
+
+    monkeypatch.setattr("builtins.open", fake_builtin_open)
+
+    auth._write_restricted_text(path, "secret-token")
+
+    open_index = next(i for i, call in enumerate(calls) if call[0] == "open")
+    fchmod_index = next(i for i, call in enumerate(calls) if call[0] == "fchmod")
+    assert calls[open_index][3] == 0o600
+    assert calls[fchmod_index] == ("fchmod", 7, 0o600)
+    assert fchmod_index > open_index
+    assert ("write", "secret-token") in calls
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Unix file mode check")
+def test_unix_token_and_pairing_files_repair_loose_mode(tmp_path):
+    """An existing Unix token or pairing file must return to mode 0o600."""
+    token_file = tmp_path / "auth_token"
+    pairing_file = tmp_path / "extension_pairing.json"
+    token_file.write_text("old-token", encoding="utf-8")
+    pairing_file.write_text("{}", encoding="utf-8")
+    token_file.chmod(0o644)
+    pairing_file.chmod(0o644)
+
+    with patch.object(auth, "get_auth_token_path", return_value=token_file):
+        auth.save_auth_token_file("secret-token")
+    with patch.object(auth, "get_extension_pairing_path", return_value=pairing_file):
+        auth.save_paired_extension_token("pairing-token")
+
+    assert token_file.read_text(encoding="utf-8") == "secret-token"
+    assert (token_file.stat().st_mode & 0o777) == 0o600
+    assert (pairing_file.stat().st_mode & 0o777) == 0o600
+
+
 def _windows_dacl_sddl(path: Path) -> str:
     import ctypes
     from ctypes import wintypes

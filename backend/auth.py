@@ -132,6 +132,8 @@ def _write_restricted_text(path: Path, content: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if os.name != "nt":
         fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # os.open does not change the mode of a file that already exists.
+        os.fchmod(fd, 0o600)
         with open(fd, "w", encoding="utf-8") as file:
             file.write(content)
         return
