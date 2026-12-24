@@ -15,6 +15,7 @@ import {
   request,
   restartBackend,
   revokeExtensionPairing,
+  setAiPreference,
   setCachedAuthToken,
 } from "../api.js";
 
@@ -253,5 +254,19 @@ describe("Frontend Auth & Bearer Token Management", () => {
     expect(mockInvoke).toHaveBeenCalledWith("restart_backend");
     expect(mockInvoke).toHaveBeenCalledWith("get_auth_token");
     expect(token).toBe("token-after-restart");
+  });
+
+  it("sends lmstudio_url as null when omitted from setAiPreference", async () => {
+    setCachedAuthToken("active-bearer-token");
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ backend: "bundled" }),
+    });
+
+    await setAiPreference("bundled", "2b");
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.lmstudio_url).toBeNull();
   });
 });

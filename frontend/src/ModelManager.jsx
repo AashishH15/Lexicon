@@ -434,7 +434,6 @@ export default function ModelManager({
         onPreferenceChange({
           backend: "bundled",
           model_key: targetKey,
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
       }
@@ -746,7 +745,6 @@ export default function ModelManager({
         await onPreferenceChange({
           backend: "bundled",
           model_key: key,
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
           device: status.preference?.device || "gpu",
         });
@@ -1038,7 +1036,6 @@ export default function ModelManager({
           model_key: modelKey,
           ollama_model: selectedOllamaModel,
           lmstudio_model: selectedLmStudioModel,
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
       }
@@ -1053,7 +1050,6 @@ export default function ModelManager({
           model_key: modelKey,
           ollama_model: "",
           lmstudio_model: selectedLmStudioModel,
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
       }
@@ -1077,7 +1073,6 @@ export default function ModelManager({
           model_key: modelKey,
           ollama_model: selectedOllamaModel,
           lmstudio_model: selectedLmStudioModel,
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
       }
@@ -1092,7 +1087,6 @@ export default function ModelManager({
           model_key: modelKey,
           ollama_model: selectedOllamaModel,
           lmstudio_model: "",
-          lmstudio_url: lmStudioUrl,
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
       }
@@ -1502,7 +1496,6 @@ export default function ModelManager({
                                   model_key: modelKey,
                                   ollama_model: name,
                                   lmstudio_model: selectedLmStudioModel,
-                                  lmstudio_url: lmStudioUrl,
                                 });
                               }
                             }}
@@ -1603,7 +1596,6 @@ export default function ModelManager({
                                   model_key: modelKey,
                                   ollama_model: selectedOllamaModel,
                                   lmstudio_model: name,
-                                  lmstudio_url: lmStudioUrl,
                                   lmstudio_api_key: lmStudioApiKeyForSave(),
                                 });
                               }

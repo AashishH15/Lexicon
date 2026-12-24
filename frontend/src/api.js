@@ -307,7 +307,7 @@ export async function setAiPreference(
   modelKey = "2b",
   ollamaModel = "",
   lmstudioModel = "",
-  lmstudioUrl = "",
+  lmstudioUrl = null,
   lmstudioApiKey = null,
   device = undefined,
 ) {

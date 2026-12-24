@@ -574,6 +574,7 @@ describe("ModelManager tier switching feedback", () => {
         device: "gpu",
       }),
     );
+    expect(onPreferenceChange.mock.calls[0][0]).not.toHaveProperty("lmstudio_url");
     expect(container.textContent).toContain("Switching to Quality");
     expect(api.getAiStatus).toHaveBeenCalledTimes(1);
 
