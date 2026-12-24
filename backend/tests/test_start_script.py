@@ -92,7 +92,8 @@ def test_start_sh_launches_uvicorn_inside_backend_directory(tmp_path):
         "sys.path.insert(0, ''); "
         "import main; "
         "(log / 'uvicorn.import').write_text(str(main.app), encoding='utf-8'); "
-        "(log / 'uvicorn.dev_origins').write_text(os.environ.get('LEXICON_DEV_ORIGINS', ''), encoding='utf-8')"
+        "(log / 'uvicorn.dev_origins').write_text("
+        "os.environ.get('LEXICON_DEV_ORIGINS', ''), encoding='utf-8')"
         '" 2>"$LEXICON_TEST_LOG_DIR/uvicorn.err" || true\n',
     )
     _write_lf(

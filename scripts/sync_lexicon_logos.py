@@ -115,7 +115,6 @@ def compose_og_banner(icon: Image.Image) -> Image.Image:
         font = ImageFont.load_default()
     text_bbox = draw.textbbox((0, 0), text, font=font)
     text_w = text_bbox[2] - text_bbox[0]
-    text_h = text_bbox[3] - text_bbox[1]
     text_x = (width - text_w) // 2
     text_y = mark_y + mark.height + 28
     draw.text((text_x, text_y), text, fill=(17, 17, 17), font=font)

@@ -1122,7 +1122,8 @@ def test_dev_flag_mode_allows_local_vite_cors_and_handshake(tmp_path):
         "    assert handshake.status_code == 200, handshake.text\n"
         "    assert handshake.headers.get('access-control-allow-origin') == origin\n"
         "    assert handshake.json()['token'] == app.state.auth_token\n"
-        "    unauth = client.get('/dictionary', headers={'Origin': origin, 'Authorization': 'Bearer wrong'})\n"
+        "    headers = {'Origin': origin, 'Authorization': 'Bearer wrong'}\n"
+        "    unauth = client.get('/dictionary', headers=headers)\n"
         "    assert unauth.status_code == 401\n"
         "    assert unauth.headers.get('access-control-allow-origin') == origin\n"
     )
