@@ -32,7 +32,9 @@ Lexicon v0.11.0 is a major milestone that transforms Lexicon from a standalone d
 - **Keyboard Shortcut (`Alt+Shift+L`)**: Manifest command `lexicon-proofread` proofreads the focused text field from the keyboard on Chrome and Firefox.
 - **Shared Lex Status System (`lexStatus.js`)**: Consistent status icons and labels across the extension popup and suggestion UI (idle, checking, issues, all clear, no connection, disabled, error).
 - **Report / Feedback Affordance**: Extension popup includes a clear path to report issues; Settings → About & Feedback lists Chrome and Firefox extension packages.
-- **Loopback Bearer Authentication (`auth.py`, `/auth/handshake`)**: Desktop and extension clients authenticate to the local sidecar with an ephemeral bearer token. Public probes (`/health`, `/extension/ping`) stay open. `/auth/handshake` returns the token only to origin-checked desktop and pinned Chrome/Firefox extension origins (403 otherwise). A 401 triggers a re-handshake and retry. Tokens live in the user app-data path with owner-only permissions. CORS still allowlists those same origins.
+- **Loopback Bearer Authentication (`auth.py`)**: Protected sidecar endpoints require an ephemeral session bearer token. In the desktop app, the Tauri shell generates the token, injects `LEXICON_AUTH_TOKEN` into the sidecar, and the UI retrieves it through local IPC `get_auth_token`. Packaged builds do not use the HTTP handshake for the desktop UI. The sidecar writes the token file in user app data for local/CLI coordination and non-Tauri development runs. The file is owner-only on macOS and Linux, and uses a current-user DACL on Windows. Public probes (`/health`, `/extension/ping`) stay open. Loopback HTTP remains plaintext and is not a hard boundary against untrusted same-device software.
+- **Chrome Handshake (`/auth/handshake`)**: `POST /auth/handshake` returns a scoped extension-only token for the pinned Chrome extension origin. Local development origins receive a handshake token only when `LEXICON_DEV_ORIGINS=1`; packaged builds reject those origins. A 401 on Chrome triggers a re-handshake and retry. Extension tokens can call only the extension route allow list.
+- **Firefox Pairing (`/auth/pair`)**: Firefox never receives a token from `/auth/handshake`. Settings → Browser extensions generates a one-time pairing code. The Firefox popup exchanges that code at `POST /auth/pair` for a scoped extension token. The desktop pairing record survives Lexicon restarts until you revoke it.
 - **Run Deep Proofread in the Badge Panel**: every All clear offers a local-AI clarity and flow pass over the full field (chunked for long text), with clarity rows styled distinctly from grammar rows in the same list. A run that finds nothing says so instead of going silent.
 - **Deep Proofread Auto-Run Toggle (off by default)**: a new popup setting auto-runs the deeper check after an accepted fix. Dismissals never auto-run.
 - **Popup Engine Readout**: the popup header names the active engine (for example Standard · GPU, Ollama, or LM Studio) and hides itself when the backend is unreachable or unconfigured.
@@ -144,8 +146,27 @@ Lexicon v0.11.0 is a major milestone that transforms Lexicon from a standalone d
 - **Mobile Hamburger Drawer**: Marketing site uses a hamburger nav toggle that opens a mobile drawer for primary links across homepage, benchmark, privacy, and terms pages.
 - **Website Extension & Install Guidance**: Marketing site documents the browser extension beta, FAQ entries, and Windows SmartScreen / macOS Gatekeeper warnings for unsigned builds.
 - **Express in English Website Demo**: Language chips and live samples now include Chinese, French, German, Hindi, and Spanish, with accurate source text (including Chinese and Hindi) instead of placeholder European-only copy. FAQ wording covers dozens of source languages.
-- **Patched Editor, Import, and Build Dependencies**: TipTap 3.30.5, ProseMirror View 1.42.3, xmldom 0.8.15, KaTeX 0.18.2, Vite 7.3.7, and related pins close XSS, XML injection, prototype, and path-read issues without changing writing features.
-- **Privacy & Terms Updates**: Privacy Policy and Terms of Service updated for browser-extension loopback use, shared dictionary sync, local GPU/hardware display (not sent to Lexicon), Hugging Face model downloads, optional external AI endpoints, and benchmark comparative claims.
+- **Patched Editor, Import, and Build Dependencies**: TipTap 3.30.5, ProseMirror View 1.42.3, xmldom 0.8.15, KaTeX 0.18.2, Vite 7.3.8, mammoth 1.12.3, postcss 8.5.23, and related pins close XSS, XML injection, prototype, ReDoS, and path-read issues without changing writing features.
+- **Privacy & Terms Updates**: Privacy Policy and Terms of Service updated for bearer-token loopback authentication, Chrome handshake, Firefox pairing, GPU pack GitHub downloads, browser-extension loopback use, shared dictionary sync, local GPU/hardware display (not sent to Lexicon), Hugging Face model downloads, optional external AI endpoints, and benchmark comparative claims.
+- **Linux Flatpak Build**: Linux x64 now ships a `.flatpak` bundle in addition to `.deb`. Install with `flatpak install --user`. The Flatpak build stores models and the dictionary in `~/.local/share/Lexicon`, does not update itself, and does not register login autostart.
+- **Source `start.sh` Working Directory**: The macOS/Linux quick-start script launches uvicorn from the `backend/` directory so `main:app` resolves.
+
+#### Appearance, Zoom, Storage & Responsive Layout:
+- **Interface Zoom**: Settings → Appearance offers Auto zoom (fits a 1920×1000 workspace) or Manual zoom from 50% to 300%. Ctrl/Cmd plus, minus, 0, mouse wheel, and pinch still scale the desktop interface.
+- **Editor Page Width**: Appearance adds Narrow, Standard, Wide, and Full editor column widths. Print and export keep their own layout.
+- **Font Size & Line Spacing Moved**: Font size and line spacing now live under Settings → Appearance with the other reading controls.
+- **Responsive Side Panels**: Side panels auto-collapse below viewport breakpoints so the editor stays usable on narrower windows.
+- **History Caps**: Document and transform history keep 25 entries, with at most 20 locked and at least 5 recent unlocked entries.
+- **IndexedDB Draft Overflow**: Large drafts and history overflow from localStorage into IndexedDB so quota limits do not drop edits silently. A quota failure still surfaces an alert.
+
+#### Later Security Hardening on the v0.11.0 Line:
+- **Handshake Origin Lockdown**: Packaged builds reject Tauri, localhost, and other local handshake origins. Desktop UI tokens stay on the Tauri IPC path.
+- **Windows Token File ACL**: The sidecar writes the auth token file atomically with a current-user-only DACL. Unix rewrites restore owner-only mode.
+- **Extension Route Scoping**: Chrome handshake tokens and Firefox paired tokens can call only the extension allow list and receive 403 on other endpoints.
+- **GPU Pack Checksums**: CUDA and Vulkan pack downloads, and the Windows CUDA companion runtime zip, verify a pinned SHA-256 before unpacking. Unsupported platforms return HTTP 400.
+- **LM Studio URL Validation**: The backend validates LM Studio URLs, surfaces invalid-URL errors, warns on non-loopback plaintext HTTP, and clears a saved API token when the URL changes unless a replacement is supplied.
+- **Export HTML/CSS Sanitization**: Export and print HTML is sanitized. Theme CSS drops remote `@import` and remote `url()` loads, including nested `image-set` values.
+- **PDF Preview Isolation**: The Windows PDF preview window cannot call main-window IPC, including `get_auth_token`.
 
 #### Express in English (Multilingual Transcreation):
 - **Six Tones From Any Language**: Write a short thought in Spanish, German, French, Chinese, Hindi, or plain English and get back natural English in six voices, starting with Auto, a faithful translation that keeps the source register with no tone picked, plus Professional, Casual, Friendly, Formal, and Concise in a single local-model pass (Standard or Quality tiers).

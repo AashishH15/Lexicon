@@ -53,8 +53,8 @@ test.describe("Website Marketing Pages & Navigation", () => {
     await page.goto(`${websiteServer.url}/benchmark.html`);
 
     const lastUpdated = page.locator("#benchmark-last-updated");
-    await expect(lastUpdated).toHaveAttribute("datetime", "2026-09-08");
-    await expect(lastUpdated).toHaveText("September 8, 2026");
+    await expect(lastUpdated).toHaveAttribute("datetime", "2026-12-24");
+    await expect(lastUpdated).toHaveText("December 24, 2026");
     await expect(page.locator(".benchmark-meta")).toContainText(
       "Last updated:",
     );

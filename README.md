@@ -113,12 +113,15 @@ register Lexicon to start at login.
 ## First launch
 
 1. Open Lexicon and choose whether to download a local AI model.
-2. Choose **Light** for the smaller, faster model (about 0.8 GB), or
-   **Standard** for the larger model (about 1.4 GB).
+2. Choose **Light** (MiniCPM5-1B, about 1.15 GB), **Standard** (Qwen3.5-4B,
+   about 3.01 GB), or **Quality** (Qwen3.8-27B, about 16.5 GB).
 3. Wait for the download progress to finish. The model is stored in your local
    app data and does not need to be downloaded again after a restart.
 4. The first AI action may briefly warm up the local model. Proofread uses the
    separate LanguageTool engine and does not require the AI model.
+5. On Windows x64, you can later download an optional CUDA or Vulkan GPU pack
+   from Settings → Hardware. Those packs come from GitHub and are verified
+   with a pinned SHA-256 checksum before unpacking. Document text is not sent.
 
 The editor and proofreading tools work without downloading an AI model. The AI
 tools can also use an existing Ollama or LM Studio server when one is
@@ -149,9 +152,14 @@ newest `.flatpak` file from the releases page and install it with the same
   tables, blockquotes, alignment, highlights, and typography rules
 - Inline and block LaTeX math with a live preview editor
 - Slash commands with keyboard navigation
-- Resizable side panels, Focus Mode, drag handles, and local auto-save
-- Language, font size, line spacing, and keyboard shortcut settings
+- Resizable side panels that collapse on narrow windows, Focus Mode, drag
+  handles, and local auto-save
+- Appearance settings for font size, line spacing, editor page width, and
+  interface zoom (Auto, or Manual from 50% to 300%)
+- Language and customizable keyboard shortcut settings
 - Personal dictionary for words that should not be flagged
+- Document history keeps up to 25 entries, with at most 20 locked
+- Large drafts and history overflow into IndexedDB when localStorage is full
 
 ### Proofreading and review
 
@@ -160,6 +168,8 @@ newest `.flatpak` file from the releases page and install it with the same
 - Apply, dismiss, accept all, and dismiss all actions
 - Dismissed suggestions remain dismissed across re-checks
 - Tone detection and a clarity/readability score
+- Deep Proofread runs LanguageTool first, then a local-model clarity pass on
+  supported builds
 
 ### Local AI tools
 
@@ -169,11 +179,41 @@ With a downloaded local model on supported builds, Lexicon provides:
 - Friendly, Professional, Academic, Formal, Casual, Playful, Empathetic,
   Persuasive, and Humorous tone tools
 - Summary, Key Points, List, and Table transforms
+- Continue ghost suggestions and Expand elaboration
+- Express in English for short multilingual phrasing (Standard or Quality)
 - Whole-document transforms with chunk progress for longer drafts
+- Settings → Hardware for GPU detection, VRAM offload, and optional Windows
+  CUDA or Vulkan packs
+- A download dock that tracks model and GPU-pack progress after Settings closes
+- Engine status in the top bar, plus a 5-minute idle unload of the local model
 
 On supported builds, local AI transforms run through the included llama.cpp
-backend. Ollama and LM Studio are optional alternatives; a network server you
-configure may receive the text and prompt sent for a transform.
+backend. Apple Silicon uses Metal. Windows x64 can use CUDA or Vulkan after
+you install the matching pack. Ollama and LM Studio are optional alternatives;
+a network server you configure may receive the text and prompt sent for a
+transform. Changing the LM Studio URL clears a saved API token unless you
+enter a replacement in the same save.
+
+Self-published scores for LanguageTool and the local model tiers on a
+1,050-sentence grammar and fluency corpus are on the
+[benchmark page](https://lexicon-writer.pages.dev/benchmark.html). Those
+figures describe that suite only.
+
+### Browser extensions
+
+- Companion extensions for Chrome and Firefox proofread supported text fields
+  through the desktop app on the same device. Google Docs is not supported.
+- Download the Chrome `.zip` from GitHub Releases and load it unpacked.
+- Chrome receives a scoped token from `POST /auth/handshake` for the pinned
+  Chrome extension origin
+- Firefox 142 or later is required. Firefox never receives a handshake token.
+  Pair it with a one-time code from Settings → Browser extensions, then enter
+  that code in the Firefox popup
+- The Firefox `.xpi` from GitHub Releases is unsigned. Install it as a
+  temporary add-on. It stays active until you close Firefox.
+- Deep Proofread, Express in English, structure tools, pause, per-site disable,
+  dictionary sync, and `Alt+Shift+L` are available in the extension
+- The desktop app must keep running. The main window can stay closed.
 
 ### Import and export
 
@@ -195,25 +235,54 @@ Lexicon is local-first:
 - Updates, model downloads, and any Ollama, LM Studio, or LanguageTool endpoint
   that you configure are separate network paths. Those endpoints may receive
   the text and prompt sent to them.
-- Documents are auto-saved locally in the app's browser storage.
+- Documents are auto-saved locally. Small drafts stay in WebView localStorage.
+  Large drafts and history overflow into IndexedDB.
 - A downloaded local model can run the Local Assistant (Lex) on your device
   for opt-in rewriting, tone adjustments, and summaries on supported builds.
   A configured external AI server may process those requests instead.
 - Downloaded models remain in your platform's Lexicon app-data directory.
 - A user-triggered model download connects to Hugging Face or its CDN only to
   retrieve the selected model file.
+- A user-triggered CUDA or Vulkan pack download connects to
+  `github.com/abetlen/llama-cpp-python/releases`. On Windows, a CUDA pack may
+  also download a companion runtime zip from
+  `github.com/ggml-org/llama.cpp/releases` when local CUDA DLLs are missing.
+  Lexicon verifies a pinned SHA-256 checksum before unpacking. Document text
+  is not sent with those downloads.
+- Settings → Hardware reads local GPU and CPU diagnostics and shows them in
+  the app. Lexicon does not send hardware inventories, GPU metrics, or
+  acceleration preferences off the device.
 - Ollama and LM Studio availability/model checks contact the configured server.
 - LM Studio's API token, when used, is stored locally in `ai_prefs.json` and
-  sent to the configured LM Studio server for authentication.
+  sent to the configured LM Studio server for authentication. Changing the
+  LM Studio URL clears the saved token unless you supply a replacement.
+- A non-loopback HTTP LM Studio URL uses unencrypted transport and can
+  expose writing or a saved API token to parties able to monitor that
+  connection.
 - Local app storage is not an encrypted backup. Protect your OS account and
   review which folders your backup or synchronization tools include.
-- The desktop sidecar API uses an unauthenticated loopback HTTP connection
-  (`127.0.0.1:18000` in packaged builds and `127.0.0.1:8000` in development).
-  Other software on the same device may be able to connect to it; do not run
-  untrusted local software.
+- Protected sidecar endpoints require an ephemeral session bearer token.
+  In the desktop app, the Tauri shell generates the token, injects
+  `LEXICON_AUTH_TOKEN` into the sidecar, and the UI retrieves it through local
+  IPC `get_auth_token`. Packaged builds do not use the HTTP handshake for the
+  desktop UI. The sidecar writes the token file in user app data for local
+  and CLI coordination and for non-Tauri development runs. The file is
+  owner-only on macOS and Linux, and uses a current-user DACL on Windows.
+- Chrome obtains a scoped extension-only token from `POST /auth/handshake`
+  for the pinned Chrome extension origin. Local development origins can
+  handshake only when `LEXICON_DEV_ORIGINS=1`. Packaged builds reject those
+  origins. Firefox never receives a token from `/auth/handshake`; it pairs
+  with a one-time desktop code through `POST /auth/pair`.
+- Public probes `/health` and `/extension/ping` stay open.
+- Loopback HTTP (`127.0.0.1:18000` in packaged builds and `127.0.0.1:8000` in
+  development) remains plaintext. It is not a hard boundary against untrusted
+  same-device software, including Origin spoofing or a same-user read of the
+  token file. Do not run untrusted local software.
 - Remote images in documents may be fetched when displayed or reopened.
-  User-triggered clipboard copies and DOCX/EPUB exports can also expose content
-  or metadata to the OS, file recipients, or other providers.
+  HTML and PDF export sanitize document HTML and strip remote CSS imports and
+  remote CSS URLs. User-triggered clipboard copies and DOCX/EPUB exports can
+  also expose content or metadata to the OS, file recipients, or other
+  providers.
 
 ## Developer setup
 
@@ -294,7 +363,9 @@ npm run dev
 ```
 
 The development frontend runs at <http://localhost:5173> and the backend API
-runs at <http://localhost:8000>.
+runs at <http://localhost:8000>. The start scripts set `LEXICON_DEV_ORIGINS=1`
+so the local Vite origin can obtain a desktop token from `POST /auth/handshake`.
+Protected endpoints still require `Authorization: Bearer <token>`.
 
 ### PDF export verification
 
@@ -320,11 +391,18 @@ controlled by that printer and cannot be guaranteed by Lexicon.
 
 ### LanguageTool verification
 
-After the backend starts, send a proofreading request:
+After the backend starts, obtain a development token, then send a
+proofreading request. The handshake works only when `LEXICON_DEV_ORIGINS=1`
+is set, which the start scripts do:
 
 ```bash
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/handshake \
+  -H "Origin: http://localhost:5173" \
+  | python -c "import sys,json; print(json.load(sys.stdin)['token'])")
+
 curl -X POST http://127.0.0.1:8000/grammar/check \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" \
   -d '{"text":"Their going to there house.","language":"en-US"}'
 ```
 
@@ -334,7 +412,8 @@ an emoji before an error, another language, and a word in the ignored-word
 list. To verify unload and restart, run:
 
 ```bash
-curl -X POST http://127.0.0.1:8000/languagetool/unload
+curl -X POST http://127.0.0.1:8000/languagetool/unload \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Then send another proofreading request. The backend must start one new

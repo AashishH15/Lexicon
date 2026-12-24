@@ -46,7 +46,7 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Privacy Policy</h1>
-      <p class="legal-meta">Last updated: September 8, 2026</p>
+      <p class="legal-meta">Last updated: December 24, 2026</p>
 
       <p>
         Lexicon is a local-first desktop writing app, with an optional browser
@@ -91,12 +91,14 @@
           <strong>Documents and drafts</strong> in the app’s local browser/WebView
           storage. The current rich-text document is saved as HTML; automatic
           draft snapshots can include the HTML, plain text, timestamp, and word
-          and character counts.
+          and character counts. Small drafts stay in localStorage. Large drafts
+          and history overflow into IndexedDB when localStorage cannot hold them.
         </li>
         <li>
           <strong>Document history</strong> and <strong>AI transform history</strong>.
-          History has no time-based expiry; the normal item limit can be exceeded
-          by entries you lock.
+          History has no time-based expiry. Each history keeps up to 25 entries,
+          with at most 20 locked. Locked entries stay until you unlock or delete
+          them, and at least five recent unlocked entries remain.
         </li>
         <li>
           <strong>Settings and preferences</strong> (language, appearance, layout,
@@ -122,17 +124,19 @@
           a custom LM Studio URL, and an LM Studio API token. The token is stored
           in the local <code>ai_prefs.json</code> file and is used as a Bearer
           token on requests to the configured LM Studio server for
-          authentication.
+          authentication. If you change the LM Studio URL, Lexicon clears a
+          saved API token unless you supply a replacement in the same save.
           Lexicon does not send that token to the Lexicon operator, and the
           application does not provide a separate encrypted token vault.
         </li>
         <li><strong>Import/export files</strong> you choose to open or save elsewhere on disk</li>
         <li>
           <strong>Browser-extension settings and dictionary cache</strong> that
-          the browser stores in local extension storage: whether proofreading is
+          the browser stores in extension local storage: whether proofreading is
           paused, the hostnames where Lexicon is disabled, cached dictionary
           words, the dictionary revision, and pending add/remove operations.
-          The extension does not store page text in that storage.
+          Firefox also keeps the paired extension token in that extension local
+          storage. The extension does not store page text in that storage.
         </li>
       </ul>
       <p>
@@ -166,6 +170,19 @@
         while the extension keeps a local cache and offline queue. The
         canonical dictionary is stored in Lexicon app data, and dictionary
         words are not sent to a Lexicon-operated cloud service.
+        Chrome obtains a scoped extension token from
+        <code>POST /auth/handshake</code> for the pinned Chrome origin.
+        Firefox never receives a handshake token. You generate a one-time
+        pairing code in desktop Settings and enter it in the Firefox popup;
+        the extension then exchanges that code at <code>POST /auth/pair</code>.
+        The sidecar stores only a hash of the paired Firefox token.
+        Firefox keeps the paired token itself in extension local storage, not
+        in page localStorage. If you revoke pairing in desktop Settings, the
+        sidecar deletes that hash; the extension drops its copy after the next
+        unauthorized response. Removing the add-on clears that extension
+        storage by default. Because the current Firefox package is a temporary
+        add-on, closing or restarting Firefox unloads it and default
+        temporary-install storage is cleared.
       </p>
 
       <h2>3. Deleting local data</h2>
@@ -185,8 +202,8 @@
           <strong>Browser extension:</strong> remove the extension from your
           browser and use the browser’s extension-data controls if you also want
           to remove its locally stored pause, disabled-site, dictionary cache,
-          revision, and pending operations. To remove the canonical shared
-          dictionary, also delete the Lexicon app-data dictionary or remove it
+          revision, pending operations, and Firefox paired token. To remove the
+          canonical shared dictionary, also delete the Lexicon app-data dictionary or remove it
           from the desktop Settings dictionary manager.
         </li>
         <li>
@@ -232,14 +249,25 @@
           queued changes remain local until a later connection.
         </li>
         <li>
-          <strong>Local API trust boundary:</strong> the desktop application
-          exposes an unauthenticated HTTP API on loopback
-          (<code>127.0.0.1:18000</code> in packaged builds and
-          <code>127.0.0.1:8000</code> in development) for the desktop UI and
-          extension. It is not an encrypted or authenticated channel. Other
-          software running on the same device may be able to connect to that
-          port and submit or read request data, so do not run untrusted local
-          software while using Lexicon.
+          <strong>Local API trust boundary:</strong> protected sidecar
+          endpoints require an ephemeral session bearer token. In the desktop
+          app, the Tauri shell generates the token, injects
+          <code>LEXICON_AUTH_TOKEN</code> into the sidecar, and the UI
+          retrieves it through local IPC <code>get_auth_token</code>. Packaged
+          builds do not use the HTTP handshake for the desktop UI. The sidecar
+          writes the token file in user app data for local and CLI
+          coordination and for non-Tauri development runs. The file is
+          owner-only on macOS and Linux, and uses a current-user DACL on
+          Windows. Chrome uses <code>POST /auth/handshake</code>. Firefox uses
+          <code>POST /auth/pair</code>. Local development origins can handshake
+          only when <code>LEXICON_DEV_ORIGINS=1</code>; packaged builds reject
+          those origins. Public probes <code>/health</code> and
+          <code>/extension/ping</code> stay open. The API still uses plaintext
+          HTTP on loopback (<code>127.0.0.1:18000</code> in packaged builds and
+          <code>127.0.0.1:8000</code> in development). Token checks are not a
+          hard boundary against untrusted same-device software, including
+          Origin spoofing or a same-user read of the token file. Do not run
+          untrusted local software while using Lexicon.
         </li>
         <li>
           <strong>Local processing:</strong> the packaged LanguageTool engine,
@@ -255,7 +283,7 @@
           utilization so you can choose local GPU or CPU inference. That
           information is read and shown on your device only. Lexicon does not
           send hardware inventories, GPU metrics, or acceleration preferences
-          or to me.
+          to me.
         </li>
         <li>
           <strong>User-configured AI servers:</strong> if you configure LM
@@ -264,8 +292,10 @@
           server. The server operator may retain or process the request under
           its own policies. LM Studio model-availability probes also go to the
           configured URL, and an API token, if saved, is sent in the
-          authorization header. Extension Tone/rewrite requests follow the
-          same backend choice.
+          authorization header. If you change the LM Studio URL, Lexicon
+          clears a saved API token unless you supply a replacement in the same
+          save. Extension Tone/rewrite requests follow the same backend
+          choice.
         </li>
         <li>
           <strong>Network configuration:</strong> <code>LANGUAGETOOL_SERVER</code>,
@@ -317,11 +347,22 @@
           GitHub’s API when you open that UI.
         </li>
         <li>
-        <strong>Optional model download:</strong> when you choose
+          <strong>Optional model download:</strong> when you choose
           <strong>Download &amp; enable</strong>, Lexicon retrieves a local
           model file from Hugging Face (or its CDN). Your document text is not
           sent as part of that download. Model files are subject to their own
           third-party licenses.
+        </li>
+        <li>
+          <strong>Optional GPU pack download:</strong> when you choose a CUDA
+          or Vulkan pack, Lexicon downloads that pack from
+          <code>github.com/abetlen/llama-cpp-python/releases</code>. On
+          Windows, a CUDA pack may also download a companion runtime zip from
+          <code>github.com/ggml-org/llama.cpp/releases</code> if required DLLs
+          are missing locally. Lexicon verifies a pinned SHA-256 checksum
+          before unpacking. Your document text is not sent as part of those
+          downloads. GitHub may process connection metadata under its own
+          policies.
         </li>
         <li>
           <strong>Optional Ollama:</strong> if you select Ollama, requests go to
@@ -347,8 +388,10 @@
           text or images from the OS clipboard, and copying history writes text
           to that clipboard. DOCX and EPUB exports can include metadata such as
           author, title, publisher, language, timestamps, and tracked-change
-          information. Clipboard managers, file systems, and recipients may
-          process those values under their own policies.
+          information. HTML and PDF export sanitize document HTML and strip
+          remote CSS imports and remote CSS URLs from theme styles. Clipboard
+          managers, file systems, and recipients may process those values
+          under their own policies.
         </li>
         <li>
           <strong>Links you open:</strong> website, Discord, GitHub, docs, or other URLs you
@@ -358,7 +401,8 @@
       <p>
         Those third parties process connection metadata (such as IP address) under their own
         policies (for example Cloudflare, GitHub, Google Fonts, unpkg,
-        <code>img.shields.io</code>, Hugging Face, Maven Central, PyPI, npm,
+        <code>img.shields.io</code>, Hugging Face, GitHub Releases for GPU
+        packs, Maven Central, PyPI, npm,
         Discord, or an image host you link to). The operator of any external AI
         or LanguageTool-compatible endpoint you configure may also process the
         request contents and authentication data.

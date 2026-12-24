@@ -46,7 +46,7 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Terms of Service</h1>
-      <p class="legal-meta">Last updated: September 8, 2026</p>
+      <p class="legal-meta">Last updated: December 24, 2026</p>
 
       <p>
         These Terms govern your use of the Lexicon desktop application, related
@@ -121,13 +121,25 @@
         prompt may then be sent to that endpoint under its terms.
       </p>
       <p>
-        The desktop integration uses an unauthenticated HTTP API on loopback.
-        It is intended as a same-device trust boundary, not as an encrypted
-        or authenticated service for untrusted local software. Other software
-        running on the device may be able to connect to the API. Advanced
-        configurations can also change backend destinations or expose the
-        standalone API beyond loopback; you are responsible for securing those
-        configurations and using HTTPS where credentials or writing are sent.
+        Protected sidecar endpoints require an ephemeral session bearer token.
+        In the desktop app, the Tauri shell generates the token, injects it
+        into the sidecar, and the UI retrieves it through local IPC. Packaged
+        builds do not use the HTTP handshake for the desktop UI. Chrome
+        obtains a scoped extension token from <code>POST /auth/handshake</code>
+        for the pinned Chrome origin. Firefox never receives a handshake
+        token; you pair it with a one-time desktop code through
+        <code>POST /auth/pair</code>. Local development origins can handshake
+        only when <code>LEXICON_DEV_ORIGINS=1</code>; packaged builds reject
+        those origins. Public probes <code>/health</code> and
+        <code>/extension/ping</code> stay open. The API still uses plaintext
+        HTTP on loopback. Token checks are not a hard boundary against
+        untrusted local software, including Origin spoofing or a same-user
+        read of the token file. Do not run untrusted local software. Other
+        software running on the device may still be able to reach the API.
+        Advanced configurations can also change
+        backend destinations or expose the standalone API beyond loopback; you
+        are responsible for securing those configurations and using HTTPS
+        where credentials or writing are sent.
       </p>
 
       <h2>4. Your content</h2>
@@ -257,12 +269,17 @@
       <h2>12. Third-party services and components</h2>
       <p>
         Lexicon may interact with or bundle third-party technology (for example
-        LanguageTool, local model downloads via Hugging Face, optional Ollama,
-        LM Studio, user-configured AI or LanguageTool-compatible endpoints,
-        GitHub for releases/updates and browser-extension distribution, browser
-        extension APIs, websites where the extension is enabled, Discord for
-        community support, and libraries listed in the project README).
-        Source installation may also contact Maven Central, PyPI, and npm.
+        LanguageTool, local model downloads via Hugging Face, optional CUDA or
+        Vulkan GPU packs from GitHub Releases of llama-cpp-python and, on
+        Windows CUDA, a companion runtime zip from
+        github.com/ggml-org/llama.cpp releases, optional Ollama, LM Studio,
+        user-configured AI or LanguageTool-compatible
+        endpoints, GitHub for releases/updates and browser-extension
+        distribution, browser extension APIs, websites where the extension is
+        enabled, Discord for community support, and libraries listed in the
+        project README). GPU pack downloads verify a pinned SHA-256 checksum
+        before unpacking and do not send document text. Source installation
+        may also contact Maven Central, PyPI, and npm.
         Optional downloaded model weights and bundled third-party components
         are subject to their own licenses. Those services and components are
         subject to their own terms and privacy policies. I am not responsible
