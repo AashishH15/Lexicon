@@ -91,7 +91,7 @@
         "name": "What operating systems can I install Lexicon on?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via .deb. Pick the matching build from the download button on this page."
+          "text": "Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via .deb or .flatpak. Pick the matching build from the download button on this page."
         }
       },
       {
@@ -107,7 +107,7 @@
         "name": "Do I need a Lex model just to proofread?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard (~3.0 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio server. A configured network server may receive the text and prompt sent to it. For how the local tiers compare on grammar and fluency tasks, see the benchmark results at https://lexicon-writer.pages.dev/benchmark.html."
+          "text": "No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard (~3.01 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio server. A configured network server may receive the text and prompt sent to it. For how the local tiers compare on grammar and fluency tasks, see the benchmark results at https://lexicon-writer.pages.dev/benchmark.html."
         }
       },
       {
@@ -123,7 +123,7 @@
         "name": "Is there a browser extension?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. A beta browser extension for Chrome and Firefox proofreads multiple visible text fields, including supported frames, through the desktop app on pages where optional access is granted. It also offers Tone and rewrite actions from field badges. Google Docs is not supported yet, Firefox 142 or later is required, the Firefox package is unsigned, and the desktop app must be running."
+          "text": "Yes. A beta browser extension for Chrome and Firefox proofreads multiple visible text fields, including supported frames, through the desktop app on pages where optional access is granted. It also offers Tone and rewrite actions from field badges. Chrome authenticates with a pinned handshake. Firefox requires a one-time pairing code from desktop Settings. Google Docs is not supported yet, Firefox 142 or later is required, the Firefox package is unsigned, and the desktop app must be running."
         }
       },
       {
@@ -155,7 +155,7 @@
         "name": "Do I need a GPU to use Lexicon AI?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon detects CUDA, DirectML, ROCm, Vulkan, or Apple Metal hardware, offloads model layers to fit your video memory, and the Hardware tab in Settings shows your device and memory use. As a rough guide, Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB."
+          "text": "No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon detects CUDA, Vulkan, or Apple Metal hardware, offloads model layers to fit your video memory, and the Hardware tab in Settings shows your device and memory use. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device. As a rough guide, Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB."
         }
       },
       {
@@ -301,6 +301,10 @@
                 <a id="dl-linux-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
                   <span>Linux x64 (.deb)</span>
                   <span class="platform-size">DEB</span>
+                </a>
+                <a id="dl-linux-flatpak" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                  <span>Linux x64 (.flatpak)</span>
+                  <span class="platform-size">Flatpak</span>
                 </a>
               </div>
             </div>
@@ -450,7 +454,7 @@
             <h3 class="bento-title">Local-first Lex rewrites &amp; tone shifts</h3>
             <p class="bento-desc">
               Highlight any passage and ask Lex to rewrite, tighten, summarize, or shift tone:
-              Professional, Academic, Friendly, Casual, Formal, or Concise. Powered by local GGUF models or your own Ollama and LM Studio servers.
+              Professional, Academic, Friendly, Casual, Formal, or Concise. Continue suggests the next sentences at the cursor, and Expand elaborates a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
             </p>
           </div>
 
@@ -875,6 +879,8 @@
                   <li>Click <strong>Load Temporary Add-on</strong> and pick the downloaded <code>.xpi</code>, or the
                     <code>manifest.json</code> inside the unzipped folder.</li>
                   <li>The add-on stays active until you close Firefox. The package is unsigned for now.</li>
+                  <li>Open Lexicon Settings, generate a pairing code under <strong>Browser extensions</strong>,
+                    then enter that code in the Firefox popup. Firefox does not receive a handshake token.</li>
                 </ol>
               </div>
             </div>
@@ -892,7 +898,7 @@
               <div class="faq-answer-inner">
                 <ul>
                   <li><strong>Google Docs is not supported</strong> yet.</li>
-                  <li>The Firefox package is unsigned and requires Firefox 142 or later. Temporary install only.</li>
+                  <li>The Firefox package is unsigned and requires Firefox 142 or later. Temporary install only. Pair it with a one-time code from desktop Settings; Firefox does not receive a handshake token.</li>
                   <li>The desktop app must be running (it can stay in the system tray).</li>
                   <li>Packaged desktop builds enable operating-system startup by default and may check for updates in the background.</li>
                   <li>The status badge turns gray when the desktop app is unavailable.</li>
@@ -913,8 +919,8 @@
           <div class="section-tag">Make It Yours</div>
           <h2 class="section-title">The same quiet desk, tuned to you</h2>
           <p class="section-subtitle">
-            Four typeface pairings, five paper surfaces, and two reading modes. The same
-            appearance controls as the desktop app, live on this page.
+            Four typeface pairings, five paper surfaces, and two reading modes, live on this page.
+            The desktop app also offers interface zoom and editor page width.
           </p>
         </div>
 
@@ -1027,7 +1033,8 @@
             </div>
             <p>
               Your drafts, personal dictionaries, custom settings, and local writing metrics are stored in your local user
-              profile. No Lexicon cloud sync, mandatory account creation, or first-party background telemetry.
+              profile. Small drafts stay in local storage; large drafts and history overflow into IndexedDB.
+              No Lexicon cloud sync, mandatory account creation, or first-party background telemetry.
             </p>
           </div>
 
@@ -1050,7 +1057,7 @@
             </div>
             <p>
               Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> ~1.15 GB,
-              <strong>Standard</strong> ~3.0 GB, or <strong>Quality</strong> ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
+              <strong>Standard</strong> ~3.01 GB, or <strong>Quality</strong> ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
               network URL you configure may receive transform text and prompts; Windows x86 and ARM64 builds do not
               include the native GGUF engine.
               See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on grammar and fluency.
@@ -1064,7 +1071,7 @@
                 STANDARDS</p>
             </div>
             <p>
-              Import `.docx`, `.md`, `.txt`, and `.html` documents. Export to PDF, EPUB, styled HTML, or DOCX.
+              Import `.docx`, `.md`, `.markdown`, `.txt`, `.html`, and `.htm` documents. Export to PDF, EPUB, styled HTML, or DOCX.
               Remove downloaded models in Settings and manage drafts, history, and dictionary entries in the app.
               A full local-data wipe may still require browser or operating-system controls; locked history and the
               current document are not removed by the history controls.
@@ -1072,23 +1079,21 @@
           </div>
         </div>
 
-        <!-- Hardware Acceleration & GPU Telemetry -->
+        <!-- Hardware Acceleration & Local Hardware Diagnostics -->
         <div style="margin-top: 24px;">
           <div class="hardware-card" style="width: 100%;">
             <div class="bento-card-header">
               <span class="badge-pill badge-green">GPU Acceleration</span>
-              <span class="bento-meta">Hardware Telemetry Tab</span>
+              <span class="bento-meta">Local Hardware Diagnostics</span>
             </div>
             <h3 class="bento-title">Native GPU acceleration with dynamic VRAM layer offloading</h3>
             <p class="bento-desc">
-              Lexicon automatically detects NVIDIA CUDA, Apple Metal, Windows DirectML, AMD ROCm, and Vulkan on launch.
-              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering 5-10x generation speedups while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU.
+              Lexicon automatically detects NVIDIA CUDA, Apple Metal, and Vulkan on launch.
+              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering 5-10x generation speedups while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
             </p>
             <div class="hardware-chip-row">
               <span class="hw-tag active">CUDA (NVIDIA)</span>
               <span class="hw-tag active">Apple Metal (M-Series)</span>
-              <span class="hw-tag active">DirectML (Windows)</span>
-              <span class="hw-tag">ROCm (AMD)</span>
               <span class="hw-tag">Vulkan</span>
               <span class="hw-tag">Multi-Thread CPU</span>
             </div>
@@ -1210,7 +1215,8 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via <code>.deb</code>.
+                Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via <code>.deb</code>
+                or <code>.flatpak</code>.
                 Pick the matching build from the download button on this page.
               </p>
               </div>
@@ -1247,7 +1253,7 @@
               <div class="faq-answer-inner">
                 <p>
                 No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard
-                (~3.0 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio
+                (~3.01 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio
                 server. A configured network server may receive the text and prompt sent to it.
                 For how the local tiers compare on grammar and fluency tasks, see the
                 <a href="benchmark.html">benchmark results</a>.
@@ -1287,7 +1293,10 @@
                 Yes. A beta browser extension for Chrome and Firefox proofreads
                 multiple visible text fields, including supported frames, through
                 the desktop app. It also offers Tone and rewrite actions from
-                field badges. Google Docs is not supported yet, the Firefox
+                field badges. Chrome authenticates with a pinned handshake.
+                Firefox requires a one-time pairing code from desktop Settings.
+                Google Docs is not supported yet, Firefox 142 or later is
+                required, the Firefox
                 package is unsigned (temporary install only), and the desktop
                 app must be running.
                 See the <a href="#extension">Extension section</a> for downloads and install steps.
@@ -1365,8 +1374,10 @@
               <div class="faq-answer-inner">
                 <p>
                 No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon
-                detects CUDA, DirectML, ROCm, Vulkan, or Apple Metal hardware, offloads model layers to fit your
-                video memory, and the Hardware tab in Settings shows your device and memory use. As a rough guide,
+                detects CUDA, Vulkan, or Apple Metal hardware, offloads model layers to fit your
+                video memory, and the Hardware tab in Settings shows your device and memory use. Windows x64 can
+                download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
+                As a rough guide,
                 Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB.
               </p>
               </div>
@@ -1416,7 +1427,7 @@
               <span class="step-number">1. DOWNLOAD</span>
               <h4>Get the Installer</h4>
               <p>Click <strong>Download for Desktop</strong> at the top of this page to get the installer for your OS
-                (Windows `.exe`, macOS `.dmg`, or Linux `.deb`).</p>
+                (Windows `.exe`, macOS `.dmg`, Linux `.deb`, or Linux `.flatpak`).</p>
             </div>
             <div class="setup-step-box">
               <span class="step-number">2. VERIFY</span>
@@ -1498,7 +1509,7 @@
           <!-- Linux (Debian/Ubuntu) Setup Accordion -->
           <details class="faq-item">
             <summary>
-              <span>Linux (Debian / Ubuntu)</span>
+              <span>Linux (Debian / Ubuntu / Flatpak)</span>
               <span class="faq-icon" aria-hidden="true">
                 <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
                 <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
@@ -1514,6 +1525,12 @@
                   <li>Or run <kbd>sudo dpkg -i Lexicon_*.deb</kbd> (or <kbd>sudo apt install ./Lexicon_*.deb</kbd>) in
                     Terminal.</li>
                 </ol>
+                <p>
+                  On Fedora, Arch, openSUSE, and other x86_64 distributions with Flatpak installed, download the
+                  <code>.flatpak</code> file and run
+                  <kbd>flatpak install --user Lexicon_&lt;version&gt;_x86_64.flatpak</kbd>.
+                  The Flatpak build does not update itself.
+                </p>
               </div>
             </div>
           </details>

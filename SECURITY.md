@@ -29,9 +29,13 @@ Lexicon is local-first. Reports that matter most:
 
 - Bypass of loopback authentication or CORS origin checks
 - Leak of document text, API keys, or the daemon bearer token
+- Theft or reuse of the sidecar token file, Chrome handshake token, or Firefox paired token
+- Bypass of Firefox pairing (`POST /auth/pair`) or Chrome handshake origin checks
 - Path traversal or XXE in DOCX, EPUB, or zip import
 - Cross-site scripting in extension UI injected into web pages
 - Remote code execution in the desktop shell or sidecar processes
+
+Loopback HTTP is plaintext. Token checks reduce casual local access. They are not a hard boundary against untrusted software on the same device, including Origin spoofing or a same-user read of the token file.
 
 Out of scope:
 

@@ -24,8 +24,8 @@ If applicable, attach screenshots or paste log snippets to help explain the prob
 
 **Environment & Setup:**
  - **OS**: [e.g. Windows 11 x64, macOS Sonoma Apple Silicon M1]
- - **Lexicon Version**: [e.g. v0.6.0]
- - **AI Backend**: [e.g. Bundled Light 0.8GB model, Standard 1.4GB model, Ollama, None]
+ - **Lexicon Version**: [e.g. v0.11.0]
+ - **AI Backend**: [e.g. Bundled Light ~1.15GB model, Standard ~3.01GB model, Quality ~16.5GB model, Ollama, LM Studio, None]
 
 **Additional context**
 Add any other context about the problem here.
