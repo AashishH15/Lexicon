@@ -169,6 +169,19 @@ describe("buildExportHtml", () => {
     expect(html).not.toMatch(/\.ProseMirror h3 \{ background: url\(fonts\//);
   });
 
+  it("strips quoted image-set URLs that do not use url()", async () => {
+    const css = [
+      'p { background-image: image-set("https://evil.example/x.png" 1x); }',
+      'h1 { background-image: -webkit-image-set("https://evil.example/y.png" 1x); }',
+      'h2 { background-image: image-set(url("https://evil.example/z.png") 1x); }',
+    ].join("\n");
+    const html = await buildExportHtml("<p>Safe</p>", css, "ImageSet");
+
+    expect(html).not.toContain("https://evil.example");
+    expect(html).not.toContain("evil.example/x.png");
+    expect(html).not.toContain("evil.example/y.png");
+  });
+
   it("neutralizes active HTML and unsafe URLs in exported body content", async () => {
     const malicious = [
       "<h1>Safe heading</h1>",

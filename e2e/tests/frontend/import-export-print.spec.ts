@@ -102,7 +102,7 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     await page
       .getByPlaceholder("/* e.g. .ProseMirror p { color: #333; } */")
       .fill(
-        '@import url("https://evil.example/theme.css"); .ProseMirror p { color: navy; background: url(https://evil.example/pixel.png); }',
+        '@import url("https://evil.example/theme.css"); .ProseMirror p { color: navy; background: url(https://evil.example/pixel.png); } h1 { background-image: image-set("https://evil.example/x.png" 1x); }',
       );
 
     const downloadPromise = page.waitForEvent("download");

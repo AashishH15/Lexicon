@@ -1329,6 +1329,7 @@ describe("ModelManager LM Studio URL and API key state", () => {
     const warning = container.querySelector('[role="status"]');
     expect(warning).not.toBeNull();
     expect(warning.textContent).toMatch(/unencrypted HTTP/i);
+    expect(warning.className).toContain("text-pale-yellow-text");
     expect(container.querySelector('[role="alert"]')).toBeNull();
 
     const checkButton = Array.from(container.querySelectorAll("button")).find(

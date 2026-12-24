@@ -1691,7 +1691,7 @@ export default function ModelManager({
                       {needsPlaintextLmStudioWarning(lmStudioUrlDraft) && (
                         <p
                           role="status"
-                          className="mt-1 font-sans text-[11px] text-amber-800"
+                          className="mt-1 font-sans text-[11px] text-pale-yellow-text"
                         >
                           This URL uses unencrypted HTTP to a host other than this
                           computer. Network traffic can be read. Saving is still

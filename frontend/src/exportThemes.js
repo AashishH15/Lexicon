@@ -262,11 +262,22 @@ function neutralizeCssUrls(css, allowKatexFonts) {
   );
 }
 
+function neutralizeCssImageSets(css) {
+  // Chromium treats a quoted string inside image-set() as a URL fetch.
+  return css.replace(
+    /(?:-webkit-)?image-set\s*\((?:[^()]|\([^()]*\))*\)/gi,
+    "image-set()"
+  );
+}
+
 function sanitizeCssText(css, { allowKatexFonts = false } = {}) {
   // Decode escapes first so `@\69mport` and `u\72l(` cannot bypass the filter.
   // Escape `<` last so a decoded `</style>` still cannot close the style block.
   const decoded = decodeCssEscapes(css).replace(/@import\b[^;]*;?/gi, "");
-  return neutralizeCssUrls(decoded, allowKatexFonts).replace(/</g, "\\3c ");
+  return neutralizeCssUrls(neutralizeCssImageSets(decoded), allowKatexFonts).replace(
+    /</g,
+    "\\3c "
+  );
 }
 
 const ALLOWED_EXPORT_TAGS = new Set([
