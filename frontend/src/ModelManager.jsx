@@ -243,6 +243,7 @@ export default function ModelManager({
   const [selectedLmStudioModel, setSelectedLmStudioModel] = useState("");
   const [lmStudioUrl, setLmStudioUrl] = useState(DEFAULT_LM_STUDIO_URL);
   const [lmStudioUrlDraft, setLmStudioUrlDraft] = useState(DEFAULT_LM_STUDIO_URL);
+  const [lmStudioUrlError, setLmStudioUrlError] = useState("");
   const [lmStudioApiKeyDraft, setLmStudioApiKeyDraft] = useState("");
   const [lmStudioApiKeyConfigured, setLmStudioApiKeyConfigured] = useState(false);
   const [modelKey, setModelKey] = useState(() => {
@@ -431,11 +432,13 @@ export default function ModelManager({
         })
       );
       if (onPreferenceChange) {
-        onPreferenceChange({
-          backend: "bundled",
-          model_key: targetKey,
-          lmstudio_api_key: lmStudioApiKeyForSave(),
-        });
+        Promise.resolve(
+          onPreferenceChange({
+            backend: "bundled",
+            model_key: targetKey,
+            lmstudio_api_key: lmStudioApiKeyForSave(),
+          })
+        ).catch(() => null);
       }
       if (onConfigured) onConfigured();
     } catch (err) {
@@ -671,12 +674,13 @@ export default function ModelManager({
           refreshStatus();
           setPhase("done");
           if (onPreferenceChange) {
-            onPreferenceChange({
-              backend: "bundled",
-              model_key: targetKey,
-              lmstudio_url: lmStudioUrl,
-              lmstudio_api_key: lmStudioApiKeyForSave(),
-            });
+            Promise.resolve(
+              onPreferenceChange({
+                backend: "bundled",
+                model_key: targetKey,
+                lmstudio_api_key: lmStudioApiKeyForSave(),
+              })
+            ).catch(() => null);
           }
         } else if (st.state === "error") {
           stopPolling();
@@ -899,12 +903,13 @@ export default function ModelManager({
           );
         }
         if (onPreferenceChange) {
-          onPreferenceChange({
-            backend: "bundled",
-            model_key: targetKey,
-            lmstudio_url: lmStudioUrl,
-            lmstudio_api_key: lmStudioApiKeyForSave(),
-          });
+          Promise.resolve(
+            onPreferenceChange({
+              backend: "bundled",
+              model_key: targetKey,
+              lmstudio_api_key: lmStudioApiKeyForSave(),
+            })
+          ).catch(() => null);
         }
         if (onConfigured) onConfigured();
       } else if (st.state === "cancelled") {
@@ -970,8 +975,8 @@ export default function ModelManager({
   async function checkLmStudio() {
     const nextUrl = normalizeLmStudioUrl(lmStudioUrlDraft);
     const nextModel = selectedLmStudioModel.trim();
-    setLmStudioUrl(nextUrl);
-    setLmStudioUrlDraft(nextUrl);
+    const previousUrl = lmStudioUrl;
+    setLmStudioUrlError("");
     setSelectedLmStudioModel(nextModel);
     setLmStudioProbing(true);
     setStatus((s) => ({
@@ -983,7 +988,6 @@ export default function ModelManager({
       preference: {
         ...s.preference,
         lmstudio_model: nextModel,
-        lmstudio_url: nextUrl,
       },
     }));
     try {
@@ -997,21 +1001,37 @@ export default function ModelManager({
           lmstudio_api_key: lmStudioApiKeyForSave(),
         });
         if (saved && typeof saved === "object") {
-          if (typeof saved.lmstudio_url === "string") {
-            const savedUrl = normalizeLmStudioUrl(saved.lmstudio_url);
-            setLmStudioUrl(savedUrl);
-            setLmStudioUrlDraft(savedUrl);
-          }
+          const savedUrl =
+            typeof saved.lmstudio_url === "string"
+              ? normalizeLmStudioUrl(saved.lmstudio_url)
+              : nextUrl;
+          setLmStudioUrl(savedUrl);
+          setLmStudioUrlDraft(savedUrl);
           if (typeof saved.lmstudio_api_key_configured === "boolean") {
             setLmStudioApiKeyConfigured(saved.lmstudio_api_key_configured);
           }
           lmStudioApiKeyChangedRef.current = false;
           setLmStudioApiKeyDraft("");
+        } else {
+          setLmStudioUrl(nextUrl);
+          setLmStudioUrlDraft(nextUrl);
         }
+      } else {
+        setLmStudioUrl(nextUrl);
+        setLmStudioUrlDraft(nextUrl);
       }
       await refreshStatus();
-    } catch {
-      // The status message shows that the server is not available.
+    } catch (error) {
+      setLmStudioUrl(previousUrl);
+      if (error?.message === "invalid_lmstudio_url") {
+        setLmStudioUrlError(
+          "Enter a valid HTTP or HTTPS server URL without credentials, query parameters, or fragments."
+        );
+      } else {
+        setLmStudioUrlError(
+          "Could not save the LM Studio server URL. Check the address and try again."
+        );
+      }
     } finally {
       setLmStudioProbing(false);
     }
@@ -1491,12 +1511,14 @@ export default function ModelManager({
                                 status.preference?.backend === "ollama" &&
                                 onPreferenceChange
                               ) {
-                                onPreferenceChange({
-                                  backend: "ollama",
-                                  model_key: modelKey,
-                                  ollama_model: name,
-                                  lmstudio_model: selectedLmStudioModel,
-                                });
+                                Promise.resolve(
+                                  onPreferenceChange({
+                                    backend: "ollama",
+                                    model_key: modelKey,
+                                    ollama_model: name,
+                                    lmstudio_model: selectedLmStudioModel,
+                                  })
+                                ).catch(() => null);
                               }
                             }}
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
@@ -1591,13 +1613,15 @@ export default function ModelManager({
                                 status.preference?.backend === "lmstudio" &&
                                 onPreferenceChange
                               ) {
-                                onPreferenceChange({
-                                  backend: "lmstudio",
-                                  model_key: modelKey,
-                                  ollama_model: selectedOllamaModel,
-                                  lmstudio_model: name,
-                                  lmstudio_api_key: lmStudioApiKeyForSave(),
-                                });
+                                Promise.resolve(
+                                  onPreferenceChange({
+                                    backend: "lmstudio",
+                                    model_key: modelKey,
+                                    ollama_model: selectedOllamaModel,
+                                    lmstudio_model: name,
+                                    lmstudio_api_key: lmStudioApiKeyForSave(),
+                                  })
+                                ).catch(() => null);
                               }
                             }}
                             className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
@@ -1623,7 +1647,10 @@ export default function ModelManager({
                           id="lmstudio-server-url"
                           type="url"
                           value={lmStudioUrlDraft}
-                          onChange={(event) => setLmStudioUrlDraft(event.target.value)}
+                          onChange={(event) => {
+                            setLmStudioUrlDraft(event.target.value);
+                            if (lmStudioUrlError) setLmStudioUrlError("");
+                          }}
                           onKeyDown={(event) => {
                             if (event.key === "Enter") {
                               event.preventDefault();
@@ -1645,6 +1672,14 @@ export default function ModelManager({
                       <p className="mt-1 font-sans text-[10px] text-muted">
                         Use the address shown in LM Studio. The default is {DEFAULT_LM_STUDIO_URL}.
                       </p>
+                      {lmStudioUrlError && (
+                        <p
+                          role="alert"
+                          className="mt-1 font-sans text-[11px] text-red-600"
+                        >
+                          {lmStudioUrlError}
+                        </p>
+                      )}
                       <div className="mt-3">
                         <label
                           htmlFor="lmstudio-preferred-model"

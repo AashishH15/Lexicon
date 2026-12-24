@@ -1262,4 +1262,49 @@ describe("ModelManager LM Studio URL and API key state", () => {
       )
     ).toBe(false);
   });
+
+  it("shows an inline error when the server rejects an invalid LM Studio URL", async () => {
+    localStorage.setItem("lexicon:provider-open", "lmstudio");
+    api.getAiStatus.mockResolvedValueOnce(lmStudioStatus(true));
+    const onPreferenceChange = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("invalid_lmstudio_url"));
+
+    await act(async () => {
+      root.render(
+        <ModelManager
+          mode="settings"
+          onPreferenceChange={onPreferenceChange}
+        />
+      );
+    });
+
+    const urlInput = container.querySelector("#lmstudio-server-url");
+    const setInputValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value"
+    ).set;
+    await act(async () => {
+      setInputValue.call(urlInput, "ftp://invalid.example");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    const checkButton = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent.trim() === "Check"
+    );
+    await act(async () => {
+      checkButton.click();
+    });
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert.textContent).toMatch(/http or https/i);
+    expect(api.getAiStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      setInputValue.call(urlInput, "http://localhost:1234");
+      urlInput.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
 });

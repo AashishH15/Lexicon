@@ -2472,8 +2472,8 @@ export default function Settings({
                       activeDownload={activeModelDownload}
                       onStartDownload={onStartModelDownload}
                       onCancelDownload={onCancelModelDownload}
-                      onPreferenceChange={(pref) => {
-                        return setAiPreference(
+                      onPreferenceChange={(pref) =>
+                        setAiPreference(
                           pref.backend,
                           pref.model_key,
                           pref.ollama_model || "",
@@ -2481,8 +2481,8 @@ export default function Settings({
                           pref.lmstudio_url ?? null,
                           pref.lmstudio_api_key ?? null,
                           pref.device ?? null
-                        ).catch(() => null);
-                      }}
+                        )
+                      }
                       onConfigured={() =>
                         window.dispatchEvent(
                           new CustomEvent("lexicon:ai-configured")

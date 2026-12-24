@@ -4954,7 +4954,7 @@ export default function App() {
                 pref.lmstudio_model || "",
                 pref.lmstudio_url ?? null,
                 pref.lmstudio_api_key ?? null
-              ).catch(() => null)
+              )
             }
             onClose={() => {
               setAiSetupOpen(false);
