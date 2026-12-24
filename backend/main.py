@@ -741,7 +741,10 @@ def ai_gpu_packages_install(request: GpuPackageActionRequest):
     package_id = _resolve_gpu_package_id(request.package)
     if not package_id:
         return JSONResponse(status_code=400, content={"error": "unknown_package"})
-    status = gpu_manager.start_package_download_async(package_id)
+    try:
+        status = gpu_manager.start_package_download_async(package_id)
+    except ValueError:
+        return JSONResponse(status_code=400, content={"error": "unsupported_platform"})
     return status
 
 

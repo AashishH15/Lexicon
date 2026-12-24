@@ -62,6 +62,16 @@ def test_ai_gpu_packages_install(client):
         mock_start.assert_called_once_with("cuda")
 
 
+def test_ai_gpu_packages_install_returns_400_on_unsupported_platform(client):
+    with patch(
+        "gpu_manager.start_package_download_async",
+        side_effect=ValueError("Package 'cuda' is not supported on this platform"),
+    ):
+        resp = client.post("/ai/gpu/packages/install", json={"package": "cuda"})
+        assert resp.status_code == 400
+        assert resp.json() == {"error": "unsupported_platform"}
+
+
 def test_ai_gpu_packages_cancel(client):
     with patch("gpu_manager.cancel_package_download") as mock_cancel:
         mock_cancel.return_value = {"package": "cuda", "state": "cancelled"}
