@@ -225,10 +225,48 @@ function escapeHtmlText(value) {
   });
 }
 
-function sanitizeCssText(css) {
-  // Replace `<` with its CSS hex escape so HTML tags such as `</style>`
-  // cannot close a `<style>` block while preserving CSS `>` combinators.
-  return String(css ?? "").replace(/</g, "\\3c ");
+function decodeCssEscapes(css) {
+  return String(css ?? "").replace(
+    /\\(?:\r\n|[\n\f\r]|([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))/g,
+    (_, hex, ch) => {
+      if (hex) {
+        const code = Number.parseInt(hex, 16);
+        if (code === 0 || code > 0x10ffff) return "\uFFFD";
+        return String.fromCodePoint(code);
+      }
+      return ch ?? "";
+    }
+  );
+}
+
+function isKatexFontUrl(target) {
+  const value = String(target ?? "").trim();
+  // Vite rewrites KaTeX `url(fonts/...)` to hashed `/assets/` or `/node_modules/` paths.
+  return (
+    /^(?:\.\/)?fonts\/[A-Za-z0-9._-]+$/.test(value) ||
+    /^\/node_modules\/katex\/dist\/fonts\/[A-Za-z0-9._-]+$/.test(value) ||
+    /^\/assets\/KaTeX_[A-Za-z0-9._-]+\.(?:woff2?|ttf|otf)$/.test(value)
+  );
+}
+
+function neutralizeCssUrls(css, allowKatexFonts) {
+  return css.replace(
+    /url\s*\(\s*(?:(['"])(.*?)\1|([^)]*?))\s*\)/gi,
+    (match, quote, quoted, unquoted) => {
+      const target = (quoted ?? unquoted ?? "").trim();
+      if (allowKatexFonts && isKatexFontUrl(target)) {
+        return quote ? `url(${quote}${target}${quote})` : `url(${target})`;
+      }
+      return "url()";
+    }
+  );
+}
+
+function sanitizeCssText(css, { allowKatexFonts = false } = {}) {
+  // Decode escapes first so `@\69mport` and `u\72l(` cannot bypass the filter.
+  // Escape `<` last so a decoded `</style>` still cannot close the style block.
+  const decoded = decodeCssEscapes(css).replace(/@import\b[^;]*;?/gi, "");
+  return neutralizeCssUrls(decoded, allowKatexFonts).replace(/</g, "\\3c ");
 }
 
 const ALLOWED_EXPORT_TAGS = new Set([
@@ -585,7 +623,7 @@ export async function buildExportHtml(html, css, title = "Document") {
 <style>
 ${BASE_EXPORT_CSS}
 ${sanitizeCssText(css)}
-${sanitizeCssText(katexCss)}
+${sanitizeCssText(katexCss, { allowKatexFonts: true })}
 </style>
 </head>
 <body>

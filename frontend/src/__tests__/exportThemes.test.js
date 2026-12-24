@@ -8,7 +8,8 @@ import {
 } from "../exportThemes.js";
 
 vi.mock("katex/dist/katex.min.css?inline", () => ({
-  default: ".katex-test {} </style><script>alert(9)</script>",
+  default:
+    '@font-face{font-family:KaTeX_Main;src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(/assets/KaTeX_Main-Regular-B22Nviop.woff2) format("woff2"),url(/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(https://evil.example/katex.woff2)} .katex-test {} </style><script>alert(9)</script>',
 }));
 
 describe("theme catalog", () => {
@@ -139,8 +140,33 @@ describe("buildExportHtml", () => {
   it("escapes style breakouts in KaTeX CSS", async () => {
     const html = await buildExportHtml("<p>Math</p>", "");
     expect(html).toContain(".katex-test {}");
+    expect(html).toContain("url(fonts/KaTeX_Main-Regular.woff2)");
+    expect(html).toContain("url(/assets/KaTeX_Main-Regular-B22Nviop.woff2)");
+    expect(html).toContain(
+      "url(/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2)"
+    );
+    expect(html).not.toContain("https://evil.example/katex.woff2");
     expect(html).not.toContain("</style><script>");
     expect(html).not.toContain("<script>alert(9)</script>");
+  });
+
+  it("strips @import and external url() from theme and custom CSS", async () => {
+    const css = [
+      '@import url("https://evil.example/theme.css");',
+      "@\\69mport \"https://evil.example/escaped.css\";",
+      ".ProseMirror p { color: navy; background: url(https://evil.example/pixel.png); }",
+      ".ProseMirror h1 { background: u\\72l(https://evil.example/escaped.png); }",
+      ".ProseMirror h2 { background: url(//evil.example/protocol.png); }",
+      ".ProseMirror h3 { background: url(fonts/KaTeX_Main-Regular.woff2); }",
+    ].join("\n");
+    const html = await buildExportHtml("<p>Safe</p>", css, "CSS");
+
+    expect(html).toContain(".ProseMirror p { color: navy;");
+    expect(html).toContain("url(fonts/KaTeX_Main-Regular.woff2)");
+    expect(html).not.toMatch(/@import/i);
+    expect(html).not.toContain("https://evil.example");
+    expect(html).not.toContain("//evil.example");
+    expect(html).not.toMatch(/\.ProseMirror h3 \{ background: url\(fonts\//);
   });
 
   it("neutralizes active HTML and unsafe URLs in exported body content", async () => {
@@ -461,6 +487,29 @@ describe("printExportHtml", () => {
     expect(frame.contentDocument.querySelector("script")).toBeNull();
     const styles = Array.from(frame.contentDocument.querySelectorAll("style"));
     expect(styles.some((el) => el.textContent.includes(".ProseMirror > p { color: navy; }"))).toBe(true);
+
+    const printWindow = frame.contentWindow;
+    printWindow.print = vi.fn(() => {
+      printWindow.dispatchEvent(new Event("afterprint"));
+    });
+    await printPromise;
+  });
+
+  it("strips @import and external url() from print customCss", async () => {
+    const customCss =
+      '@import url("https://evil.example/print.css"); .ProseMirror { background: url(https://evil.example/bg.png); }';
+    const printPromise = printExportHtml(
+      "<!doctype html><html><head></head><body><p>Doc</p></body></html>",
+      { customCss }
+    );
+    const frame = document.querySelector(
+      'iframe[title="Lexicon print document"]'
+    );
+    const styles = Array.from(frame.contentDocument.querySelectorAll("style"))
+      .map((el) => el.textContent)
+      .join("\n");
+    expect(styles).not.toMatch(/@import/i);
+    expect(styles).not.toContain("https://evil.example");
 
     const printWindow = frame.contentWindow;
     printWindow.print = vi.fn(() => {
