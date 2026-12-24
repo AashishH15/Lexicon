@@ -1155,3 +1155,34 @@ test("pairing messages exchange a code and store the paired token", async () => 
     globalThis.fetch = previousFetch;
   }
 });
+
+test("pairing messages reject content script senders", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousToken = storedPairingToken;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("must not call backend for content script sender");
+  };
+  try {
+    storedPairingToken = "existing-paired-token";
+    const tabSender = { tab: { id: 7 } };
+
+    const status = await messageHandler(
+      { type: "lexicon:get-pairing-status" },
+      tabSender,
+    );
+    assert.deepEqual(status, { ok: false, error: "forbidden" });
+
+    const pair = await messageHandler(
+      { type: "lexicon:pair", code: "ABCD-EFGH" },
+      tabSender,
+    );
+    assert.deepEqual(pair, { ok: false, error: "forbidden" });
+    assert.equal(fetchCalled, false);
+    assert.equal(storedPairingToken, "existing-paired-token");
+  } finally {
+    storedPairingToken = previousToken;
+    globalThis.fetch = previousFetch;
+  }
+});

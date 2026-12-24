@@ -555,6 +555,9 @@ function updateSettingsQueued(msg, sender, buildNextSettings, siteOverride) {
 
 browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "lexicon:pair") {
+    if (sender?.tab) {
+      return Promise.resolve({ ok: false, error: "forbidden" });
+    }
     return (async () => {
       if (typeof msg.code !== "string" || !msg.code.trim()) {
         return { ok: false, error: "Enter a pairing code." };
@@ -576,6 +579,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:get-pairing-status") {
+    if (sender?.tab) {
+      return Promise.resolve({ ok: false, error: "forbidden" });
+    }
     return hasPairedExtensionToken()
       .then((paired) => ({ ok: true, paired }))
       .catch((error) => ({
