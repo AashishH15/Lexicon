@@ -365,6 +365,8 @@ def test_bundled_backend_loads_with_device_layers(tmp_path):
     active_gpu = {"count": 1, "vram_gb": 12.0, "offload_supported": True}
     with (
         patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}),
+        # No model file exists here. test_model_integrity.py covers the digest check.
+        patch("inference.verify_model_file", return_value=True),
         patch("inference.is_engine_gpu_supported", return_value=True),
         patch("inference.get_active_compute_gpu", return_value=active_gpu),
     ):

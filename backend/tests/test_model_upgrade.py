@@ -1,3 +1,4 @@
+import hashlib
 import os
 import sys
 import threading
@@ -40,6 +41,13 @@ def create_sized_file(path, size):
     with open(path, "wb") as f:
         f.write(b"GGUF")
         f.truncate(size)
+
+
+def pin_standard_model_to(content):
+    """Pin the Standard tier to small content, so its digest check passes."""
+    digest = hashlib.sha256(content).hexdigest()
+    spec = {**MODELS["2b"], "size": len(content), "sha256": digest}
+    return patch.dict(MODELS, {"2b": spec})
 
 
 def test_primary_and_legacy_paths(tmp_path):
@@ -165,26 +173,29 @@ def test_model_cleanup_legacy_endpoint(tmp_path, auth_client):
 def test_verify_model_runs_validates_gguf_header(tmp_path):
     primary_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
     # Create file with GGUF magic header
-    with open(primary_file, "wb") as f:
-        f.write(b"GGUF")
-        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+    content = b"GGUF" + b"\x00" * 60
+    primary_file.write_bytes(content)
 
     mock_llama = MagicMock()
     mock_llama.return_value.return_value = {"choices": [{"text": "Hello"}]}
-    with patch("model_manager.models_dir", return_value=str(tmp_path)), patch.dict(
-        "sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}
+    with (
+        pin_standard_model_to(content),
+        patch("model_manager.models_dir", return_value=str(tmp_path)),
+        patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=mock_llama)}),
     ):
         assert verify_model_runs("2b") is True
 
 
 def test_verify_model_runs_fails_on_corrupted_header(tmp_path):
     primary_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
-    # Not GGUF magic header
-    with open(primary_file, "wb") as f:
-        f.write(b"BAD!")
-        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+    # Not GGUF magic header. The digest matches, so only the header can fail.
+    content = b"BAD!" + b"\x00" * 60
+    primary_file.write_bytes(content)
 
-    with patch("model_manager.models_dir", return_value=str(tmp_path)):
+    with (
+        pin_standard_model_to(content),
+        patch("model_manager.models_dir", return_value=str(tmp_path)),
+    ):
         assert verify_model_runs("2b") is False
 
 
@@ -303,9 +314,8 @@ def test_verify_model_runs_unloads_resident_backend_before_loading_llama(tmp_pat
     import inference
 
     primary_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
-    with open(primary_file, "wb") as f:
-        f.write(b"GGUF")
-        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+    content = b"GGUF" + b"\x00" * 60
+    primary_file.write_bytes(content)
 
     active_sessions = []
     peak_live = 0
@@ -345,6 +355,7 @@ def test_verify_model_runs_unloads_resident_backend_before_loading_llama(tmp_pat
     )
 
     with (
+        pin_standard_model_to(content),
         patch("model_manager.models_dir", return_value=str(tmp_path)),
         patch.dict("sys.modules", {"llama_cpp": MagicMock(Llama=TrackedLlama)}),
     ):
@@ -360,23 +371,25 @@ def test_verify_model_runs_preserves_resident_model_on_bad_header_or_no_llama(tm
     import inference
 
     bad_file = tmp_path / "Qwen_Qwen3.5-4B-Q4_K_M.gguf"
-    with open(bad_file, "wb") as f:
-        f.write(b"BAD!")
-        f.truncate(int(MODELS["2b"]["size"] * 0.95))
+    bad_content = b"BAD!" + b"\x00" * 60
+    bad_file.write_bytes(bad_content)
 
     inference.unload_active_backend()
     sentinel = object()
     inference._CACHED_BUNDLED_LLM["llm"] = sentinel
 
-    with patch("model_manager.models_dir", return_value=str(tmp_path)):
+    with (
+        pin_standard_model_to(bad_content),
+        patch("model_manager.models_dir", return_value=str(tmp_path)),
+    ):
         assert verify_model_runs("2b") is False
     assert inference._CACHED_BUNDLED_LLM["llm"] is sentinel
 
-    with open(bad_file, "r+b") as f:
-        f.seek(0)
-        f.write(b"GGUF")
+    good_content = b"GGUF" + b"\x00" * 60
+    bad_file.write_bytes(good_content)
 
     with (
+        pin_standard_model_to(good_content),
         patch("model_manager.models_dir", return_value=str(tmp_path)),
         patch.dict("sys.modules", {"llama_cpp": None}),
     ):

@@ -4,6 +4,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +14,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import inference  # noqa: E402
 import model_manager  # noqa: E402
 from model_manager import MODELS  # noqa: E402
 
@@ -206,6 +208,16 @@ def hash_count(monkeypatch):
     return started
 
 
+def write_aged(path, data):
+    """Write a file with an old time.
+
+    A file system clock can give two fast writes the same time. An old time makes
+    sure that a later file has a different identity.
+    """
+    path.write_bytes(data)
+    os.utime(path, ns=(1_000_000_000, 1_000_000_000))
+
+
 def leftovers(folder, *expected):
     return sorted(set(os.listdir(folder)) - {path.name for path in expected})
 
@@ -253,6 +265,8 @@ def test_resumed_download_with_corrupt_part_is_rejected_then_restarts(store, hub
     assert llama_paths == []
 
     hub.ranges.clear()
+    # Let the file system clock advance past the time of the rejected file.
+    time.sleep(0.05)
     assert model_manager.download_model(KEY)["state"] == "ready"
     assert f"bytes=0-{PART - 1}" in hub.ranges
     assert store.primary.read_bytes() == GOOD
@@ -363,7 +377,7 @@ def test_installed_file_with_matching_digest_is_kept(store, hub):
 
 
 def test_installed_file_with_wrong_digest_is_replaced(store, hub, llama_paths):
-    store.primary.write_bytes(BAD)
+    write_aged(store.primary, BAD)
     store.legacy.write_bytes(LEGACY)
     legacy_during_download = []
     hub.on_request = lambda: legacy_during_download.append(store.legacy.exists())
@@ -507,3 +521,176 @@ def test_file_that_changes_during_the_check_is_not_accepted(store, monkeypatch):
     with pytest.raises(OSError, match="changed"):
         model_manager._matches_pinned_digest(str(store.primary), MODELS[KEY])
     assert model_manager._DIGEST_RESULTS == {}
+
+
+@pytest.fixture
+def bundled(store, llama_paths, monkeypatch):
+    """Build bundled backends that use the small artifacts and the fake engine."""
+    monkeypatch.setattr(
+        inference, "load_prefs", lambda: {"device": "cpu", "limit_vram_offload": True}
+    )
+    inference.unload_active_backend()
+    yield lambda: inference.BundledBackend(model_key=KEY)
+    inference.unload_active_backend()
+
+
+def test_verify_model_runs_rejects_wrong_digest_and_keeps_resident_model(
+    store, llama_paths, monkeypatch
+):
+    store.primary.write_bytes(BAD)
+    resident = object()
+    monkeypatch.setitem(inference._CACHED_BUNDLED_LLM, "llm", resident)
+    unloads = []
+    monkeypatch.setattr(inference, "unload_active_backend", lambda: unloads.append(1))
+
+    assert model_manager.verify_model_runs(KEY) is False
+
+    assert llama_paths == []
+    assert unloads == []
+    assert inference._CACHED_BUNDLED_LLM["llm"] is resident
+    assert store.primary.read_bytes() == BAD
+
+
+def test_verify_model_runs_opens_a_matching_file(store, llama_paths):
+    store.primary.write_bytes(GOOD)
+
+    assert model_manager.verify_model_runs(KEY) is True
+    assert llama_paths == [str(store.primary)]
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"), [(GOOD, True), (BAD, False)], ids=["match", "mismatch"]
+)
+def test_verify_model_runs_checks_the_digest_without_llama_cpp(
+    content, expected, store, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "llama_cpp", None)
+    store.primary.write_bytes(content)
+
+    assert model_manager.verify_model_runs(KEY) is expected
+
+
+def test_cleanup_keeps_legacy_file_when_primary_digest_is_wrong(store, llama_paths):
+    store.primary.write_bytes(BAD)
+    store.legacy.write_bytes(LEGACY)
+
+    result = model_manager.cleanup_legacy_model(KEY)
+
+    assert result["cleaned"] is False
+    assert store.legacy.read_bytes() == LEGACY
+    assert llama_paths == []
+
+
+def test_bundled_backend_rejects_wrong_digest_before_it_opens_the_file(
+    store, bundled, llama_paths
+):
+    store.primary.write_bytes(BAD)
+
+    with pytest.raises(inference.InferenceUnavailable, match="integrity check"):
+        bundled()._ensure_loaded()
+
+    assert llama_paths == []
+    assert store.primary.read_bytes() == BAD
+    assert inference._CACHED_BUNDLED_LLM["llm"] is None
+
+
+def test_bundled_backend_reuses_the_result_until_the_file_is_replaced(
+    store, bundled, llama_paths, hash_count
+):
+    store.primary.write_bytes(GOOD)
+    bundled()._ensure_loaded()
+    inference.unload_active_backend()
+    bundled()._ensure_loaded()
+    inference.unload_active_backend()
+    assert llama_paths == [str(store.primary)] * 2
+    assert len(hash_count) == 1
+
+    replacement = store.folder / "replacement"
+    replacement.write_bytes(BAD)
+    os.replace(replacement, store.primary)
+
+    with pytest.raises(inference.InferenceUnavailable, match="integrity check"):
+        bundled()._ensure_loaded()
+    assert len(llama_paths) == 2
+    assert len(hash_count) == 2
+
+
+def test_bundled_backend_checks_the_legacy_file_against_its_own_pin(
+    store, bundled, llama_paths
+):
+    write_aged(store.legacy, LEGACY)
+    bundled()._ensure_loaded()
+    assert llama_paths == [str(store.legacy)]
+    inference.unload_active_backend()
+
+    store.legacy.write_bytes(LEGACY[:-1] + b"x")
+    with pytest.raises(inference.InferenceUnavailable, match="integrity check"):
+        bundled()._ensure_loaded()
+    assert len(llama_paths) == 1
+
+
+@pytest.mark.parametrize("content", [BAD, GOOD[:-1]], ids=["wrong-digest", "wrong-size"])
+def test_rejected_file_counts_as_not_installed(content, store, bundled, llama_paths):
+    store.primary.write_bytes(content)
+    model_manager.MODEL_STATUS[KEY].update(state="ready", bytes_done=4096, bytes_total=4096)
+    assert model_manager.models_ready()[KEY] is True
+
+    with pytest.raises(inference.InferenceUnavailable, match="integrity check"):
+        bundled()._ensure_loaded()
+
+    assert model_manager.models_ready()[KEY] is False
+    status = model_manager.model_state(KEY)
+    assert (status["state"], status["bytes_done"], status["bytes_total"]) == ("idle", 0, 0)
+    assert store.primary.exists()
+
+    store.legacy.write_bytes(LEGACY)
+    assert model_manager.models_ready()[KEY] is True
+    bundled()._ensure_loaded()
+    assert llama_paths == [str(store.legacy)]
+
+
+def test_download_replaces_a_file_that_was_rejected_at_load(store, hub, bundled, llama_paths):
+    write_aged(store.primary, BAD)
+    with pytest.raises(inference.InferenceUnavailable):
+        bundled()._ensure_loaded()
+
+    assert model_manager.download_model(KEY)["state"] == "ready"
+
+    assert store.primary.read_bytes() == GOOD
+    bundled()._ensure_loaded()
+    assert llama_paths == [str(store.primary)] * 2
+
+
+def test_retry_without_mmap_checks_the_file_again(store, bundled, monkeypatch):
+    write_aged(store.primary, GOOD)
+    attempts = []
+
+    def failing_llama(use_mmap, **_kwargs):
+        attempts.append(use_mmap)
+        store.primary.write_bytes(BAD)
+        raise ValueError("mmap failed")
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(Llama=failing_llama))
+
+    with pytest.raises(inference.InferenceUnavailable, match="integrity check"):
+        bundled()._ensure_loaded()
+    assert attempts == [True]
+
+
+def test_status_probes_do_not_start_a_digest_check(store, bundled, hash_count):
+    store.primary.write_bytes(BAD)
+
+    model_manager.models_ready()
+    model_manager.model_state(KEY)
+    model_manager.get_upgrade_info(KEY)
+    bundled().available()
+
+    assert hash_count == []
+
+
+def test_verify_model_file_rejects_unknown_and_missing_files(store):
+    unknown = store.folder / "unknown.gguf"
+    unknown.write_bytes(GOOD)
+
+    assert model_manager.verify_model_file(str(unknown)) is False
+    assert model_manager.verify_model_file(str(store.primary)) is False

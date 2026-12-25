@@ -206,13 +206,19 @@ def _is_structurally_valid_model_file(path: str | None, spec: dict) -> bool:
     """Check that a model file is complete enough to be selected.
 
     This cheap check protects startup and availability probes from partial or
-    corrupt files. ``verify_model_runs`` remains the stronger post-download
-    execution check.
+    corrupt files. It does not hash the file, but it rejects a file that already
+    failed the digest check. ``verify_model_runs`` remains the stronger
+    post-download execution check.
     """
     if not path or not os.path.isfile(path):
         return False
     try:
-        if os.path.getsize(path) < int(spec["size"] * 0.95):
+        info = os.stat(path)
+        if info.st_size < int(spec["size"] * 0.95):
+            return False
+        with _DIGEST_LOCK:
+            known = _DIGEST_RESULTS.get(_digest_cache_key(path, info, spec["sha256"]))
+        if known is False:
             return False
         with open(path, "rb") as fh:
             return fh.read(4) == b"GGUF"
@@ -247,11 +253,11 @@ def _matches_pinned_digest(path: str, spec: dict, cancel_key: str | None = None)
     if not re.fullmatch(r"[0-9a-f]{64}", expected):
         return False
     before = os.stat(path)
-    if before.st_size != spec["size"]:
-        return False
     key = _digest_cache_key(path, before, expected)
     with _DIGEST_LOCK:
         known = _DIGEST_RESULTS.get(key)
+        if known is None and before.st_size != spec["size"]:
+            known = _DIGEST_RESULTS[key] = False
     if known is not None:
         return known
 
@@ -268,6 +274,22 @@ def _matches_pinned_digest(path: str, spec: dict, cancel_key: str | None = None)
     with _DIGEST_LOCK:
         _DIGEST_RESULTS[key] = matches
     return matches
+
+
+def verify_model_file(path: str) -> bool:
+    """Return whether a model file matches the pin for its file name.
+
+    llama.cpp parses the bytes that it opens. Callers must reject the file when
+    this function returns False. An unreadable file and an unknown name also fail.
+    """
+    name = os.path.basename(path)
+    spec = next((item for item in MODELS.values() if item["filename"] == name), None)
+    if spec is None:
+        return False
+    try:
+        return _matches_pinned_digest(path, spec)
+    except OSError:
+        return False
 
 
 def is_model_file_available(model_key: str) -> bool:
@@ -340,7 +362,8 @@ def verify_model_runs(model_key: str = DEFAULT_MODEL_KEY) -> bool:
     Checks:
     1. File existence and minimum expected size.
     2. GGUF magic bytes (first 4 bytes must be b"GGUF").
-    3. Test inference run with llama_cpp.Llama if installed (1 token generation).
+    3. Pinned size and SHA-256 digest.
+    4. Test inference run with llama_cpp.Llama if installed (1 token generation).
     """
     if model_key not in MODELS:
         return False
@@ -360,11 +383,16 @@ def verify_model_runs(model_key: str = DEFAULT_MODEL_KEY) -> bool:
     except OSError:
         return False
 
+    # A rejected file must not interrupt the resident model.
+    # This check thus comes before the unload below.
+    if not verify_model_file(path):
+        return False
+
     # Check execution via llama_cpp
     try:
         from llama_cpp import Llama
     except ImportError:
-        # If llama_cpp is not installed, header and size checks suffice
+        # Without llama_cpp, the header, size, and digest checks suffice.
         return True
 
     # Import lazily to avoid circular import with inference.
@@ -463,6 +491,9 @@ def model_state(model_key: str | None = None) -> dict:
             else MODELS.get(f"legacy-{key}", MODELS[key])["size"]
         )
         st = {**st, "state": "ready", "bytes_done": size, "bytes_total": size}
+    elif st["state"] == "ready":
+        # The file was removed or rejected after its download.
+        st = {**st, "state": "idle", "bytes_done": 0, "bytes_total": 0}
     if st["state"] == "idle" and not os.path.exists(model_path(key)):
         st = {**st, "bytes_done": 0, "bytes_total": 0}
     return st

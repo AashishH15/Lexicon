@@ -29,7 +29,7 @@ import requests
 
 import gpu_manager
 from ai_prefs import load_prefs, save_prefs
-from model_manager import MODELS, is_model_file_available, model_path
+from model_manager import MODELS, is_model_file_available, model_path, verify_model_file
 
 
 def _query_nvidia_gpu() -> dict:
@@ -1553,14 +1553,24 @@ class BundledBackend(InferenceBackend):
                 "download before using the local backend."
             )
         n_gpu_layers = resolve_n_gpu_layers(self.model_key, device, limit_vram)
-        try:
-            self._llm = Llama(
+
+        def open_verified(use_mmap: bool):
+            # llama.cpp must not parse a file that does not match its pin.
+            if not verify_model_file(target_path):
+                raise InferenceUnavailable(
+                    "The bundled model failed its integrity check. "
+                    "Download the model again."
+                )
+            return Llama(
                 model_path=target_path,
                 n_ctx=self.n_ctx,
                 n_gpu_layers=n_gpu_layers,
-                use_mmap=True,
+                use_mmap=use_mmap,
                 verbose=False,
             )
+
+        try:
+            self._llm = open_verified(use_mmap=True)
         except Exception as load_exc:
             # If the error is an mmap error or a permission error, load the
             # model again with mmap off.
@@ -1574,13 +1584,7 @@ class BundledBackend(InferenceBackend):
             )
             if is_mmap_issue or is_macos_load_fail:
                 try:
-                    self._llm = Llama(
-                        model_path=target_path,
-                        n_ctx=self.n_ctx,
-                        n_gpu_layers=n_gpu_layers,
-                        use_mmap=False,
-                        verbose=False,
-                    )
+                    self._llm = open_verified(use_mmap=False)
                 except Exception as retry_exc:
                     load_exc = retry_exc
                     self._llm = None
