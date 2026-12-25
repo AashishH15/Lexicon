@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ruff
+      - run: pip install --require-hashes -r requirements-ci.txt
       - run: ruff check .
 
   backend-test:
@@ -38,8 +38,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
-      - run: pip install --require-hashes -r requirements.txt
-      - run: pip install pytest httpx
+          cache-dependency-path: backend/requirements*.txt
+      - run: pip install --require-hashes -r requirements.txt -r requirements-ci.txt
       - run: pytest
 
   frontend-lint:
