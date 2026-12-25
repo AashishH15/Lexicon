@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-pdf-preview-ready"
+description = "Enables the native_pdf_preview_ready command without any pre-configured scope."
+commands.allow = ["native_pdf_preview_ready"]
+
+[[permission]]
+identifier = "deny-native-pdf-preview-ready"
+description = "Denies the native_pdf_preview_ready command without any pre-configured scope."
+commands.deny = ["native_pdf_preview_ready"]

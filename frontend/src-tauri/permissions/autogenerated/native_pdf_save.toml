@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-pdf-save"
+description = "Enables the native_pdf_save command without any pre-configured scope."
+commands.allow = ["native_pdf_save"]
+
+[[permission]]
+identifier = "deny-native-pdf-save"
+description = "Denies the native_pdf_save command without any pre-configured scope."
+commands.deny = ["native_pdf_save"]

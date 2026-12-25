@@ -114,6 +114,7 @@ const BACKEND_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 const PROCESS_TERMINATE_WAIT: Duration = Duration::from_secs(3);
 const PROCESS_POLL: Duration = Duration::from_millis(50);
 const AUTOSTART_ARG: &str = "--autostart";
+const MAIN_WINDOW_LABEL: &str = "main";
 const NATIVE_PDF_WINDOW_LABEL: &str = "lexicon-pdf-preview";
 const AUTH_TOKEN_BYTES: usize = 32;
 #[cfg(target_os = "windows")]
@@ -735,6 +736,30 @@ fn restart_backend(app_handle: tauri::AppHandle) -> Result<(), String> {
     ensure_backend(app_handle, Some(true))
 }
 
+fn command_owner(command: &str) -> Option<&'static str> {
+    match command {
+        "ensure_backend"
+        | "restart_backend"
+        | "get_auth_token"
+        | "prepare_for_update"
+        | "updates_managed_by_flatpak"
+        | "fetch_update"
+        | "install_update"
+        | "native_pdf_export" => Some(MAIN_WINDOW_LABEL),
+        "native_pdf_preview_ready"
+        | "native_pdf_save"
+        | "native_pdf_failed"
+        | "native_pdf_cancel" => Some(NATIVE_PDF_WINDOW_LABEL),
+        _ => None,
+    }
+}
+
+// The capability files apply the same policy. This check keeps commands
+// isolated if a capability grants a command to the wrong window.
+fn ipc_command_allowed(command: &str, window_label: &str) -> bool {
+    command_owner(command) == Some(window_label)
+}
+
 fn auth_token_ipc_allowed(window_label: &str) -> bool {
     window_label == "main"
 }
@@ -1250,6 +1275,21 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 fn main() {
     let launched_from_autostart = launched_from_autostart();
+    let command_handler: Box<tauri::ipc::InvokeHandler<tauri::Wry>> =
+        Box::new(tauri::generate_handler![
+            ensure_backend,
+            restart_backend,
+            get_auth_token,
+            prepare_for_update,
+            updates_managed_by_flatpak,
+            fetch_update,
+            install_update,
+            native_pdf_export,
+            native_pdf_preview_ready,
+            native_pdf_save,
+            native_pdf_failed,
+            native_pdf_cancel
+        ]);
 
     tauri::Builder::default()
         // Keep repeated launches from creating duplicate windows. The plugin
@@ -1386,20 +1426,17 @@ fn main() {
 
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            ensure_backend,
-            restart_backend,
-            get_auth_token,
-            prepare_for_update,
-            updates_managed_by_flatpak,
-            fetch_update,
-            install_update,
-            native_pdf_export,
-            native_pdf_preview_ready,
-            native_pdf_save,
-            native_pdf_failed,
-            native_pdf_cancel
-        ])
+        .invoke_handler(move |invoke| {
+            let window = invoke.message.webview_ref().window();
+            if !ipc_command_allowed(invoke.message.command(), window.label()) {
+                invoke
+                    .resolver
+                    .reject("This window must not use this command.");
+                // `true` tells Tauri that this handler sent the response.
+                return true;
+            }
+            command_handler(invoke)
+        })
         .build(tauri::generate_context!())
         .expect("error while building Lexicon")
         .run(|app_handle, event| match event {
@@ -1664,7 +1701,16 @@ mod tests {
             &vec![serde_json::json!(NATIVE_PDF_WINDOW_LABEL)]
         );
         let permissions = permission_ids(&capability);
-        assert_eq!(permissions, vec!["core:default".to_string()]);
+        assert_eq!(
+            permissions,
+            [
+                "core:default",
+                "allow-native-pdf-preview-ready",
+                "allow-native-pdf-save",
+                "allow-native-pdf-failed",
+                "allow-native-pdf-cancel",
+            ]
+        );
         for forbidden in [
             "process:default",
             "updater:default",
@@ -1675,6 +1721,110 @@ mod tests {
                 !permissions.iter().any(|permission| permission == forbidden),
                 "PDF preview capability must not include {forbidden}"
             );
+        }
+    }
+
+    // This table is separate from the production lists so that a change to a
+    // command owner must also change the expected result here.
+    const EXPECTED_COMMAND_OWNERS: [(&str, &str); 12] = [
+        ("ensure_backend", "main"),
+        ("restart_backend", "main"),
+        ("get_auth_token", "main"),
+        ("prepare_for_update", "main"),
+        ("updates_managed_by_flatpak", "main"),
+        ("fetch_update", "main"),
+        ("install_update", "main"),
+        ("native_pdf_export", "main"),
+        ("native_pdf_preview_ready", NATIVE_PDF_WINDOW_LABEL),
+        ("native_pdf_save", NATIVE_PDF_WINDOW_LABEL),
+        ("native_pdf_failed", NATIVE_PDF_WINDOW_LABEL),
+        ("native_pdf_cancel", NATIVE_PDF_WINDOW_LABEL),
+    ];
+
+    fn expected_commands() -> Vec<&'static str> {
+        let mut commands: Vec<_> = EXPECTED_COMMAND_OWNERS
+            .iter()
+            .map(|(command, _)| *command)
+            .collect();
+        commands.sort_unstable();
+        commands
+    }
+
+    // A `#[cfg]` attribute inside the list changes the parsed names. The
+    // comparison then fails, which keeps the list the same on all platforms.
+    fn listed_commands(source: &'static str, list_start: &str) -> Vec<&'static str> {
+        let (_, rest) = source
+            .split_once(list_start)
+            .unwrap_or_else(|| panic!("source must contain {list_start}"));
+        let (list, _) = rest
+            .split_once(']')
+            .expect("the command list must have a closing bracket");
+        let mut commands: Vec<_> = list
+            .split(',')
+            .map(|entry| entry.trim().trim_matches('"'))
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        commands.sort_unstable();
+        commands
+    }
+
+    #[test]
+    fn test_invoke_handler_lists_only_the_expected_commands() {
+        assert_eq!(
+            listed_commands(include_str!("main.rs"), "generate_handler!["),
+            expected_commands()
+        );
+    }
+
+    #[test]
+    fn test_build_manifest_lists_only_the_expected_commands() {
+        assert_eq!(
+            listed_commands(include_str!("../build.rs"), ".commands(&["),
+            expected_commands()
+        );
+    }
+
+    #[test]
+    fn test_compiled_acl_grants_each_command_only_to_its_owner() {
+        let mut context: tauri::Context<tauri::Wry> = tauri::generate_context!(test = true);
+        let authority = context.runtime_authority_mut();
+        let mut mismatches = Vec::new();
+        for (command, owner) in EXPECTED_COMMAND_OWNERS {
+            for label in ["main", NATIVE_PDF_WINDOW_LABEL, "unknown-window"] {
+                let granted = authority
+                    .resolve_access(command, label, label, &tauri::ipc::Origin::Local)
+                    .is_some();
+                if granted != (label == owner) {
+                    mismatches.push(format!("{command} on {label}: granted={granted}"));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "ACL mismatches: {mismatches:#?}");
+    }
+
+    #[test]
+    fn test_runtime_guard_allows_each_command_only_for_its_owner() {
+        let mut mismatches = Vec::new();
+        for (command, owner) in EXPECTED_COMMAND_OWNERS {
+            for label in ["main", NATIVE_PDF_WINDOW_LABEL, "unknown-window", "", "Main"] {
+                let allowed = ipc_command_allowed(command, label);
+                if allowed != (label == owner) {
+                    mismatches.push(format!("{command} on {label:?}: allowed={allowed}"));
+                }
+            }
+        }
+        assert!(mismatches.is_empty(), "guard mismatches: {mismatches:#?}");
+    }
+
+    #[test]
+    fn test_runtime_guard_rejects_unregistered_commands() {
+        for command in ["", "unregistered_command", "Ensure_Backend"] {
+            for label in ["main", NATIVE_PDF_WINDOW_LABEL, "unknown-window"] {
+                assert!(
+                    !ipc_command_allowed(command, label),
+                    "{command:?} must not be allowed on {label:?}"
+                );
+            }
         }
     }
 
