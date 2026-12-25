@@ -146,7 +146,10 @@ test.describe("Website CSP & Hardening", () => {
     const directives = parseDirectives(csp);
 
     expect(directives.get("default-src")).toEqual(["'self'"]);
-    expect(directives.get("script-src")).toEqual(["'self'"]);
+    expect(directives.get("script-src")).toEqual([
+      "'self'",
+      "https://static.cloudflareinsights.com",
+    ]);
     expect(directives.get("style-src")).toEqual([
       "'self'",
       "'unsafe-inline'",
@@ -161,6 +164,7 @@ test.describe("Website CSP & Hardening", () => {
     expect(directives.get("connect-src")).toEqual([
       "'self'",
       "https://api.github.com",
+      "https://cloudflareinsights.com",
     ]);
     expect(directives.get("object-src")).toEqual(["'none'"]);
     expect(directives.get("base-uri")).toEqual(["'self'"]);
