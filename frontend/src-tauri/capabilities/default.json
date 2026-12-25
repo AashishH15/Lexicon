@@ -8,6 +8,14 @@
     "process:default",
     "updater:default",
     "opener:default",
-    "core:webview:allow-set-webview-zoom"
+    "core:webview:allow-set-webview-zoom",
+    "allow-ensure-backend",
+    "allow-restart-backend",
+    "allow-get-auth-token",
+    "allow-prepare-for-update",
+    "allow-updates-managed-by-flatpak",
+    "allow-fetch-update",
+    "allow-install-update",
+    "allow-native-pdf-export"
   ]
 }

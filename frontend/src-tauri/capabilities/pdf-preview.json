@@ -3,5 +3,11 @@
   "identifier": "pdf-preview-capability",
   "description": "Permissions for the native PDF preview window.",
   "windows": ["lexicon-pdf-preview"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-native-pdf-preview-ready",
+    "allow-native-pdf-save",
+    "allow-native-pdf-failed",
+    "allow-native-pdf-cancel"
+  ]
 }
