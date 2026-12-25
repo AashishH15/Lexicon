@@ -17,11 +17,72 @@ import EpubMetadataModal from "./EpubMetadataModal.jsx";
 import DocxExportModal from "./DocxExportModal.jsx";
 import { downloadBlob } from "./download.js";
 
-const turndown = new TurndownService({
-  headingStyle: "atx",
-  codeBlockStyle: "fenced",
-  bulletListMarker: "-",
-});
+export const MAX_MARKDOWN_HTML_CHARS = 5_000_000;
+export const MAX_MARKDOWN_NODES = 50_000;
+export const MAX_MARKDOWN_DEPTH = 64;
+
+function validateMarkdownRoot(root) {
+  const stack = [{ node: root, depth: 0 }];
+  let nodeCount = 0;
+
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop();
+    nodeCount += 1;
+    if (nodeCount > MAX_MARKDOWN_NODES) {
+      throw new Error("This document has too many elements to export as Markdown.");
+    }
+    if (depth > MAX_MARKDOWN_DEPTH) {
+      throw new Error("This document is nested too deeply to export as Markdown.");
+    }
+    for (let child = node.lastChild; child; child = child.previousSibling) {
+      stack.push({
+        node: child,
+        depth: child.nodeType === 1 ? depth + 1 : depth,
+      });
+    }
+  }
+}
+
+export function exportHtmlToMarkdown(html) {
+  const source = String(html ?? "");
+  if (source.length > MAX_MARKDOWN_HTML_CHARS) {
+    throw new Error("This document is too large to export as Markdown.");
+  }
+  const doc = new DOMParser().parseFromString(source, "text/html");
+  validateMarkdownRoot(doc.body);
+
+  const olCounters = new WeakMap();
+  const service = new TurndownService({
+    headingStyle: "atx",
+    codeBlockStyle: "fenced",
+    bulletListMarker: "-",
+  });
+  // Track per-<ol> indices in a WeakMap instead of Turndown's O(n^2) indexOf scan.
+  service.addRule("listItem", {
+    filter: "li",
+    replacement(content, node, options) {
+      let prefix = `${options.bulletListMarker}   `;
+      const parent = node.parentNode;
+      if (parent && parent.nodeName === "OL") {
+        const index = olCounters.get(parent) ?? 0;
+        olCounters.set(parent, index + 1);
+        const startAttr = parent.getAttribute("start");
+        const parsedStart = startAttr !== null ? Number(startAttr) : NaN;
+        const base = Number.isFinite(parsedStart) ? parsedStart : 1;
+        prefix = `${base + index}.  `;
+      }
+      const isParagraph = /\n$/.test(content);
+      const trimmed =
+        content.replace(/^\n+|\n+$/g, "") + (isParagraph ? "\n" : "");
+      const indented = trimmed.replace(
+        /\n/gm,
+        `\n${" ".repeat(prefix.length)}`,
+      );
+      return prefix + indented + (node.nextSibling && !/\n$/.test(indented) ? "\n" : "");
+    },
+  });
+  return service.turndown(doc.body);
+}
 
 // Strips HTML and rejoins into plain paragraphs for the .txt fallback.
 function htmlToPlainText(html) {
@@ -78,8 +139,18 @@ export default function ImportExportMenu({
       const text = htmlToPlainText(editor.getHTML());
       downloadBlob(text, "document.txt", "text/plain");
     } else if (kind === "md") {
-      const md = turndown.turndown(editor.getHTML());
-      downloadBlob(md, "document.md", "text/markdown");
+      try {
+        const md = exportHtmlToMarkdown(editor.getHTML());
+        downloadBlob(md, "document.md", "text/markdown");
+      } catch (err) {
+        onRequestConfirm?.({
+          title: "Export Failed",
+          message: err?.message || "Could not export this document as Markdown.",
+          confirmLabel: "OK",
+          variant: "danger",
+          onConfirm: null,
+        });
+      }
     } else if (kind === "pdf" || kind === "styled-html") {
       setOpen(false);
       setExportMode(kind === "pdf" ? "pdf" : "html");

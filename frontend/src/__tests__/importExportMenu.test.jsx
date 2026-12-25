@@ -3,7 +3,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
-import ImportExportMenu from "../ImportExportMenu.jsx";
+import TurndownService from "turndown";
+import ImportExportMenu, {
+  MAX_MARKDOWN_DEPTH,
+  MAX_MARKDOWN_HTML_CHARS,
+  MAX_MARKDOWN_NODES,
+  exportHtmlToMarkdown,
+} from "../ImportExportMenu.jsx";
 import { downloadBlob } from "../download.js";
 import { printExportHtml } from "../exportThemes.js";
 
@@ -295,5 +301,75 @@ describe("ImportExportMenu — C46.5 structured dropdown", () => {
     });
     expect(printExportHtml.mock.calls[0][0]).not.toContain(payload);
     expect(printExportHtml.mock.calls[0][1]).toEqual({ customCss: payload });
+  });
+});
+
+describe("ImportExportMenu — Markdown export caps and linear list numbering", () => {
+  it("matches default Turndown output for tight, loose, multi-paragraph, start, nested, and mixed lists", () => {
+    const baseline = new TurndownService({
+      headingStyle: "atx",
+      codeBlockStyle: "fenced",
+      bulletListMarker: "-",
+    });
+    const html = [
+      "<ol><li>One</li><li>Two</li><li>Three</li></ol>",
+      '<ol start="5"><li>Five</li><li>Six</li></ol>',
+      "<ol><li><p>First para</p><p>Second para</p></li><li><p>Next item</p></li></ol>",
+      "<ol><li>Outer<ol><li>Inner A</li><li>Inner B</li></ol></li><li>Outer 2</li></ol>",
+      "<ul><li>Bullet<ol><li>Sub 1</li><li>Sub 2</li></ol></li><li>Bullet 2</li></ul>",
+    ].join("");
+    expect(exportHtmlToMarkdown(html)).toBe(baseline.turndown(html));
+  });
+
+  it("numbers a large ordered list linearly and accurately", () => {
+    const count = 5_000;
+    const items = Array.from({ length: count }, (_, i) => `<li>Item ${i + 1}</li>`).join("");
+    const md = exportHtmlToMarkdown(`<ol>${items}</ol>`);
+    expect(md.startsWith("1.  Item 1\n")).toBe(true);
+    expect(md).toContain("2500.  Item 2500");
+    expect(md.endsWith("5000.  Item 5000")).toBe(true);
+  });
+
+  it("rejects HTML exceeding max chars, nodes, or depth with an Export Failed dialog", async () => {
+    expect(MAX_MARKDOWN_HTML_CHARS).toBe(5_000_000);
+    expect(MAX_MARKDOWN_NODES).toBe(50_000);
+    expect(MAX_MARKDOWN_DEPTH).toBe(64);
+
+    const tooLargeHtml = `<p>${"a".repeat(MAX_MARKDOWN_HTML_CHARS + 1)}</p>`;
+    expect(() => exportHtmlToMarkdown(tooLargeHtml)).toThrow(/too large/i);
+
+    const tooManyNodesHtml = Array.from(
+      { length: MAX_MARKDOWN_NODES + 1 },
+      () => "<span></span>",
+    ).join("");
+    expect(() => exportHtmlToMarkdown(tooManyNodesHtml)).toThrow(/too many elements/i);
+
+    const depth = MAX_MARKDOWN_DEPTH + 1;
+    const tooDeepHtml = `${"<div>".repeat(depth)}x${"</div>".repeat(depth)}`;
+    expect(() => exportHtmlToMarkdown(tooDeepHtml)).toThrow(/nested too deeply/i);
+
+    const onRequestConfirm = vi.fn();
+    await renderMenu({
+      editor: {
+        getHTML: () => tooDeepHtml,
+        commands: { setContent: vi.fn() },
+      },
+      onRequestConfirm,
+    });
+    await openMenu();
+    await act(async () => {
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent.trim() === "Export as Markdown")
+        .click();
+    });
+    expect(downloadBlob).not.toHaveBeenCalled();
+    expect(onRequestConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Export Failed",
+        variant: "danger",
+        confirmLabel: "OK",
+        onConfirm: null,
+      }),
+    );
   });
 });
