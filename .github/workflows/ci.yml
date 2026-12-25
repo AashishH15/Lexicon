@@ -144,6 +144,9 @@ jobs:
           cache-dependency-path: |
             frontend/package-lock.json
             e2e/package-lock.json
+      # Playwright runs only *.spec.ts files, so this Node test needs its own step.
+      - name: Test website release URL validation
+        run: node --test e2e/tests/website/release-url.test.mjs
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
