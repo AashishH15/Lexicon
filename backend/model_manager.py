@@ -8,9 +8,7 @@ This module only *fetches and verifies* the model file. Loading it into a
 llama.cpp session is a separate concern and is intentionally not
 done here — the file just lands on disk, ready for the loader to pick up.
 
-Pinned artifacts:
-  - "2b"  -> bartowski/Qwen_Qwen3.5-2B-GGUF  / Qwen_Qwen3.5-2B-Q4_K_M.gguf  (~1.4 GB)
-  - "0.8b"-> bartowski/Qwen_Qwen3.5-0.8B-GGUF / Qwen_Qwen3.5-0.8B-Q8_0.gguf    (~0.84 GB)
+``MODELS`` pins each artifact to one repository commit.
 """
 
 import concurrent.futures
@@ -31,14 +29,18 @@ NUM_DOWNLOAD_WORKERS = 4
 SPACE_MARGIN_BYTES = 200 * 1024 * 1024
 
 # Pinned models. `filename` must exactly match the repo's GGUF file.
-# `size` is the approximate on-disk size used only for the disk-space guard;
-# hf_hub_download still verifies the real file by hash independently.
+# `revision` is a commit, because a branch such as `main` can change its files.
+# `sha256` is the LFS digest that the Hugging Face API gives for that commit.
+# `size` is the exact byte count. The downloader uses it to plan byte ranges.
+# Update `revision`, `sha256`, and `size` together.
 MODELS = {
     "2b": {
         # Standard Tier: Qwen3.5 4B Q4_K_M (~2.8 GB).
         # Delivers a 185% accuracy improvement on Artificial Analysis index (20 vs 7).
         "repo_id": "bartowski/Qwen_Qwen3.5-4B-GGUF",
         "filename": "Qwen_Qwen3.5-4B-Q4_K_M.gguf",
+        "revision": "4168f45a16a1290d65a4ec0fa312ae917a4c15d6",
+        "sha256": "13c16f426047e2de38cd075bdade4a7bcbc8c774384876f677740cda65f8a983",
         "size": 3_013_027_808,
     },
     "0.8b": {
@@ -46,7 +48,9 @@ MODELS = {
         # This model gives better accuracy for instruction following and reasoning.
         "repo_id": "openbmb/MiniCPM5-1B-GGUF",
         "filename": "MiniCPM5-1B-Q8_0.gguf",
-        "size": 1_160_000_000,
+        "revision": "5385560dd3e232bcc3577fd9442c332cad2facbd",
+        "sha256": "0dc7638539067268774c275a14a6ec9c7e01f7eeb2cff606c8590361fa527e4c",
+        "size": 1_153_529_216,
     },
     "quality": {
         # Quality Tier: Qwen 3.8 27B UD-Q4_K_M (~16.5 GB).
@@ -54,19 +58,25 @@ MODELS = {
         # Score: 26 on Artificial Analysis Intelligence Index.
         "repo_id": "unsloth/Qwen3.8-27B-GGUF",
         "filename": "Qwen3.8-27B-UD-Q4_K_M.gguf",
+        "revision": "43f522df59109a037f64f1e29ab1eff5c00e8e1e",
+        "sha256": "322e194ff79741c7baa497c240f677f54b201b0efab44ca8e50f122b39123482",
         "size": 16_464_440_224,
     },
     "legacy-2b": {
         # Previous 2B model kept for backward compatibility.
         "repo_id": "bartowski/Qwen_Qwen3.5-2B-GGUF",
         "filename": "Qwen_Qwen3.5-2B-Q4_K_M.gguf",
-        "size": 1_400_000_000,
+        "revision": "7d26695454df6de5fbcce2e58681e62dae06ce43",
+        "sha256": "57a1085840f497d764a7fc5d346922dbde961efb54cc792ea81d694fd846a1d8",
+        "size": 1_396_198_496,
     },
     "legacy-0.8b": {
         # Previous 0.8B model kept for backward compatibility.
         "repo_id": "bartowski/Qwen_Qwen3.5-0.8B-GGUF",
         "filename": "Qwen_Qwen3.5-0.8B-Q8_0.gguf",
-        "size": 840_000_000,
+        "revision": "f36b1ea49a332ede8fe5f389bbf5b3575ef71f48",
+        "sha256": "7182e2362766bb9569209bbc24cf1a4cdfbb8ab161babdb2080c84fa62c08c2f",
+        "size": 835_325_024,
     },
 }
 DEFAULT_MODEL_KEY = "2b"
@@ -830,7 +840,11 @@ def _stream_download(model_key: str) -> str:
     """Stream the pinned GGUF to disk with 4-worker chunk acceleration."""
     spec = MODELS[model_key]
     dest = primary_model_path(model_key)
-    url = hf_hub_url(repo_id=spec["repo_id"], filename=spec["filename"])
+    url = hf_hub_url(
+        repo_id=spec["repo_id"],
+        filename=spec["filename"],
+        revision=spec["revision"],
+    )
 
     resume_pos = os.path.getsize(dest) if os.path.exists(dest) else 0
     expected_min = int(spec["size"] * 0.95)
