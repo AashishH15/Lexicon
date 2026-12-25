@@ -1,3 +1,6 @@
 # Redirect www subdomain to apex domain for SEMrush 404 audit resolution
+# Apex http://lexicon-writer.pages.dev/* already returns 301 to https:// at the
+# Cloudflare Pages edge (with HSTS preload set in _headers), so no apex redirect rule is added.
+# On pages.dev, www.lexicon-writer.pages.dev is not bound to the project and returns 404 on HTTPS.
 https://www.lexicon-writer.pages.dev/* https://lexicon-writer.pages.dev/:splat 301!
 http://www.lexicon-writer.pages.dev/* https://lexicon-writer.pages.dev/:splat 301!

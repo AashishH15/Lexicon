@@ -9,6 +9,9 @@
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
  const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
+ const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
+ ? window.LexiconReleaseUrl.validateGitHubUrl
+ : function () { return null; };
 
  const primaryDownloadBtn = document.getElementById('primary-download-btn');
  const primaryDownloadText = document.getElementById('primary-download-text');
@@ -187,18 +190,17 @@
 
  const matchedPrimary = matchAsset(latestAssets, env.key);
  if (primaryDownloadBtn) {
- if (matchedPrimary && matchedPrimary.browser_download_url) {
- primaryDownloadBtn.href = matchedPrimary.browser_download_url;
- } else {
- primaryDownloadBtn.href = latestRelease.html_url || FALLBACK_RELEASE_PAGE;
- }
+ const assetUrl = matchedPrimary && validateGitHubUrl(matchedPrimary.browser_download_url, 'asset');
+ const pageUrl = validateGitHubUrl(latestRelease.html_url, 'page');
+ primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
   ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64'].forEach(key => {
   const asset = matchAsset(latestAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
-  if (el && asset && asset.browser_download_url) {
-  el.href = asset.browser_download_url;
+  if (el) {
+  const safeAssetUrl = asset && validateGitHubUrl(asset.browser_download_url, 'asset');
+  el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
   }
   });
 
@@ -217,15 +219,15 @@
   const firefoxExtensionAsset =
   extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
   extensionAssets.find(a => /^lexicon-firefox-.*\.zip$/i.test(a.name));
+  const safeChromeUrl = chromeExtensionAsset && validateGitHubUrl(chromeExtensionAsset.browser_download_url, 'asset');
+  const safeFirefoxUrl = firefoxExtensionAsset && validateGitHubUrl(firefoxExtensionAsset.browser_download_url, 'asset');
   if (chromeExtensionBtn) {
-  chromeExtensionBtn.href = (chromeExtensionAsset && chromeExtensionAsset.browser_download_url)
-  || FALLBACK_EXTENSION_RELEASES_PAGE;
+  chromeExtensionBtn.href = safeChromeUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
   }
   if (firefoxExtensionBtn) {
-  firefoxExtensionBtn.href = (firefoxExtensionAsset && firefoxExtensionAsset.browser_download_url)
-  || FALLBACK_EXTENSION_RELEASES_PAGE;
+  firefoxExtensionBtn.href = safeFirefoxUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
   const firefoxTag = firefoxExtensionBtn.querySelector('.extension-dl-tag');
-  if (firefoxTag && firefoxExtensionAsset) {
+  if (firefoxTag && safeFirefoxUrl && firefoxExtensionAsset) {
   firefoxTag.textContent = /\.xpi$/i.test(firefoxExtensionAsset.name)
   ? '.xpi · temporary add-on'
   : '.zip · temporary add-on';
