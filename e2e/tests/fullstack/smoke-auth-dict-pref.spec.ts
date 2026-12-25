@@ -178,7 +178,7 @@ test.describe("Full-Stack Backend + Frontend Integration", () => {
     );
     await expect(settingsDialog).toBeVisible();
     await settingsDialog
-      .getByRole("button", { name: "About & Feedback" })
+      .getByRole("button", { name: "Browser Extensions" })
       .click();
     const card = settingsDialog.locator(
       '[data-setting-key="browser-extensions"]',

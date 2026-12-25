@@ -31,6 +31,7 @@ import {
   HardDrives,
   ArrowRight,
   Warning,
+  PuzzlePiece,
 } from "@phosphor-icons/react";
 import {
   MAX_HISTORY_ITEMS,
@@ -187,6 +188,7 @@ const TABS = [
   { id: "actions", label: "Custom Actions", icon: Lightning },
   { id: "continue", label: "Continue", icon: ArrowRight },
   { id: "shortcuts", label: "Shortcuts", icon: Keyboard },
+  { id: "browser-extensions", label: "Browser Extensions", icon: PuzzlePiece },
   { id: "about", label: "About & Feedback", icon: Info },
   { id: "hardware", label: "Hardware", icon: HardDrives },
 ];
@@ -380,7 +382,7 @@ const SEARCH_INDEX = [
   },
   {
     label: "Browser Extensions",
-    tab: "about",
+    tab: "browser-extensions",
     settingKey: "browser-extensions",
     keywords: [
       "browser",
@@ -389,6 +391,8 @@ const SEARCH_INDEX = [
       "chrome",
       "firefox",
       "web",
+      "pair",
+      "pairing",
     ],
   },
   {
@@ -912,7 +916,7 @@ export default function Settings({
   const [releasesError, setReleasesError] = useState(false);
 
   useEffect(() => {
-    if (!open || activeTab !== "about") return undefined;
+    if (!open || activeTab !== "browser-extensions") return undefined;
     let cancelled = false;
     const loadPairingStatus = () => {
       setExtensionPairingLoading(true);
@@ -2783,6 +2787,114 @@ export default function Settings({
                 </div>
               )}
 
+              {/* ── Browser Extensions ── */}
+              {activeTab === "browser-extensions" && (
+                <div className="space-y-4">
+                  <h2 className="font-serif text-xl font-bold text-ink">
+                    Browser Extensions
+                  </h2>
+
+                  <div
+                    data-setting-key="browser-extensions"
+                    className={`rounded-lg border border-hairline bg-canvas px-4 py-3.5 ${getHighlightClass("browser-extensions", { includeSpacing: false, includeRounded: false, includeBackground: false })}`}
+                  >
+                    <p className="font-sans text-xs leading-relaxed text-muted">
+                      Use Lexicon in Chrome or Firefox with the browser
+                      extension. The Lexicon window does not need to stay open,
+                      but the app must keep running in the background.
+                      Official store links will be added when v0.11.0 is the
+                      latest stable release.
+                    </p>
+                    <div className="mt-4 border-t border-hairline pt-3.5">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="min-w-0">
+                          <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
+                            Firefox pairing
+                          </p>
+                          <p className="mt-1 font-sans text-xs leading-relaxed text-muted">
+                            Generate a one-time code and enter it in the Firefox
+                            extension popup. The code expires in 5 minutes and
+                            works once. Pairing survives app restarts until you
+                            revoke it.
+                          </p>
+                        </div>
+                        <span
+                          className={
+                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider " +
+                            (extensionPaired
+                              ? "bg-emerald-500/10 text-emerald-700"
+                              : "bg-hairline text-muted")
+                          }
+                        >
+                          {extensionPairingLoading
+                            ? "Checking"
+                            : extensionPaired
+                              ? "Paired"
+                              : "Not paired"}
+                        </span>
+                      </div>
+                      {extensionPairingCode && (
+                        <div className="mt-3 flex items-center justify-between gap-3 rounded border border-hairline bg-white px-3 py-2">
+                          <code
+                            data-testid="extension-pairing-code"
+                            className="font-mono text-base font-semibold tracking-[0.2em] text-ink"
+                          >
+                            {extensionPairingCode}
+                          </code>
+                          <span className="font-sans text-[10px] text-muted">
+                            One-time code
+                          </span>
+                        </div>
+                      )}
+                      {extensionPairingError && (
+                        <p
+                          role="alert"
+                          className="mt-2 font-sans text-[11px] text-red-600"
+                        >
+                          {extensionPairingError}
+                        </p>
+                      )}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCreateExtensionPairingCode}
+                          disabled={extensionPairingBusy}
+                          className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40 disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {extensionPairingBusy
+                            ? "Working…"
+                            : extensionPairingCode
+                              ? "Generate new code"
+                              : "Generate pairing code"}
+                        </button>
+                        {extensionPaired && (
+                          <button
+                            type="button"
+                            onClick={handleRevokeExtensionPairing}
+                            disabled={extensionPairingBusy}
+                            className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-60"
+                          >
+                            Revoke pairing
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openExternalUrl(
+                          "https://github.com/AashishH15/Lexicon/releases",
+                        )
+                      }
+                      className="mt-3 flex w-full items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
+                    >
+                      View extension releases
+                      <ArrowSquareOut size={14} className="text-muted" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* ── About & Feedback ── */}
               {activeTab === "about" && (
                 <div
@@ -2961,108 +3073,6 @@ export default function Settings({
                         </div>
                       )}
                     </div>
-                  </div>
-
-                  <div
-                    data-setting-key="browser-extensions"
-                    className={`rounded-lg border border-hairline bg-canvas px-4 py-3.5 ${getHighlightClass("browser-extensions", { includeSpacing: false, includeRounded: false, includeBackground: false })}`}
-                  >
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
-                      Browser extensions
-                    </p>
-                    <p className="mt-1 font-sans text-xs leading-relaxed text-muted">
-                      Use Lexicon in Chrome or Firefox with the browser
-                      extension. The Lexicon window does not need to stay open,
-                      but the app must keep running in the background.
-                      Official store links will be added when v0.11.0 is the
-                      latest stable release.
-                    </p>
-                    <div className="mt-4 border-t border-hairline pt-3.5">
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="min-w-0">
-                          <p className="font-mono text-[10px] uppercase tracking-widest text-muted">
-                            Firefox pairing
-                          </p>
-                          <p className="mt-1 font-sans text-xs leading-relaxed text-muted">
-                            Generate a one-time code and enter it in the Firefox
-                            extension popup. The code expires in 5 minutes and
-                            works once. Pairing survives app restarts until you
-                            revoke it.
-                          </p>
-                        </div>
-                        <span
-                          className={
-                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider " +
-                            (extensionPaired
-                              ? "bg-emerald-500/10 text-emerald-700"
-                              : "bg-hairline text-muted")
-                          }
-                        >
-                          {extensionPairingLoading
-                            ? "Checking"
-                            : extensionPaired
-                              ? "Paired"
-                              : "Not paired"}
-                        </span>
-                      </div>
-                      {extensionPairingCode && (
-                        <div className="mt-3 flex items-center justify-between gap-3 rounded border border-hairline bg-white px-3 py-2">
-                          <code
-                            data-testid="extension-pairing-code"
-                            className="font-mono text-base font-semibold tracking-[0.2em] text-ink"
-                          >
-                            {extensionPairingCode}
-                          </code>
-                          <span className="font-sans text-[10px] text-muted">
-                            One-time code
-                          </span>
-                        </div>
-                      )}
-                      {extensionPairingError && (
-                        <p
-                          role="alert"
-                          className="mt-2 font-sans text-[11px] text-red-600"
-                        >
-                          {extensionPairingError}
-                        </p>
-                      )}
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={handleCreateExtensionPairingCode}
-                          disabled={extensionPairingBusy}
-                          className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40 disabled:cursor-wait disabled:opacity-60"
-                        >
-                          {extensionPairingBusy
-                            ? "Working…"
-                            : extensionPairingCode
-                              ? "Generate new code"
-                              : "Generate pairing code"}
-                        </button>
-                        {extensionPaired && (
-                          <button
-                            type="button"
-                            onClick={handleRevokeExtensionPairing}
-                            disabled={extensionPairingBusy}
-                            className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2 font-sans text-xs font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-wait disabled:opacity-60"
-                          >
-                            Revoke pairing
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openExternalUrl(
-                          "https://github.com/AashishH15/Lexicon/releases",
-                        )
-                      }
-                      className="mt-3 flex w-full items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
-                    >
-                      View extension releases
-                      <ArrowSquareOut size={14} className="text-muted" />
-                    </button>
                   </div>
 
                   <div className="rounded-lg border border-hairline bg-canvas px-4 py-3.5">
