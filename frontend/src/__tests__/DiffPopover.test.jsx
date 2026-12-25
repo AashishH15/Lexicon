@@ -56,6 +56,51 @@ describe("DiffPopover panes", () => {
     });
     container.remove();
   });
+
+  it("shows a fallback notice and plain panes when input exceeds the diff cap", async () => {
+    const sourceText = Array.from({ length: 650 }, (_, i) => `old${i}`).join(" ");
+    const resultText = "Short rewritten output.";
+    const { container, root, handlers } = await renderPopover({
+      sourceText,
+      resultText,
+    });
+    const notice = container.querySelector("[data-testid='diff-fallback-notice']");
+    expect(notice).not.toBe(null);
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(notice.textContent).toContain("too large");
+    expect(container.querySelector(".lex-diff-removed")).toBe(null);
+    expect(container.querySelector(".lex-diff-added")).toBe(null);
+    expect(container.textContent).toContain("old0");
+    expect(container.textContent).toContain("old649");
+    expect(container.textContent).toContain("Short rewritten output.");
+
+    const apply = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent.trim() === "Apply",
+    );
+    await act(async () => {
+      apply.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(handlers.onApply).toHaveBeenCalledTimes(1);
+
+    const dismiss = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent.trim() === "Dismiss",
+    );
+    await act(async () => {
+      dismiss.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(handlers.onDismiss).toHaveBeenCalledTimes(1);
+
+    const close = container.querySelector("button[aria-label='Close diff view']");
+    await act(async () => {
+      close.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    expect(handlers.onClose).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
 });
 
 describe("DiffPopover actions", () => {

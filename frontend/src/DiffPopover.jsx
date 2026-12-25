@@ -1,6 +1,19 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { X } from "@phosphor-icons/react";
-import { alignWords } from "./wordDiff.js";
+import { alignWordsWithStatus } from "./wordDiff.js";
+
+function PlainPane({ label, text }) {
+  return (
+    <div className="min-w-0">
+      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted">
+        {label}
+      </p>
+      <div className="mt-2 whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink">
+        {text}
+      </div>
+    </div>
+  );
+}
 
 function DiffPane({ label, parts, show, markClass }) {
   return (
@@ -34,7 +47,10 @@ export default function DiffPopover({
   onClose,
 }) {
   const panelRef = useRef(null);
-  const parts = alignWords(sourceText, resultText);
+  const { parts, fallback } = useMemo(
+    () => alignWordsWithStatus(sourceText, resultText),
+    [sourceText, resultText],
+  );
   const hasSource = Boolean(sourceText && sourceText.trim());
 
   useEffect(() => {
@@ -82,22 +98,39 @@ export default function DiffPopover({
         </div>
         <div className="lex-scroll max-h-[60vh] overflow-y-auto px-5 py-4">
           {hasSource ? (
-            <div className="lex-diff-cols">
-              <DiffPane
-                label="Original"
-                parts={parts}
-                show={(kind) => kind !== "added"}
-                markClass="lex-diff-removed"
-              />
-              <DiffPane
-                label="Suggestion"
-                parts={parts}
-                show={(kind) => kind !== "removed"}
-                markClass="lex-diff-added"
-              />
-            </div>
+            fallback ? (
+              <>
+                <p
+                  role="status"
+                  data-testid="diff-fallback-notice"
+                  className="mb-3 rounded border border-hairline bg-canvas px-3 py-2 font-sans text-xs text-muted"
+                >
+                  This selection is too large for word-by-word diffing. Showing
+                  the full original and suggestion text instead.
+                </p>
+                <div className="lex-diff-cols">
+                  <PlainPane label="Original" text={sourceText} />
+                  <PlainPane label="Suggestion" text={resultText} />
+                </div>
+              </>
+            ) : (
+              <div className="lex-diff-cols">
+                <DiffPane
+                  label="Original"
+                  parts={parts}
+                  show={(kind) => kind !== "added"}
+                  markClass="lex-diff-removed"
+                />
+                <DiffPane
+                  label="Suggestion"
+                  parts={parts}
+                  show={(kind) => kind !== "removed"}
+                  markClass="lex-diff-added"
+                />
+              </div>
+            )
           ) : (
-            <div className="font-sans text-sm leading-relaxed text-ink">
+            <div className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-ink">
               {resultText}
             </div>
           )}
