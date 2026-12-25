@@ -60,24 +60,27 @@ if (browser.runtime.onStartup?.addListener) {
 
 // Track the frame that owns the focused editor.
 const activeFrameByTab = new Map();
-const frameIdsByTab = new Map();
+// Map each tab to its frame IDs and the site of each frame.
+// An empty site is a frame with no host name. An undefined site is unknown.
+const frameSitesByTab = new Map();
 
-function rememberFrame(tabId, frameId, active = false) {
+function rememberFrame(tabId, frameId, site) {
   if (!Number.isInteger(tabId) || !Number.isInteger(frameId)) return;
-  let frameIds = frameIdsByTab.get(tabId);
-  if (!frameIds) {
-    frameIds = new Set();
-    frameIdsByTab.set(tabId, frameIds);
+  let frameSites = frameSitesByTab.get(tabId);
+  if (!frameSites) {
+    frameSites = new Map();
+    frameSitesByTab.set(tabId, frameSites);
   }
-  frameIds.add(frameId);
-  if (active) activeFrameByTab.set(tabId, frameId);
+  if (site !== undefined || !frameSites.has(frameId)) {
+    frameSites.set(frameId, site);
+  }
 }
 
 function forgetFrame(tabId, frameId) {
-  const frameIds = frameIdsByTab.get(tabId);
-  if (!frameIds) return;
-  frameIds.delete(frameId);
-  if (frameIds.size === 0) frameIdsByTab.delete(tabId);
+  const frameSites = frameSitesByTab.get(tabId);
+  if (!frameSites) return;
+  frameSites.delete(frameId);
+  if (frameSites.size === 0) frameSitesByTab.delete(tabId);
   if (activeFrameByTab.get(tabId) === frameId) {
     activeFrameByTab.delete(tabId);
   }
@@ -111,8 +114,49 @@ function settingsForSite(settings, site) {
   };
 }
 
+// An about:blank frame has no host name, but it can inherit an origin.
+// The browser reports an opaque origin as the string "null".
+function senderFrameSite(sender) {
+  const origin = sender?.origin === "null" ? "" : sender?.origin;
+  return normalizeSite(sender?.url) || normalizeSite(origin);
+}
+
 function senderSite(sender) {
-  return normalizeSite(sender?.url) || normalizeSite(sender?.tab?.url);
+  return senderFrameSite(sender) || normalizeSite(sender?.tab?.url);
+}
+
+// Returns an empty string when the site of the frame is unknown.
+function siteForFrame(tab, frameId) {
+  const frameSites = frameSitesByTab.get(tab.id);
+  // The browser can restore a page from history without a new message.
+  // The recorded top site is then old, so the tab URL has priority.
+  const topSite = normalizeSite(tab.url) || frameSites?.get(0) || "";
+  if (frameId === 0) return topSite;
+  const site = frameSites?.get(frameId);
+  return site === "" ? topSite : site || "";
+}
+
+const EXTENSION_PAGE_MESSAGES = new Set([
+  "lexicon:content-command",
+  "lexicon:get-ai-status",
+  "lexicon:remove-from-dictionary",
+  "lexicon:set-deep-auto-run",
+  "lexicon:set-paused",
+  "lexicon:set-site-disabled",
+  "lexicon:sync-dictionary",
+]);
+
+// The browser sets every sender field, so a web page cannot forge them.
+// The URL decides, because an extension page can also open in a tab.
+function isExtensionPageSender(sender) {
+  if (
+    sender?.id &&
+    browser.runtime?.id &&
+    sender.id !== browser.runtime.id
+  ) {
+    return false;
+  }
+  return String(sender?.url || "").startsWith(browser.runtime.getURL(""));
 }
 
 async function getSettingsForSite(site) {
@@ -136,21 +180,24 @@ async function saveSettings(settings, tabId) {
     tabs
       .filter((tab) => Number.isInteger(tab.id))
       .map(async (tab) => {
-        const site = normalizeSite(tab.url);
-        const messageSettings = site
-          ? {
-              ...normalized,
-              siteDisabled: isSiteDisabled(normalized, site),
-            }
-          : normalized;
-        const frameIds = new Set([0, ...(frameIdsByTab.get(tab.id) || [])]);
+        const frameIds = new Set([
+          0,
+          ...(frameSitesByTab.get(tab.id)?.keys() || []),
+        ]);
         await Promise.all(
-          [...frameIds].map((frameId) =>
-            sendToFrame(tab.id, frameId, {
+          [...frameIds].map((frameId) => {
+            const site = siteForFrame(tab, frameId);
+            // Without siteDisabled, the content script uses its own host name.
+            return sendToFrame(tab.id, frameId, {
               type: "lexicon:settings-changed",
-              settings: messageSettings,
-            }),
-          ),
+              settings: site
+                ? {
+                    ...normalized,
+                    siteDisabled: isSiteDisabled(normalized, site),
+                  }
+                : normalized,
+            });
+          }),
         );
       }),
   );
@@ -360,7 +407,7 @@ async function sendToActiveFrame(tabId, message) {
 }
 
 async function listFieldsInFrames(tabId) {
-  const frameIds = new Set([0, ...(frameIdsByTab.get(tabId) || [])]);
+  const frameIds = new Set([0, ...(frameSitesByTab.get(tabId)?.keys() || [])]);
   const results = await Promise.all(
     [...frameIds].map(async (frameId) => ({
       frameId,
@@ -480,7 +527,7 @@ function engineTierLabel(status) {
 if (browser.tabs.onRemoved) {
   browser.tabs.onRemoved.addListener((tabId) => {
     activeFrameByTab.delete(tabId);
-    frameIdsByTab.delete(tabId);
+    frameSitesByTab.delete(tabId);
   });
 }
 
@@ -491,19 +538,21 @@ async function proofreadTab(tabId) {
   } catch {
     return;
   }
-  const settings = settingsForSite(
-    await synchronizeDictionary({ force: true }),
-    tab?.url,
-  );
-  if (settings.paused || settings.siteDisabled) return;
+  const settings = await synchronizeDictionary({ force: true });
+  if (settings.paused) return;
 
+  // Read the top frame only when the active frame has no text to check.
+  // A disabled site stops the command, so it never reads a different frame.
   let response;
-  try {
-    response = await sendToActiveFrame(tabId, {
-      type: "lexicon:get-text",
-    });
-  } catch {
-    return;
+  let sourceFrameId;
+  for (const frameId of new Set([activeFrameByTab.get(tabId) ?? 0, 0])) {
+    if (isSiteDisabled(settings, siteForFrame(tab, frameId))) return;
+    response = await sendToFrame(tabId, frameId, { type: "lexicon:get-text" });
+    if (response?.error === "site-disabled") return;
+    if (response?.ok) {
+      sourceFrameId = frameId;
+      break;
+    }
   }
   if (!response?.ok) return;
 
@@ -515,7 +564,7 @@ async function proofreadTab(tabId) {
     await extensionLanguage(),
     settings.userDictionary,
   );
-  await sendToActiveFrame(tabId, {
+  await sendToFrame(tabId, sourceFrameId, {
     type: "lexicon:highlight",
     matches,
   });
@@ -554,8 +603,18 @@ function updateSettingsQueued(msg, sender, buildNextSettings, siteOverride) {
 }
 
 browser.runtime.onMessage.addListener((msg, sender) => {
+  const fromExtensionPage = isExtensionPageSender(sender);
+  if (EXTENSION_PAGE_MESSAGES.has(msg?.type) && !fromExtensionPage) {
+    return Promise.resolve({ ok: false, error: "forbidden" });
+  }
+  // Every message updates the record. This restores it after the service
+  // worker restarts, and replaces the site when a frame navigates.
+  if (!fromExtensionPage) {
+    rememberFrame(sender?.tab?.id, sender?.frameId, senderFrameSite(sender));
+  }
+
   if (msg?.type === "lexicon:pair") {
-    if (sender?.tab) {
+    if (sender?.tab || !fromExtensionPage) {
       return Promise.resolve({ ok: false, error: "forbidden" });
     }
     return (async () => {
@@ -579,7 +638,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:get-pairing-status") {
-    if (sender?.tab) {
+    if (sender?.tab || !fromExtensionPage) {
       return Promise.resolve({ ok: false, error: "forbidden" });
     }
     return hasPairedExtensionToken()
@@ -623,21 +682,19 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:get-settings") {
-    rememberFrame(sender?.tab?.id, sender?.frameId);
+    const requestedSite = fromExtensionPage ? msg.site : "";
     return synchronizeDictionary().then((settings) =>
-      settingsForSite(settings, msg.site || senderSite(sender)),
+      settingsForSite(settings, requestedSite || senderSite(sender)),
     );
   }
 
   if (msg?.type === "lexicon:frame-ready") {
-    rememberFrame(sender?.tab?.id, sender?.frameId);
     return { ok: true };
   }
 
   if (msg?.type === "lexicon:frame-fields") {
     const tabId = sender?.tab?.id;
     const frameId = sender?.frameId;
-    rememberFrame(tabId, frameId);
     if (msg.hasFields && Number.isInteger(tabId) && Number.isInteger(frameId)) {
       activeFrameByTab.set(tabId, frameId);
     } else if (
@@ -682,7 +739,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (msg?.type === "lexicon:active-field") {
     const tabId = sender?.tab?.id;
     if (Number.isInteger(tabId) && Number.isInteger(sender.frameId)) {
-      rememberFrame(tabId, sender.frameId, true);
+      activeFrameByTab.set(tabId, sender.frameId);
     }
     return { ok: true };
   }
@@ -711,7 +768,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:transform-text") {
     return (async () => {
-      rememberFrame(sender?.tab?.id, sender?.frameId);
       const settings = await getSettingsForSite(senderSite(sender));
       if (settings.siteDisabled) {
         return { ok: false, error: "site-disabled" };
@@ -787,7 +843,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:deep-proofread") {
     return (async () => {
-      rememberFrame(sender?.tab?.id, sender?.frameId);
       const settings = settingsForSite(
         await synchronizeDictionary(),
         senderSite(sender),
@@ -860,7 +915,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type !== "lexicon:check-text") return undefined;
   return (async () => {
-    rememberFrame(sender?.tab?.id, sender?.frameId);
     const settings = settingsForSite(
       await synchronizeDictionary(),
       senderSite(sender),
