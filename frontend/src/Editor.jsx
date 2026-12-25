@@ -28,6 +28,7 @@ import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { EDITOR_WIDTHS } from "./editorWidths.js";
 import { setReadingMode, applyReadingMode } from "./readingMode.js";
+import { MAX_LATEX_LENGTH, SAFE_KATEX_OPTIONS } from "./mathematicsWithInputRules.js";
 
 // Quick-format actions shown in the selection bubble menu. Each mirrors the
 // toggle commands so a second click removes the format from the selection.
@@ -358,6 +359,9 @@ export default function Editor({
       return;
     }
     const trimmed = latex.trim();
+    if (trimmed.length > MAX_LATEX_LENGTH) {
+      return;
+    }
     const { kind, pos, isNew } = mathEdit;
     const type = kind === "block" ? "blockMath" : "inlineMath";
     if (!trimmed) {
@@ -888,19 +892,20 @@ const MathPopover = forwardRef(function MathPopover({ data, onApply, onClose, on
     };
   }, []);
 
+  const isTooLong = value.trim().length > MAX_LATEX_LENGTH;
+
   useEffect(() => {
     if (!previewRef.current) {
       return;
     }
     const latex = value.trim();
-    if (!latex) {
-      previewRef.current.innerHTML = "";
+    if (!latex || latex.length > MAX_LATEX_LENGTH) {
+      previewRef.current.replaceChildren();
       return;
     }
     try {
       katex.render(latex, previewRef.current, {
-        throwOnError: false,
-        errorColor: "#9f2f2d",
+        ...SAFE_KATEX_OPTIONS,
         displayMode: data.kind === "block",
       });
     } catch {
@@ -932,6 +937,11 @@ const MathPopover = forwardRef(function MathPopover({ data, onApply, onClose, on
         aria-label="Math expression (LaTeX)"
         className="mb-2 w-full rounded border border-hairline bg-canvas px-2 py-1.5 font-mono text-xs text-ink outline-none focus:border-muted"
       />
+      {isTooLong && (
+        <p role="alert" className="mb-2 font-sans text-[11px] text-pale-red-text">
+          Formula is too long (max {MAX_LATEX_LENGTH.toLocaleString("en-US")} characters).
+        </p>
+      )}
       <div className="min-h-8 overflow-x-auto rounded border border-hairline bg-canvas px-3 py-2">
         <div ref={previewRef} className="flex justify-center text-ink" />
       </div>
@@ -958,8 +968,9 @@ const MathPopover = forwardRef(function MathPopover({ data, onApply, onClose, on
           type="button"
           title="Save equation"
           aria-label="Save equation"
+          disabled={isTooLong}
           onClick={() => onApply(value)}
-          className="flex h-8 items-center rounded bg-ink px-3 font-sans text-xs font-medium text-white transition-colors hover:opacity-90"
+          className="flex h-8 items-center rounded bg-ink px-3 font-sans text-xs font-medium text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
         >
           Save
         </button>

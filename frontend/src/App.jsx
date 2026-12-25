@@ -26,7 +26,11 @@ import Placeholder from "@tiptap/extension-placeholder";
 import Typography from "@tiptap/extension-typography";
 import DragHandle from "@tiptap/extension-drag-handle";
 import { TableKit } from "@tiptap/extension-table";
-import { InlineMathWithDollar, BlockMath } from "./mathematicsWithInputRules";
+import {
+  InlineMathWithDollar,
+  BlockMath,
+  SAFE_KATEX_OPTIONS,
+} from "./mathematicsWithInputRules";
 import SlashCommand from "./slashCommand.js";
 import { createLowlight } from "lowlight";
 import { detectTone } from "./toneScore.js";
@@ -1312,11 +1316,11 @@ export default function App() {
       // on top of the default $$...$$ rule. Block math nodes are inserted via
       // toolbar or slash command to avoid input-rule chaining issues.
       InlineMathWithDollar.configure({
-        katexOptions: { throwOnError: false, errorColor: "#9f2f2d" },
+        katexOptions: SAFE_KATEX_OPTIONS,
         onClick: (node, pos) => requestMathEdit("inline", node, pos),
       }),
       BlockMath.configure({
-        katexOptions: { throwOnError: false, errorColor: "#9f2f2d" },
+        katexOptions: SAFE_KATEX_OPTIONS,
         onClick: (node, pos) => requestMathEdit("block", node, pos),
       }),
       Image.configure({
