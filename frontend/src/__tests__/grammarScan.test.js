@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { GrammarCache } from "../grammarCache.js";
 import {
+  DEFAULT_MAX_CORE_CHARS,
+  DEFAULT_MAX_TOTAL_CHARS,
+  DEFAULT_MAX_WINDOWS,
   buildGrammarWindows,
   createLatestWinsCoordinator,
   filterWindowMatches,
   scanGrammarWindows,
+  splitGrammarCores,
 } from "../grammarScan.js";
 
 function matchAt(offset, length, id = "TEST_RULE") {
@@ -294,5 +298,115 @@ describe("createLatestWinsCoordinator", () => {
     coordinator.invalidate();
     expect(second.signal.aborted).toBe(true);
     expect(second.isCurrent()).toBe(false);
+  });
+});
+
+describe("grammar scan defensive caps", () => {
+  it("exports expected default scan limits", () => {
+    expect(DEFAULT_MAX_TOTAL_CHARS).toBe(200_000);
+    expect(DEFAULT_MAX_CORE_CHARS).toBe(4_000);
+    expect(DEFAULT_MAX_WINDOWS).toBe(200);
+  });
+
+  it("splits an oversized single-line paragraph cleanly at sentence boundaries", () => {
+    const sentence = "This sentence has several words for testing boundaries. ";
+    const text = sentence.repeat(120);
+    const cores = splitGrammarCores(text, { maxCoreChars: 500 });
+
+    expect(cores.length).toBeGreaterThan(1);
+    for (const core of cores) {
+      expect(core.text.length).toBeLessThanOrEqual(500);
+      expect(text.slice(core.start, core.end)).toBe(core.text);
+    }
+    expect(cores[0].start).toBe(0);
+    expect(cores[cores.length - 1].end).toBe(text.length);
+    for (let i = 1; i < cores.length; i += 1) {
+      expect(cores[i].start).toBe(cores[i - 1].end);
+      expect(cores[i].index).toBe(i);
+    }
+    expect(cores[0].text.endsWith(". ")).toBe(true);
+  });
+
+  it("does not split UTF-16 surrogate pairs on hard splits or totalChars truncation", () => {
+    const unbroken = "a".repeat(9) + "😀" + "b".repeat(10);
+    const cores = splitGrammarCores(unbroken, { maxCoreChars: 10 });
+    expect(cores[0].text).toBe("a".repeat(9));
+    expect(cores[1].text.startsWith("😀")).toBe(true);
+
+    const truncatedCores = splitGrammarCores(unbroken, {
+      maxCoreChars: 100,
+      maxTotalChars: 10,
+    });
+    expect(truncatedCores).toHaveLength(1);
+    expect(truncatedCores[0].text).toBe("a".repeat(9));
+    expect(truncatedCores[0].end).toBe(9);
+  });
+
+  it("caps returned windows at maxWindows and splits long cores inside buildGrammarWindows", () => {
+    const text = Array.from({ length: 300 }, (_, i) => `Line ${i} text.`).join("\n");
+    const windows = buildGrammarWindows(text, { maxWindows: 20 });
+    expect(windows).toHaveLength(20);
+    expect(windows[0].coreIndex).toBe(0);
+    expect(windows[19].coreIndex).toBe(19);
+
+    const longLine = "word ".repeat(2_000);
+    const splitWindows = buildGrammarWindows(longLine, {
+      maxCoreChars: 4_000,
+      maxContextChars: 200,
+    });
+    expect(splitWindows.length).toBeGreaterThanOrEqual(2);
+    for (const win of splitWindows) {
+      expect(win.coreLength).toBeLessThanOrEqual(4_000);
+    }
+  });
+
+  it("reports truncation metadata in scanGrammarWindows and rebases matches across split cores", async () => {
+    const cleanResult = await scanGrammarWindows({
+      text: "Short paragraph.",
+      cache: new GrammarCache(),
+      checkGrammar: async () => [],
+    });
+    expect(cleanResult.stats.truncated).toBe(false);
+    expect(cleanResult.stats.truncationReason).toBe(null);
+    expect(cleanResult.stats.totalChars).toBe("Short paragraph.".length);
+    expect(cleanResult.stats.scannedChars).toBe("Short paragraph.".length);
+
+    const firstPart = "First part of a long line. ".repeat(10);
+    const secondPart = "Target typo word here. ".repeat(10);
+    const longSingleLine = firstPart + secondPart;
+    const typoGlobalOffset = longSingleLine.indexOf("typo");
+    const splitResult = await scanGrammarWindows({
+      text: longSingleLine,
+      cache: new GrammarCache(),
+      maxCoreChars: 250,
+      checkGrammar: async (requestText) => {
+        const idx = requestText.indexOf("typo");
+        return idx < 0 ? [] : [matchAt(idx, 4, "SPLIT_MATCH")];
+      },
+    });
+    expect(splitResult.stats.windowCount).toBeGreaterThan(1);
+    expect(splitResult.matches.some((m) => m.offset === typoGlobalOffset)).toBe(true);
+
+    const manyLines = Array.from({ length: 15 }, (_, i) => `Sentence ${i}.`).join("\n");
+    const winCapped = await scanGrammarWindows({
+      text: manyLines,
+      cache: new GrammarCache(),
+      maxWindows: 5,
+      checkGrammar: async () => [],
+    });
+    expect(winCapped.windows).toHaveLength(5);
+    expect(winCapped.stats.truncated).toBe(true);
+    expect(winCapped.stats.truncationReason).toBe("maxWindows");
+    expect(winCapped.stats.scannedChars).toBeLessThan(manyLines.length);
+
+    const charCapped = await scanGrammarWindows({
+      text: "hello world\n".repeat(30),
+      cache: new GrammarCache(),
+      maxTotalChars: 50,
+      checkGrammar: async () => [],
+    });
+    expect(charCapped.stats.truncated).toBe(true);
+    expect(charCapped.stats.truncationReason).toBe("totalChars");
+    expect(charCapped.stats.scannedChars).toBeLessThanOrEqual(50);
   });
 });
