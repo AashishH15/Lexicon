@@ -12,6 +12,8 @@ jobs:
   desktop:
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
@@ -30,6 +32,8 @@ jobs:
             cmake_args: "-DCMAKE_GENERATOR_PLATFORM=Win32 -DGGML_NATIVE=OFF"
             include_llama: "false"
             jre_url: https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.17%2B10/OpenJDK17U-jre_x86-32_windows_hotspot_17.0.17_10.zip
+            jre_sha256: 89ece1b874eea3107aee11e0bd3370e3b40e45838786540dfd9f73e03ed3787b
+            jre_dir: jdk-17.0.17+10-jre
             jre_archive: jre.zip
             bundle: nsis
             extension: exe
@@ -43,6 +47,8 @@ jobs:
             cmake_args: "-DCMAKE_GENERATOR_PLATFORM=x64 -DGGML_NATIVE=OFF"
             include_llama: "true"
             jre_url: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jre_x64_windows_hotspot_21.0.5_11.zip
+            jre_sha256: 1749b36cfac273cee11802bf3e90caada5062de6a3fef1a3814c0568b25fd654
+            jre_dir: jdk-21.0.5+11-jre
             jre_archive: jre.zip
             bundle: nsis
             extension: exe
@@ -60,6 +66,8 @@ jobs:
             cmake_args: "-DCMAKE_GENERATOR_PLATFORM=ARM64 -DGGML_NATIVE=OFF"
             include_llama: "false"
             jre_url: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jre_aarch64_windows_hotspot_21.0.5_11.zip
+            jre_sha256: 2f689ae673479c87f07daf6b7729de022a5fc415d3304ed4d25031eac0b9ce42
+            jre_dir: jdk-21.0.5+11-jre
             jre_archive: jre.zip
             bundle: nsis
             extension: exe
@@ -73,6 +81,8 @@ jobs:
             cmake_args: "-DGGML_NATIVE=OFF -DCMAKE_OSX_ARCHITECTURES=x86_64"
             include_llama: "true"
             jre_url: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jre_x64_mac_hotspot_21.0.5_11.tar.gz
+            jre_sha256: 0e0dcb571f7bf7786c111fe066932066d9eab080c9f86d8178da3e564324ee81
+            jre_dir: jdk-21.0.5+11-jre
             jre_archive: jre.tar.gz
             bundle: app,dmg
             extension: dmg
@@ -86,6 +96,8 @@ jobs:
             cmake_args: "-DGGML_NATIVE=OFF -DCMAKE_OSX_ARCHITECTURES=arm64"
             include_llama: "true"
             jre_url: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.5_11.tar.gz
+            jre_sha256: 12249a1c5386957c93fc372260c483ae921b1ec6248a5136725eabd0abc07f93
+            jre_dir: jdk-21.0.5+11-jre
             jre_archive: jre.tar.gz
             bundle: app,dmg
             extension: dmg
@@ -99,25 +111,26 @@ jobs:
             cmake_args: "-DGGML_NATIVE=OFF"
             include_llama: "true"
             jre_url: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jre_x64_linux_hotspot_21.0.5_11.tar.gz
+            jre_sha256: 553dda64b3b1c3c16f8afe402377ffebe64fb4a1721a46ed426a91fd18185e62
+            jre_dir: jdk-21.0.5+11-jre
             jre_archive: jre.tar.gz
             bundle: deb
             extension: deb
             artifact_name: lexicon-linux-x64
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
           architecture: ${{ matrix.python_arch }}
-          cache: "pip"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Install Windows build tooling
         if: matrix.platform == 'windows'
@@ -144,6 +157,7 @@ jobs:
         env:
           CMAKE_ARGS: ${{ matrix.cmake_args }}
           LEXICON_INCLUDE_LLAMA: ${{ matrix.include_llama }}
+          PLATFORM: ${{ matrix.platform }}
         run: |
           python -m pip install -r requirements.txt pyinstaller huggingface-hub==0.29.3
           if [[ "${LEXICON_INCLUDE_LLAMA}" == "true" ]]; then
@@ -152,7 +166,7 @@ jobs:
           pyinstaller lexicon.spec --noconfirm --clean
           rm -rf ../frontend/src-tauri/lexicon-backend
           cp -r dist/lexicon-backend ../frontend/src-tauri/lexicon-backend
-          if [[ "${{ matrix.platform }}" != "windows" ]]; then
+          if [[ "$PLATFORM" != "windows" ]]; then
             chmod +x ../frontend/src-tauri/lexicon-backend/lexicon-backend
           fi
 
@@ -170,50 +184,175 @@ jobs:
             --force
           test -s ../frontend/src-tauri/lexicon-backend/lt/LanguageTool-6.8/languagetool-server.jar
 
-      - name: Bundle Windows JRE
-        if: matrix.platform == 'windows'
+      - name: Bundle JRE
         working-directory: backend
-        run: |
-          curl -L --fail --retry 5 --retry-all-errors --retry-delay 3 -o "${{ matrix.jre_archive }}" "${{ matrix.jre_url }}"
-          python - <<'PY'
-          import os
-          import shutil
-          import zipfile
-
-          archive = os.environ["JRE_ARCHIVE"]
-          with zipfile.ZipFile(archive) as z:
-              z.extractall(".")
-          top = next(d for d in os.listdir(".") if d.startswith("jdk-17") or d.startswith("jdk-21"))
-          dest = "../frontend/src-tauri/jre"
-          if os.path.isdir(dest):
-              shutil.rmtree(dest)
-          shutil.move(top, dest)
-          os.remove(archive)
-          PY
         env:
+          JRE_URL: ${{ matrix.jre_url }}
+          JRE_SHA256: ${{ matrix.jre_sha256 }}
           JRE_ARCHIVE: ${{ matrix.jre_archive }}
-
-      - name: Bundle macOS JRE
-        if: matrix.platform == 'macos'
-        working-directory: backend
+          JRE_DIR: ${{ matrix.jre_dir }}
+          JRE_DEST: ../frontend/src-tauri/jre
         run: |
-          curl -L --fail --retry 5 --retry-all-errors --retry-delay 3 -o "${{ matrix.jre_archive }}" "${{ matrix.jre_url }}"
-          tar -xzf "${{ matrix.jre_archive }}"
-          rm -rf ../frontend/src-tauri/jre
-          mv jdk-21*/ ../frontend/src-tauri/jre
-          rm "${{ matrix.jre_archive }}"
+          set -euo pipefail
+          curl -L --fail --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors --retry-delay 3 -o "$JRE_ARCHIVE" "$JRE_URL"
+          python - <<'PY'
+          import hashlib
+          import os
+          import posixpath
+          import re
+          import shutil
+          import stat
+          import tarfile
+          import tempfile
+          import zipfile
+          from pathlib import Path, PurePosixPath, PureWindowsPath
 
-      - name: Bundle Linux JRE
-        if: matrix.platform == 'linux'
-        working-directory: backend
-        run: |
-          curl -L --fail --retry 5 --retry-all-errors --retry-delay 3 -o "${{ matrix.jre_archive }}" "${{ matrix.jre_url }}"
-          tar -xzf "${{ matrix.jre_archive }}"
-          rm -rf ../frontend/src-tauri/jre
-          mv jdk-21*/ ../frontend/src-tauri/jre
-          rm "${{ matrix.jre_archive }}"
+          archive_path = Path(os.environ["JRE_ARCHIVE"])
+          expected_sha256 = os.environ["JRE_SHA256"].strip().lower()
+          expected_dir = os.environ["JRE_DIR"].strip()
+          dest = Path(os.environ["JRE_DEST"]).resolve()
+
+          if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
+              archive_path.unlink(missing_ok=True)
+              raise SystemExit(f"Invalid JRE SHA-256 format: {expected_sha256}")
+          if (
+              not expected_dir
+              or "/" in expected_dir
+              or "\\" in expected_dir
+              or "\x00" in expected_dir
+              or expected_dir in (".", "..")
+          ):
+              archive_path.unlink(missing_ok=True)
+              raise SystemExit(f"Invalid JRE directory name: {expected_dir}")
+
+          def _validate_member_path(name: str) -> PurePosixPath:
+              if not name or "\x00" in name or "\\" in name:
+                  raise RuntimeError(f"JRE archive contains an unsafe path: {name!r}")
+              posix_path = PurePosixPath(name)
+              win_path = PureWindowsPath(name)
+              if (
+                  posix_path.is_absolute()
+                  or win_path.is_absolute()
+                  or win_path.drive
+                  or ".." in posix_path.parts
+              ):
+                  raise RuntimeError(f"JRE archive contains an unsafe path: {name}")
+              if not posix_path.parts or posix_path.parts[0] != expected_dir:
+                  raise RuntimeError(
+                      f"JRE archive has an unexpected top-level path: {name}"
+                  )
+              return posix_path
+
+          temporary_root = None
+          try:
+              digest = hashlib.sha256()
+              with archive_path.open("rb") as fh:
+                  while chunk := fh.read(1024 * 1024):
+                      digest.update(chunk)
+              actual_sha256 = digest.hexdigest()
+              if actual_sha256 != expected_sha256:
+                  raise RuntimeError(
+                      "JRE archive checksum did not match. "
+                      f"Expected {expected_sha256}, got {actual_sha256}."
+                  )
+
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              temporary_root = Path(
+                  tempfile.mkdtemp(prefix=".jre-", dir=str(dest.parent))
+              )
+              root_resolved = temporary_root.resolve()
+
+              if archive_path.name.endswith(".zip"):
+                  with zipfile.ZipFile(archive_path) as archive:
+                      for member in archive.infolist():
+                          _validate_member_path(member.filename)
+                          file_type = stat.S_IFMT(member.external_attr >> 16)
+                          if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+                              raise RuntimeError(
+                                  "JRE archive contains an unsupported entry type: "
+                                  f"{member.filename}"
+                              )
+                          target_path = (temporary_root / member.filename).resolve()
+                          if not target_path.is_relative_to(root_resolved):
+                              raise RuntimeError(
+                                  "JRE archive entry escapes extraction root: "
+                                  f"{member.filename}"
+                              )
+                      archive.extractall(temporary_root)
+              elif archive_path.name.endswith(".tar.gz"):
+                  with tarfile.open(archive_path, "r:gz") as archive:
+                      members = archive.getmembers()
+                      symlink_paths: set[str] = set()
+                      for member in members:
+                          posix_path = _validate_member_path(member.name)
+                          norm_name = posixpath.normpath(member.name)
+                          if member.islnk():
+                              raise RuntimeError(
+                                  f"JRE archive contains a hardlink: {member.name}"
+                              )
+                          if not (member.isfile() or member.isdir() or member.issym()):
+                              raise RuntimeError(
+                                  "JRE archive contains an unsupported entry type: "
+                                  f"{member.name}"
+                              )
+                          if member.issym():
+                              linkname = member.linkname
+                              if (
+                                  not linkname
+                                  or "\x00" in linkname
+                                  or "\\" in linkname
+                                  or PurePosixPath(linkname).is_absolute()
+                                  or PureWindowsPath(linkname).drive
+                              ):
+                                  raise RuntimeError(
+                                      "JRE archive contains an unsafe symlink: "
+                                      f"{member.name} -> {linkname}"
+                                  )
+                              resolved_link = posixpath.normpath(
+                                  posixpath.join(posix_path.parent.as_posix(), linkname)
+                              )
+                              if not resolved_link.startswith(f"{expected_dir}/"):
+                                  raise RuntimeError(
+                                      "JRE archive symlink escapes expected directory: "
+                                      f"{member.name} -> {linkname}"
+                                  )
+                              symlink_paths.add(norm_name)
+                      for member in members:
+                          norm_name = posixpath.normpath(member.name)
+                          parent = posixpath.dirname(norm_name)
+                          while parent and parent != ".":
+                              if parent in symlink_paths:
+                                  raise RuntimeError(
+                                      "JRE archive extracts through a symlink directory: "
+                                      f"{member.name}"
+                                  )
+                              parent = posixpath.dirname(parent)
+                      archive.extractall(temporary_root, filter="data")
+              else:
+                  raise RuntimeError(
+                      f"Unsupported JRE archive format: {archive_path.name}"
+                  )
+
+              top_entries = {p.name for p in temporary_root.iterdir()}
+              if top_entries != {expected_dir}:
+                  raise RuntimeError(
+                      f"Expected only {expected_dir} in archive, found {sorted(top_entries)}"
+                  )
+              extracted = temporary_root / expected_dir
+              if not extracted.is_dir():
+                  raise RuntimeError(f"Missing extracted JRE directory: {expected_dir}")
+              if dest.exists():
+                  shutil.rmtree(dest)
+              shutil.move(str(extracted), str(dest))
+          finally:
+              if temporary_root is not None:
+                  shutil.rmtree(temporary_root, ignore_errors=True)
+              archive_path.unlink(missing_ok=True)
+          PY
 
       - name: Include third-party notices and licenses
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           mkdir -p frontend/src-tauri/lexicon-backend/licenses
           cp LICENSE frontend/src-tauri/lexicon-backend/licenses/LICENSE
@@ -222,7 +361,7 @@ jobs:
           test -s frontend/src-tauri/lexicon-backend/licenses/THIRD_PARTY_NOTICES.md
           test -s frontend/src-tauri/lexicon-backend/lt/LanguageTool-6.8/COPYING.txt
           test -f frontend/src-tauri/lexicon-backend/lt/LanguageTool-6.8/third-party-licenses/README.txt
-          if [[ "${{ matrix.platform }}" == "macos" ]]; then
+          if [[ "$PLATFORM" == "macos" ]]; then
             test -d frontend/src-tauri/jre/Contents/Home/legal
           else
             test -d frontend/src-tauri/jre/legal
@@ -273,15 +412,9 @@ jobs:
             exit 1
           fi
 
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: frontend/src-tauri
-
       - name: Tauri build (${{ matrix.bundle }})
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VITE_APP_VERSION: ${{ github.ref_name }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           APPIMAGE_EXTRACT_AND_RUN: 1
@@ -290,10 +423,13 @@ jobs:
           args: --target ${{ matrix.target }} --bundles ${{ matrix.bundle }}
 
       - name: Stage installer and updater artifacts
+        env:
+          TARGET: ${{ matrix.target }}
+          ARTIFACT_NAME: ${{ matrix.artifact_name }}
         run: |
           set -euo pipefail
-          source_dir="frontend/src-tauri/target/${{ matrix.target }}/release/bundle"
-          output_dir="release-assets/${{ matrix.artifact_name }}"
+          source_dir="frontend/src-tauri/target/$TARGET/release/bundle"
+          output_dir="release-assets/$ARTIFACT_NAME"
           mkdir -p "$output_dir"
           find "$source_dir" -type f \( \
             -name "*.exe" -o -name "*.exe.sig" -o \
@@ -301,15 +437,15 @@ jobs:
             -name "*.deb" -o -name "*.deb.sig" \
           \) -exec cp {} "$output_dir/" \;
           if [ -f "$output_dir/Lexicon.app.tar.gz" ]; then
-            mv "$output_dir/Lexicon.app.tar.gz" "$output_dir/${{ matrix.artifact_name }}.app.tar.gz"
+            mv "$output_dir/Lexicon.app.tar.gz" "$output_dir/$ARTIFACT_NAME.app.tar.gz"
           fi
           if [ -f "$output_dir/Lexicon.app.tar.gz.sig" ]; then
-            mv "$output_dir/Lexicon.app.tar.gz.sig" "$output_dir/${{ matrix.artifact_name }}.app.tar.gz.sig"
+            mv "$output_dir/Lexicon.app.tar.gz.sig" "$output_dir/$ARTIFACT_NAME.app.tar.gz.sig"
           fi
           test -n "$(find "$output_dir" -type f -print -quit)"
 
       - name: Upload installer and updater artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact_name }}
           path: release-assets/${{ matrix.artifact_name }}/*
@@ -318,13 +454,17 @@ jobs:
   extension-chrome:
     name: Build Chrome extension (zip)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
 
@@ -337,7 +477,7 @@ jobs:
         run: node build.mjs
 
       - name: Upload Chrome extension zip
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lexicon-chrome-extension
           path: extension/dist/lexicon-chrome-*.zip
@@ -346,13 +486,17 @@ jobs:
   extension-firefox:
     name: Build Firefox extension (xpi)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "24"
 
@@ -382,7 +526,7 @@ jobs:
             --api-secret "$AMO_API_SECRET"
 
       - name: Upload Firefox extension xpi
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lexicon-firefox-extension
           path: extension/dist/lexicon-firefox-*.xpi
@@ -392,11 +536,13 @@ jobs:
     name: Build Linux Flatpak bundle
     needs: desktop
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     # flatpak-builder needs unprivileged user namespaces for bwrap. AppArmor
     # blocks them on Ubuntu 24.04 runners, so the build runs in Flathub's
     # privileged CI image.
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      image: ghcr.io/flathub-infra/flatpak-github-actions@sha256:8c678fb0cb0ac114e1101874010cb44e1f4f137389dd1bd1956104b38c065100 # :gnome-51
       options: --privileged
     defaults:
       run:
@@ -405,9 +551,11 @@ jobs:
       # flathub/shared-modules commit that provides libayatana-appindicator.
       SHARED_MODULES_COMMIT: d1ab132e6480acefc5c510ee13d8d586d36cab19
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: lexicon-linux-x64
           path: linux-deb
@@ -463,7 +611,7 @@ jobs:
           echo "bundle=Lexicon_${RELEASE_TAG#v}_x86_64.flatpak" >> "$GITHUB_OUTPUT"
 
       - name: Build Flatpak bundle
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: packaging/flatpak/io.github.AashishH15.Lexicon.yml
           bundle: ${{ steps.prepare.outputs.bundle }}
@@ -471,7 +619,7 @@ jobs:
           upload-artifact: false
 
       - name: Upload Flatpak bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: lexicon-linux-flatpak
           path: ${{ steps.prepare.outputs.bundle }}
@@ -483,11 +631,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: artifacts
 
@@ -621,6 +769,8 @@ jobs:
           PY
 
       - name: Publish beta manifest to gh-pages
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           git config user.name "Aashish Harishchandre"
@@ -633,11 +783,11 @@ jobs:
           fi
           cp artifacts/beta.json beta.json
           git add beta.json
-          git commit -m "Update beta manifest for ${{ github.ref_name }}" || true
+          git commit -m "Update beta manifest for $RELEASE_TAG" || true
           git push origin gh-pages
 
       - name: Publish release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
           prerelease: false
