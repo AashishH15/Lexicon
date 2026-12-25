@@ -1138,15 +1138,17 @@ export function shouldAutoRecheck({
   }
 }
 
-// Decide a reactive proofread check. Ignore other tools. With auto
-// re-check off, clear stale marks but run nothing. Never throw.
+// Decide a reactive proofread check. Ignore other tools and mark-only
+// formatting that leaves the plain text unchanged. With auto re-check off,
+// clear stale marks but run nothing. Never throw.
 export function planProofreadCheck({
   toolActive = false,
   autoRecheck = true,
   immediate = false,
+  textChanged = true,
 } = {}) {
   try {
-    if (!toolActive) {
+    if (!toolActive || !textChanged) {
       return "ignore";
     }
     if (!autoRecheck) {

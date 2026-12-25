@@ -1243,6 +1243,25 @@ describe("planProofreadCheck", () => {
     ).toBe("clear-only");
   });
 
+  it("ignores mark-only updates whose plain text did not change", () => {
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: false,
+        immediate: true,
+        textChanged: false,
+      }),
+    ).toBe("ignore");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: true,
+        immediate: true,
+        textChanged: false,
+      }),
+    ).toBe("ignore");
+  });
+
   it("runs at once or debounced when on", () => {
     expect(
       planProofreadCheck({ toolActive: true, autoRecheck: true, immediate: true }),

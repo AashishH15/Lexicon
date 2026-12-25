@@ -678,6 +678,7 @@ export default function App() {
   const deepBaselineRequestRef = useRef(null);
   const deepRequestRef = useRef(null);
   const grammarSnapshotRef = useRef("");
+  const lastPlainTextRef = useRef(null);
   const transformRunningRef = useRef(false);
   const cancelTransformRef = useRef(false);
   const runIdRef = useRef(0);
@@ -1528,6 +1529,9 @@ export default function App() {
         userEditedDocRef.current = true;
       }
       const text = editor.getText();
+      const textChanged =
+        lastPlainTextRef.current === null || lastPlainTextRef.current !== text;
+      lastPlainTextRef.current = text;
       const html = editor.getHTML();
       persistDocumentDraft(html);
       setDocText(text);
@@ -1576,7 +1580,7 @@ export default function App() {
       }
       // Smart trigger: once a word or sentence is clearly finished
       const smartTrigger = /[.?\s]$/.test(text);
-      scheduleCheckRef.current(smartTrigger);
+      scheduleCheckRef.current(smartTrigger, textChanged);
       // Only rotate to a new prompt when transitioning from having text -> empty
       const hasText = text.trim().length > 0;
       if (!hasText && wasNotEmptyRef.current) {
@@ -1615,6 +1619,12 @@ export default function App() {
       }
     },
   });
+
+  useEffect(() => {
+    if (editor) {
+      lastPlainTextRef.current = editor.getText();
+    }
+  }, [editor]);
 
   // Windows WebView2 handles OS file drops natively in Tauri, so those drops
   // never reach the browser's DataTransfer-based handleDrop above. Subscribe
@@ -1687,6 +1697,7 @@ export default function App() {
       try {
         editor.commands.setContent(savedHtml, { emitUpdate: false });
         const text = editor.getText();
+        lastPlainTextRef.current = text;
         setDocText(text);
         setToneResult(detectTone(text));
         wasNotEmptyRef.current = text.trim().length > 0;
@@ -4099,11 +4110,12 @@ export default function App() {
   // Reactive grammar sync while Proofread is active.
   // 300-400ms is the sweet spot
   const GRAMMAR_DEBOUNCE_MS = 350;
-  function scheduleCheck(immediate = false) {
+  function scheduleCheck(immediate = false, textChanged = true) {
     const plan = planProofreadCheck({
       toolActive: activeToolRef.current === "Proofread",
       autoRecheck: proofreadAutoRecheckRef.current,
       immediate,
+      textChanged,
     });
     if (plan === "ignore") {
       return;
@@ -4123,6 +4135,9 @@ export default function App() {
       }
     }
     if (plan === "clear-only") {
+      activeToolRef.current = "";
+      setActiveTool("");
+      setChecking(false);
       return;
     }
     if (plan === "run-now") {
