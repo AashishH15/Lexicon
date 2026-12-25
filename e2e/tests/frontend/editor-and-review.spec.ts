@@ -142,4 +142,129 @@ test.describe("Frontend Editor & Writing Flows", () => {
     await expect(ghost).toHaveCount(0);
     await expect(editor).not.toContainText("Further ideas follow.");
   });
+
+  test("preserves Proofread results on mark-only formatting and recovers in one click after edits", async ({
+    page,
+    viteServer,
+    backendMocks,
+  }) => {
+    const editor = await openEditorReady(page, viteServer.url);
+    const proofreadBtn = page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Proofread/ });
+    const acceptButtons = page.locator('button[aria-label="Accept replacement"]');
+    const grammarCalls = () =>
+      backendMocks.requests.filter((r) => r.path === "/grammar/check").length;
+
+    await editor.click();
+    await page.keyboard.type("An errror here.");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("They is broken.");
+
+    await proofreadBtn.click();
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(acceptButtons).toHaveCount(2);
+    await expect(editor.locator(".lex-error")).toHaveCount(2);
+    const callsBeforeFormat = grammarCalls();
+
+    // Mark-only formatting across multi-paragraph text keeps results and skips re-checks.
+    await editor.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+b");
+    await page.keyboard.press("Control+i");
+    await expect(editor.locator("strong").filter({ hasText: "errror" })).toHaveCount(1);
+    await expect(editor.locator("em").filter({ hasText: "broken" })).toHaveCount(1);
+    await expect(acceptButtons).toHaveCount(2);
+    await expect(editor.locator(".lex-error")).toHaveCount(2);
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(450);
+    expect(grammarCalls()).toBe(callsBeforeFormat);
+
+    // Accepting a suggestion keeps Proofread active and syncs snapshot for immediate formatting.
+    await acceptButtons.first().click();
+    await expect(editor).toContainText("An error here.");
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(acceptButtons).toHaveCount(1);
+    const callsAfterAccept = grammarCalls();
+    await editor.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+b");
+    await expect(acceptButtons).toHaveCount(1);
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await page.waitForTimeout(450);
+    expect(grammarCalls()).toBe(callsAfterAccept);
+
+    // Blockquote wrap inserts a trailing empty paragraph in TipTap (adding "\n" to plain text),
+    // so Proofread resets cleanly and recovers in one click with offsets aligned inside the quote.
+    const blockquoteBtn = page
+      .getByRole("toolbar", { name: "Formatting toolbar" })
+      .getByRole("button", { name: "Blockquote" });
+    await blockquoteBtn.click();
+    await expect(editor.locator("blockquote")).toContainText("They is broken.");
+    await expect(acceptButtons).toHaveCount(0);
+    await expect(editor.locator(".lex-error")).toHaveCount(0);
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "false");
+
+    await proofreadBtn.click();
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(acceptButtons).toHaveCount(1);
+    await expect(editor.locator(".lex-error")).toHaveCount(1);
+
+    // Accepting while wrapped in blockquote still edits the exact flagged word.
+    await acceptButtons.first().click();
+    await expect(editor.locator("blockquote")).toContainText("They are broken.");
+    await expect(acceptButtons).toHaveCount(0);
+
+    // A real text edit with auto-recheck off clears results and resets activeTool so 1 click re-runs.
+    await editor.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("They is wrong.");
+    await proofreadBtn.click();
+    await expect(acceptButtons).toHaveCount(1);
+    await editor.click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Extra");
+    await expect(acceptButtons).toHaveCount(0);
+    await expect(editor.locator(".lex-error")).toHaveCount(0);
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "false");
+
+    await proofreadBtn.click();
+    await expect(proofreadBtn).toHaveAttribute("aria-pressed", "true");
+    await expect(acceptButtons).toHaveCount(1);
+    await expect(editor.locator(".lex-error")).toHaveCount(1);
+  });
+
+  test("does not re-check on mark-only formatting when auto-recheck is enabled", async ({
+    page,
+    viteServer,
+    backendMocks,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:proofreadAutoRecheck", "true");
+    });
+    const editor = await openEditorReady(page, viteServer.url);
+    const proofreadBtn = page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Proofread/ });
+    const acceptButtons = page.locator('button[aria-label="Accept replacement"]');
+    const grammarCalls = () =>
+      backendMocks.requests.filter((r) => r.path === "/grammar/check").length;
+
+    await editor.click();
+    await page.keyboard.type("An errror and They is broken.");
+    await proofreadBtn.click();
+    await expect(acceptButtons).toHaveCount(2);
+    const callsBeforeFormat = grammarCalls();
+
+    await editor.click();
+    await page.keyboard.press("Control+a");
+    await page.keyboard.press("Control+b");
+    await page.waitForTimeout(450);
+
+    await expect(editor.locator("strong")).toContainText("errror");
+    await expect(acceptButtons).toHaveCount(2);
+    await expect(editor.locator(".lex-error")).toHaveCount(2);
+    expect(grammarCalls()).toBe(callsBeforeFormat);
+  });
 });

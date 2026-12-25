@@ -1251,5 +1251,67 @@ describe("planProofreadCheck", () => {
       planProofreadCheck({ toolActive: true, autoRecheck: true, immediate: false }),
     ).toBe("debounced");
   });
+
+  it("ignores unchanged plain text even when proofread is active", () => {
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: false,
+        immediate: true,
+        textUnchanged: true,
+      }),
+    ).toBe("ignore");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: false,
+        immediate: false,
+        textUnchanged: true,
+      }),
+    ).toBe("ignore");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: true,
+        immediate: true,
+        textUnchanged: true,
+      }),
+    ).toBe("ignore");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: true,
+        immediate: false,
+        textUnchanged: true,
+      }),
+    ).toBe("ignore");
+  });
+
+  it("keeps clearing or checking when plain text changed", () => {
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: false,
+        immediate: false,
+        textUnchanged: false,
+      }),
+    ).toBe("clear-only");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: true,
+        immediate: true,
+        textUnchanged: false,
+      }),
+    ).toBe("run-now");
+    expect(
+      planProofreadCheck({
+        toolActive: true,
+        autoRecheck: true,
+        immediate: false,
+        textUnchanged: false,
+      }),
+    ).toBe("debounced");
+  });
 });
 
