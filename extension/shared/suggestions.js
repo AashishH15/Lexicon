@@ -50,6 +50,9 @@
   const PANEL_DRAG_KEEP_X = 80; // Least panel width kept inside the window.
   const PANEL_DRAG_KEEP_Y = 48; // Least panel height kept inside the window.
   const TOOLTIP_WIDTH = 288;
+  const TOOLTIP_GAP = 6;
+  const TOOLTIP_MARGIN = 8;
+  const DEFAULT_TOOLTIP_HEIGHT = 120;
   const AI_TRIGGER_WIDTH = 76;
   const AI_TRIGGER_GAP = 5;
   const HOVER_BRIDGE = 4;
@@ -127,10 +130,10 @@
   }
 
   const STYLE =
-    `.badge{position:fixed;width:${BADGE_SIZE}px;height:${BADGE_SIZE}px;` +
+    `.badge{position:fixed;width:${BADGE_SIZE}px;height:${BADGE_SIZE}px;pointer-events:auto;` +
     "border-radius:7px;background:transparent;color:#ffffff;font:600 12px/1 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Helvetica,Arial,sans-serif;" +
     "display:flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:none;user-select:none;z-index:2}" +
-    `.badge-group{position:fixed;width:${BADGE_SIZE}px;height:${BADGE_SIZE}px;z-index:2}` +
+    `.badge-group{position:fixed;width:${BADGE_SIZE}px;height:${BADGE_SIZE}px;pointer-events:auto;z-index:2}` +
     `.badge-group::before,.badge-group::after{content:"";position:absolute;top:0;height:${BADGE_SIZE}px;` +
     `width:${AI_TRIGGER_GAP + HOVER_BRIDGE}px;pointer-events:auto}` +
     `.badge-group::before{left:-${AI_TRIGGER_GAP + HOVER_BRIDGE}px}` +
@@ -149,7 +152,7 @@
     ".badge .issue-count{position:absolute;right:-4px;bottom:-4px;min-width:14px;height:14px;padding:0 3px;border:1px solid #ffffff;border-radius:7px;background:#9f2f2d;color:#ffffff;font:700 9px/12px -apple-system,BlinkMacSystemFont,\"Segoe UI\",Helvetica,Arial,sans-serif;text-align:center}" +
     "@keyframes lex-status-pulse{0%,100%{opacity:.78;transform:scale(.96)}50%{opacity:1;transform:scale(1)}}" +
     "@media (prefers-reduced-motion:reduce){.badge.checking .status-icon{animation:none}}" +
-    `.panel{position:fixed;width:${PANEL_WIDTH}px;max-height:${PANEL_MAX_HEIGHT}px;` +
+    `.panel{position:fixed;width:${PANEL_WIDTH}px;max-height:${PANEL_MAX_HEIGHT}px;pointer-events:auto;` +
     "display:flex;flex-direction:column;background:#ffffff;border:1px solid #e0ded9;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,0.22);" +
     "font:13px/1.45 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Helvetica,Arial,sans-serif;color:#111111;overflow:hidden;z-index:3}" +
     `.panel[hidden]{display:none}` +
@@ -209,7 +212,7 @@
     ".panel .ai-tones{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}" +
     ".panel .ai-tone{border:1px solid #d8d7d3;border-radius:5px;background:transparent;color:#111111;font:inherit;font-size:11px;padding:3px 7px;cursor:pointer}" +
     ".panel .ai-tone.active{border-color:#1f6c9f;background:#1f6c9f;color:#ffffff}" +
-    `.tooltip{position:fixed;width:${TOOLTIP_WIDTH}px;box-sizing:border-box;padding:12px;` +
+    `.tooltip{position:fixed;width:${TOOLTIP_WIDTH}px;box-sizing:border-box;padding:12px;pointer-events:auto;` +
     "background:#ffffff;border:1px solid #eaeaea;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,0.04);" +
     "font:14px/1.45 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Helvetica,Arial,sans-serif;color:#111111;z-index:4}" +
     `.tooltip[hidden]{display:none}` +
@@ -273,18 +276,47 @@
     };
   }
 
+  function isInsideTooltipOrBadge(event, root, host, tip, badge) {
+    const path =
+      typeof event.composedPath === "function" ? event.composedPath() : [];
+    if (path.includes(tip) || (badge && path.includes(badge))) return true;
+    if (!host || (event.target !== host && !path.includes(host))) {
+      return false;
+    }
+    // Closed shadow roots stop composedPath() and retarget event.target at
+    // the host. Query the retained root to separate tooltip clicks from
+    // clicks on other overlay elements inside the same host.
+    if (
+      root &&
+      typeof root.elementFromPoint === "function" &&
+      Number.isFinite(event.clientX) &&
+      Number.isFinite(event.clientY)
+    ) {
+      const hit = root.elementFromPoint(event.clientX, event.clientY);
+      if (!hit) return false;
+      return Boolean(
+        hit === tip ||
+          tip.contains?.(hit) ||
+          (badge && (hit === badge || badge.contains?.(hit))),
+      );
+    }
+    return false;
+  }
+
   function onTooltipOutside(event) {
     if (!state || !tooltipPinned || !state.tooltipEl || state.tooltipEl.hidden) {
       return;
     }
-    const path = typeof event.composedPath === "function" ? event.composedPath() : [];
-    if (path.includes(state.tooltipEl) || path.includes(state.badgeEl)) return;
-    if (path.includes(state.host)) {
-      const tip = state.tooltipEl;
-      if (tip.contains(event.target)) return;
-    }
-    for (const node of path) {
-      if (node === state.tooltipEl) return;
+    if (
+      isInsideTooltipOrBadge(
+        event,
+        state.root,
+        state.host,
+        state.tooltipEl,
+        state.badgeEl,
+      )
+    ) {
+      return;
     }
     hideMatchTooltip();
   }
@@ -306,6 +338,9 @@
     const host = document.createElement("div");
     host.style.position = "relative";
     host.style.zIndex = "2147483646";
+    // Keep the wrapper transparent to pointer events so host-page div rules
+    // cannot intercept squiggle hits; interactive children opt back in.
+    host.style.pointerEvents = "none";
     const root = host.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -405,14 +440,86 @@
     return { left, top, bottom };
   }
 
-  function tooltipPosition(anchorRect) {
+  function measureTooltipHeight(tip) {
+    if (!tip) return 0;
+    const rect =
+      typeof tip.getBoundingClientRect === "function"
+        ? tip.getBoundingClientRect()
+        : null;
+    const rectHeight = Number(rect?.height) || 0;
+    const offsetHeight = Number(tip.offsetHeight) || 0;
+    return Math.ceil(Math.max(rectHeight, offsetHeight));
+  }
+
+  function tooltipPosition(anchorRect, tooltipHeight) {
+    const height =
+      Number.isFinite(tooltipHeight) && tooltipHeight > 0
+        ? tooltipHeight
+        : DEFAULT_TOOLTIP_HEIGHT;
     let left = anchorRect.left;
-    left = Math.max(8, Math.min(left, window.innerWidth - TOOLTIP_WIDTH - 8));
-    let top = anchorRect.bottom + 6;
-    if (top + 120 > window.innerHeight - 8) {
-      top = Math.max(8, anchorRect.top - 6 - 80);
+    left = Math.max(
+      TOOLTIP_MARGIN,
+      Math.min(left, window.innerWidth - TOOLTIP_WIDTH - TOOLTIP_MARGIN),
+    );
+    const belowTop = anchorRect.bottom + TOOLTIP_GAP;
+    const maxBottom = window.innerHeight - TOOLTIP_MARGIN;
+    if (belowTop + height <= maxBottom) {
+      return { left, top: belowTop, maxHeight: null };
     }
-    return { left, top };
+    const aboveTop = anchorRect.top - TOOLTIP_GAP - height;
+    if (aboveTop >= TOOLTIP_MARGIN) {
+      return { left, top: aboveTop, maxHeight: null };
+    }
+    // Neither side fits at full height. Pick the taller side and cap height so
+    // the tooltip stays in the viewport without overlapping the anchor.
+    const spaceAbove = Math.max(0, anchorRect.top - TOOLTIP_GAP - TOOLTIP_MARGIN);
+    const spaceBelow = Math.max(0, maxBottom - belowTop);
+    if (spaceAbove >= spaceBelow) {
+      return { left, top: TOOLTIP_MARGIN, maxHeight: spaceAbove };
+    }
+    return { left, top: belowTop, maxHeight: spaceBelow };
+  }
+
+  function tooltipPlacementKey(rect) {
+    return {
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+  }
+
+  function sameTooltipPlacement(a, b) {
+    return Boolean(
+      a &&
+        b &&
+        a.left === b.left &&
+        a.top === b.top &&
+        a.right === b.right &&
+        a.bottom === b.bottom &&
+        a.width === b.width &&
+        a.height === b.height,
+    );
+  }
+
+  function placeTooltip(tip, rect) {
+    const left = Math.max(
+      TOOLTIP_MARGIN,
+      Math.min(rect.left, window.innerWidth - TOOLTIP_WIDTH - TOOLTIP_MARGIN),
+    );
+    // Reset stale edge positioning and height caps before measuring so a prior
+    // tooltip cannot squeeze or clip the measured height.
+    tip.style.left = `${left}px`;
+    tip.style.top = "0px";
+    tip.style.maxHeight = "";
+    tip.style.overflowY = "";
+    const pos = tooltipPosition(rect, measureTooltipHeight(tip));
+    tip.style.left = `${pos.left}px`;
+    tip.style.top = `${pos.top}px`;
+    tip.style.maxHeight = pos.maxHeight != null ? `${pos.maxHeight}px` : "";
+    tip.style.overflowY = pos.maxHeight != null ? "auto" : "";
   }
 
   function position() {
@@ -779,18 +886,24 @@
     state.tooltipEl.hidden = true;
     state.tooltipEl.replaceChildren();
     state.tooltipMatch = null;
+    state.tooltipPlacement = null;
   }
 
   function showMatchTooltip(match, rect, options) {
     if (!state || !match || !rect) return;
     const opts = options || {};
     const pinned = Boolean(opts.pinned);
-    if (
-      state.tooltipMatch === match &&
-      !state.tooltipEl.hidden &&
-      tooltipPinned &&
-      !pinned
-    ) {
+    if (state.tooltipMatch === match && !state.tooltipEl.hidden) {
+      cancelTooltipHideTimer();
+      if (pinned && !tooltipPinned) {
+        tooltipPinned = true;
+        bindTooltipOutside();
+      }
+      const nextPlacement = tooltipPlacementKey(rect);
+      if (!sameTooltipPlacement(state.tooltipPlacement, nextPlacement)) {
+        placeTooltip(state.tooltipEl, rect);
+        state.tooltipPlacement = nextPlacement;
+      }
       return;
     }
     cancelTooltipHideTimer();
@@ -799,6 +912,7 @@
 
     const tip = state.tooltipEl;
     tip.replaceChildren();
+    tip.scrollTop = 0;
     tip.hidden = false;
 
     const message = document.createElement("p");
@@ -875,9 +989,8 @@
       cancelHide: cancelTooltipHideTimer,
     });
 
-    const pos = tooltipPosition(rect);
-    tip.style.left = `${pos.left}px`;
-    tip.style.top = `${pos.top}px`;
+    placeTooltip(tip, rect);
+    state.tooltipPlacement = tooltipPlacementKey(rect);
 
     if (pinned) bindTooltipOutside();
     else unbindTooltipOutside();
@@ -907,6 +1020,7 @@
       root,
       panelOpen: keepOpen,
       tooltipMatch: null,
+      tooltipPlacement: null,
       activeMatchIndex: null,
       rowFlashToken: 0,
       rowFlashTimer: null,
@@ -986,6 +1100,9 @@
     fieldHost = document.createElement("div");
     fieldHost.style.position = "relative";
     fieldHost.style.zIndex = "2147483646";
+    // Keep the wrapper transparent to pointer events so host-page div rules
+    // cannot intercept squiggle hits; interactive children opt back in.
+    fieldHost.style.pointerEvents = "none";
     fieldRoot = fieldHost.attachShadow({ mode: "closed" });
     const style = document.createElement("style");
     style.textContent = STYLE;
@@ -1633,11 +1750,15 @@
   function fieldOnTooltipOutside(event) {
     const state = fieldTooltipState;
     if (!state || !state.tooltipEl || state.tooltipEl.hidden) return;
-    const path =
-      typeof event.composedPath === "function" ? event.composedPath() : [];
-    if (path.includes(state.tooltipEl) || path.includes(state.badgeEl)) return;
-    if (path.includes(fieldHost)) {
-      fieldHideMatchTooltip(state);
+    if (
+      isInsideTooltipOrBadge(
+        event,
+        fieldRoot,
+        fieldHost,
+        state.tooltipEl,
+        state.badgeEl,
+      )
+    ) {
       return;
     }
     fieldHideMatchTooltip(state);
@@ -1664,6 +1785,7 @@
     target.tooltipEl.hidden = true;
     target.tooltipEl.replaceChildren();
     target.tooltipMatch = null;
+    target.tooltipPlacement = null;
     if (!fieldTooltipState) fieldUnbindTooltipOutside();
   }
 
@@ -1675,6 +1797,20 @@
       fieldHideMatchTooltip(fieldTooltipState);
     }
     const pinned = Boolean(opts.pinned);
+    if (state.tooltipMatch === match && !state.tooltipEl.hidden) {
+      cancelFieldTooltipHideTimer();
+      fieldTooltipState = state;
+      if (pinned && !state.tooltipPinned) {
+        state.tooltipPinned = true;
+        fieldBindTooltipOutside();
+      }
+      const nextPlacement = tooltipPlacementKey(rect);
+      if (!sameTooltipPlacement(state.tooltipPlacement, nextPlacement)) {
+        placeTooltip(state.tooltipEl, rect);
+        state.tooltipPlacement = nextPlacement;
+      }
+      return;
+    }
     cancelFieldTooltipHideTimer();
     state.tooltipPinned = pinned;
     state.tooltipMatch = match;
@@ -1682,6 +1818,7 @@
 
     const tip = state.tooltipEl;
     tip.replaceChildren();
+    tip.scrollTop = 0;
     tip.hidden = false;
 
     const message = document.createElement("p");
@@ -1757,9 +1894,8 @@
       scheduleHide: () => scheduleHideFieldMatchTooltip(field),
       cancelHide: cancelFieldTooltipHideTimer,
     });
-    const pos = tooltipPosition(rect);
-    tip.style.left = `${pos.left}px`;
-    tip.style.top = `${pos.top}px`;
+    placeTooltip(tip, rect);
+    state.tooltipPlacement = tooltipPlacementKey(rect);
     if (pinned) fieldBindTooltipOutside();
     else fieldUnbindTooltipOutside();
   }
@@ -1801,6 +1937,7 @@
         panelOpen: false,
         aiPanelOpen: false,
         tooltipMatch: null,
+        tooltipPlacement: null,
         activeMatchIndex: null,
         rowFlashToken: 0,
         rowFlashTimer: null,
@@ -1986,13 +2123,16 @@
   }
 
   function isSuggestionUiFocus(event) {
-    if (!fieldHost) return false;
-    if (event && event.target === fieldHost) return true;
+    const hosts = [];
+    if (fieldHost) hosts.push(fieldHost);
+    if (state && state.host) hosts.push(state.host);
+    if (hosts.length === 0) return false;
+    if (event && hosts.includes(event.target)) return true;
     const path =
       event && typeof event.composedPath === "function"
         ? event.composedPath()
         : [];
-    return path.includes(fieldHost);
+    return hosts.some((host) => path.includes(host));
   }
 
   globalThis.__lexiconSuggestions = {
@@ -2007,6 +2147,7 @@
     fieldInViewport,
     badgePosition,
     panelPosition,
+    tooltipPosition,
     scrollMatchIntoView,
     state: () => state,
     showField: fieldShow,

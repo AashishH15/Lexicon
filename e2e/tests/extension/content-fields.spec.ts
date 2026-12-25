@@ -1,8 +1,101 @@
+import type { CDPSession, Page } from "@playwright/test";
 import {
   expect,
   findClosedShadowBoxes,
   test,
 } from "../../fixtures/extension";
+
+interface CdpBoxRect {
+  text: string;
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+  x: number;
+  y: number;
+}
+
+interface CdpNode {
+  nodeId: number;
+  nodeName: string;
+  nodeValue?: string;
+  attributes?: string[];
+  children?: CdpNode[];
+  shadowRoots?: CdpNode[];
+  contentDocument?: CdpNode;
+}
+
+async function findClosedShadowRects(
+  page: Page,
+  classToken: string,
+): Promise<CdpBoxRect[]> {
+  const cdp: CDPSession = await page.context().newCDPSession(page);
+  const getAttr = (node: CdpNode, name: string): string | null => {
+    const attrs = node.attributes || [];
+    for (let i = 0; i + 1 < attrs.length; i += 2) {
+      if (attrs[i] === name) return attrs[i + 1];
+    }
+    return null;
+  };
+  const collectText = (node: CdpNode): string => {
+    if (node.nodeName === "#text") return node.nodeValue || "";
+    return (node.children || []).map(collectText).join("");
+  };
+  const visit = (node: CdpNode, inShadow: boolean, out: CdpNode[]) => {
+    if (inShadow && (getAttr(node, "class") || "").split(/\s+/).includes(classToken)) {
+      out.push(node);
+    }
+    for (const sr of node.shadowRoots || []) visit(sr, true, out);
+    for (const child of node.children || []) visit(child, inShadow, out);
+    if (node.contentDocument) visit(node.contentDocument, inShadow, out);
+  };
+  try {
+    const { root } = (await cdp.send("DOM.getDocument", {
+      depth: -1,
+      pierce: true,
+    })) as { root: CdpNode };
+    const matched: CdpNode[] = [];
+    visit(root, false, matched);
+    const rects: CdpBoxRect[] = [];
+    for (const node of matched) {
+      try {
+        const { model } = (await cdp.send("DOM.getBoxModel", {
+          nodeId: node.nodeId,
+        })) as { model: { border: number[] } };
+        const q = model.border;
+        const left = Math.min(q[0], q[2], q[4], q[6]);
+        const right = Math.max(q[0], q[2], q[4], q[6]);
+        const top = Math.min(q[1], q[3], q[5], q[7]);
+        const bottom = Math.max(q[1], q[3], q[5], q[7]);
+        rects.push({
+          text: collectText(node).trim(),
+          left,
+          top,
+          right,
+          bottom,
+          width: right - left,
+          height: bottom - top,
+          x: (left + right) / 2,
+          y: (top + bottom) / 2,
+        });
+      } catch {
+        // Hidden element has no layout box model.
+      }
+    }
+    return rects;
+  } finally {
+    await cdp.detach().catch(() => {});
+  }
+}
+
+function rectsOverlap(
+  a: { left: number; top: number; right: number; bottom: number },
+  b: { left: number; top: number; right: number; bottom: number },
+): boolean {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+}
 
 test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
   test("renders page-layer squiggles on textarea and contenteditable, skips single-line input, and applies fixes from the closed Shadow DOM badge panel", async ({
@@ -201,5 +294,251 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
       .poll(async () => (await findClosedShadowBoxes(page, "badge")).length)
       .toBeGreaterThan(0);
     expect(errors).toEqual([]);
+  });
+
+  test("flips tall tooltips above without overlap, repositions on scroll, and applies chips overlapping a neighbor squiggle", async ({
+    extensionContext,
+    extensionBackend,
+    fixtureServer,
+  }) => {
+    const page = await extensionContext.newPage();
+    await page.setViewportSize({ width: 900, height: 600 });
+
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    const failedRequests: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    page.on("requestfailed", (req) => {
+      const url = req.url();
+      if (url.startsWith("http://127.0.0.1:8000/")) return;
+      failedRequests.push(`${req.method()} ${url}: ${req.failure()?.errorText}`);
+    });
+
+    // 1. Near the viewport bottom, a tall wrapping tooltip must flip above the
+    // anchor squiggle without overlapping it or clipping past the viewport.
+    extensionBackend.setMatches([
+      {
+        token: "fliptypo",
+        message: "Possible spelling mistake found.",
+        replacements: [
+          "test-replacement-one",
+          "test-replacement-two",
+          "test-three",
+          "test-four",
+        ],
+        category: "TYPOS",
+      },
+    ]);
+
+    await page.goto(`${fixtureServer.url}/field-page.html`);
+    const notes = page.locator("#notes");
+    await notes.evaluate((el) => {
+      const ta = el as HTMLTextAreaElement;
+      ta.style.position = "fixed";
+      ta.style.left = "40px";
+      ta.style.top = "495px";
+      ta.style.width = "420px";
+      ta.style.height = "80px";
+      ta.style.padding = "12px";
+      ta.style.font = "15px/22px system-ui, sans-serif";
+      ta.value = "Check fliptypo here";
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await notes.click();
+
+    const squiggles = page.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+    await expect(squiggles).toHaveCount(1);
+    const sqBox = await squiggles.first().boundingBox();
+    expect(sqBox).toBeTruthy();
+    const anchorTop = sqBox!.y - 16;
+
+    await page.mouse.move(sqBox!.x + sqBox!.width / 2, sqBox!.y - 4);
+    await expect
+      .poll(async () => (await findClosedShadowRects(page, "tooltip")).length)
+      .toBe(1);
+
+    const [flippedTip] = await findClosedShadowRects(page, "tooltip");
+    expect(flippedTip.top).toBeGreaterThanOrEqual(8);
+    expect(flippedTip.bottom).toBeLessThanOrEqual(600 - 8);
+    expect(flippedTip.bottom).toBeLessThanOrEqual(anchorTop + 1);
+
+    const flippedChips = await findClosedShadowRects(page, "chip");
+    const firstChip = flippedChips.find((c) => c.text === "test-replacement-one");
+    expect(firstChip).toBeTruthy();
+    await page.mouse.click(firstChip!.x, firstChip!.y);
+    await expect(notes).toHaveValue("Check test-replacement-one here");
+
+    // 2. When a tooltip opens downward and a fix chip overlaps a squiggle on a
+    // lower line, clicking the chip must apply the fix in both hover and pinned states.
+    extensionBackend.setMatches([
+      {
+        token: "firsterr",
+        message: "Possible spelling mistake found.",
+        replacements: [
+          "test-replacement-one",
+          "test-replacement-two",
+          "test-three",
+          "test-four",
+        ],
+        category: "TYPOS",
+      },
+      {
+        token: "secerr",
+        message: "Second spelling issue.",
+        replacements: ["second-fix"],
+        category: "TYPOS",
+      },
+    ]);
+
+    const triggerTwoLineCheck = async () => {
+      await notes.evaluate((el) => {
+        const ta = el as HTMLTextAreaElement;
+        ta.style.top = "200px";
+        ta.style.height = "180px";
+        ta.value = "firsterr\n\n\nsecerr";
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await expect(squiggles).toHaveCount(2);
+    };
+
+    const findOverlappingChip = async (): Promise<CdpBoxRect | null> => {
+      const box1 = await squiggles.nth(1).boundingBox();
+      expect(box1).toBeTruthy();
+      const neighborRect = {
+        left: box1!.x,
+        top: box1!.y - 16,
+        right: box1!.x + box1!.width,
+        bottom: box1!.y + box1!.height,
+      };
+      const chips = await findClosedShadowRects(page, "chip");
+      return chips.find((chip) => rectsOverlap(chip, neighborRect)) || null;
+    };
+
+    // Unpinned hover -> move straight onto overlapping chip -> click.
+    await triggerTwoLineCheck();
+    const firstHoverBox = await squiggles.nth(0).boundingBox();
+    expect(firstHoverBox).toBeTruthy();
+    await page.mouse.move(
+      firstHoverBox!.x + firstHoverBox!.width / 2,
+      firstHoverBox!.y - 4,
+    );
+    let unpinnedChip: CdpBoxRect | null = null;
+    await expect
+      .poll(async () => {
+        unpinnedChip = await findOverlappingChip();
+        return Boolean(unpinnedChip);
+      })
+      .toBe(true);
+    await page.mouse.click(unpinnedChip!.x, unpinnedChip!.y);
+    await expect(notes).toHaveValue(`${unpinnedChip!.text}\n\n\nsecerr`);
+
+    // Pinned click -> click overlapping chip on top of neighbor squiggle.
+    await triggerTwoLineCheck();
+    const firstPinBox = await squiggles.nth(0).boundingBox();
+    expect(firstPinBox).toBeTruthy();
+    await page.mouse.click(
+      firstPinBox!.x + firstPinBox!.width / 2,
+      firstPinBox!.y - 4,
+    );
+    let pinnedChip: CdpBoxRect | null = null;
+    await expect
+      .poll(async () => {
+        pinnedChip = await findOverlappingChip();
+        return Boolean(pinnedChip);
+      })
+      .toBe(true);
+    await page.mouse.click(pinnedChip!.x, pinnedChip!.y);
+    await expect(notes).toHaveValue(`${pinnedChip!.text}\n\n\nsecerr`);
+
+    // 3. Same-match tooltip repositions after scrolling the page.
+    extensionBackend.setMatches([
+      {
+        token: "scrollerr",
+        message: "Scroll reposition issue.",
+        replacements: ["scrolled"],
+        category: "TYPOS",
+      },
+    ]);
+    await notes.evaluate((el) => {
+      document.body.style.minHeight = "1600px";
+      const ta = el as HTMLTextAreaElement;
+      ta.style.position = "absolute";
+      ta.style.left = "40px";
+      ta.style.top = "320px";
+      ta.style.height = "120px";
+      ta.value = "scrollerr";
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    let sqBefore: { x: number; y: number; width: number; height: number } | null = null;
+    await expect
+      .poll(async () => {
+        if ((await squiggles.count()) !== 1) return false;
+        const box = await squiggles.first().boundingBox();
+        if (!box || box.y < 320 || box.y > 380) return false;
+        sqBefore = box;
+        return true;
+      })
+      .toBe(true);
+    await page.mouse.move(sqBefore!.x + sqBefore!.width / 2, sqBefore!.y - 4);
+    await expect
+      .poll(async () => (await findClosedShadowRects(page, "tooltip")).length)
+      .toBe(1);
+    const [tipBefore] = await findClosedShadowRects(page, "tooltip");
+
+    await page.evaluate(() => window.scrollTo({ top: 140, behavior: "instant" }));
+    let sqAfter: { x: number; y: number; width: number; height: number } | null = null;
+    await expect
+      .poll(async () => {
+        sqAfter = await squiggles.first().boundingBox();
+        return sqAfter ? Math.abs(sqAfter.y - (sqBefore!.y - 140)) <= 2 : false;
+      })
+      .toBe(true);
+    await page.mouse.move(sqAfter!.x + sqAfter!.width / 2, sqAfter!.y - 4);
+    await expect
+      .poll(
+        async () => {
+          const [tipAfter] = await findClosedShadowRects(page, "tooltip");
+          if (!tipAfter) return false;
+          return (
+            Math.abs(tipBefore.top - tipAfter.top - (sqBefore!.y - sqAfter!.y)) <=
+            2
+          );
+        },
+        { timeout: 3_000 },
+      )
+      .toBe(true);
+
+    // 4. Hovering the badge still reveals and enables .ai-trigger with host pointer-events: none.
+    const notesBox = await notes.boundingBox();
+    expect(notesBox).toBeTruthy();
+    const badges = await findClosedShadowRects(page, "badge");
+    const notesBadge = badges.find(
+      (b) =>
+        b.x >= notesBox!.x &&
+        b.x <= notesBox!.x + notesBox!.width &&
+        b.y >= notesBox!.y &&
+        b.y <= notesBox!.y + notesBox!.height,
+    );
+    expect(notesBadge).toBeTruthy();
+    await page.mouse.move(notesBadge!.x, notesBadge!.y);
+    let trigger: CdpBoxRect | null = null;
+    await expect
+      .poll(async () => {
+        const triggers = await findClosedShadowRects(page, "ai-trigger");
+        trigger = triggers[0] || null;
+        return Boolean(trigger);
+      })
+      .toBe(true);
+    await page.mouse.click(trigger!.x, trigger!.y);
+    await expect
+      .poll(async () => (await findClosedShadowRects(page, "ai-controls")).length)
+      .toBeGreaterThan(0);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+    expect(failedRequests).toEqual([]);
   });
 });

@@ -1327,3 +1327,673 @@ test("panel rows use a uniform amber ring, not a side rail", () => {
   assert.ok(source.includes(".suggestion-box"));
 });
 
+function loadTooltipHarness({
+  innerWidth = 900,
+  innerHeight = 600,
+  tipRectHeight = 160,
+  tipOffsetHeight = 160,
+  elementFromPoint = null,
+} = {}) {
+  const documentListeners = new Map();
+  const measurementSnapshots = [];
+  const roots = [];
+
+  const makeElement = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      classList: {
+        classes: new Set(),
+        add(...classes) {
+          classes.forEach((name) => this.classes.add(name));
+        },
+        remove(...classes) {
+          classes.forEach((name) => this.classes.delete(name));
+        },
+        toggle(name, value) {
+          if (value) this.classes.add(name);
+          else this.classes.delete(name);
+        },
+        contains(name) {
+          return this.classes.has(name);
+        },
+      },
+      style: {},
+      children: [],
+      hidden: false,
+      textContent: "",
+      title: "",
+      listeners: {},
+      replaceCount: 0,
+      onmouseenter: null,
+      onmouseleave: null,
+      get offsetHeight() {
+        return el.className === "tooltip" ? tipOffsetHeight : 100;
+      },
+      getBoundingClientRect() {
+        if (el.className === "tooltip") {
+          measurementSnapshots.push({
+            left: el.style.left,
+            top: el.style.top,
+            maxHeight: el.style.maxHeight,
+            overflowY: el.style.overflowY,
+            hidden: el.hidden,
+            childCount: el.children.length,
+          });
+          return {
+            top: Number.parseFloat(el.style.top) || 0,
+            left: Number.parseFloat(el.style.left) || 0,
+            width: 288,
+            height: tipRectHeight,
+          };
+        }
+        return { top: 0, left: 0, width: 100, height: 26 };
+      },
+      contains(target) {
+        if (target === el) return true;
+        return el.children.some((child) => child?.contains?.(target));
+      },
+      appendChild(child) {
+        el.children.push(child);
+        return child;
+      },
+      replaceChildren(...nodes) {
+        el.replaceCount += 1;
+        el.children = nodes;
+      },
+      addEventListener(type, handler) {
+        el.listeners[type] = handler;
+      },
+      removeEventListener(type) {
+        delete el.listeners[type];
+      },
+      setAttribute() {},
+      remove() {},
+      attachShadow() {
+        const root = {
+          host: el,
+          children: [],
+          appendChild(child) {
+            root.children.push(child);
+            return child;
+          },
+          elementFromPoint(x, y) {
+            return typeof elementFromPoint === "function"
+              ? elementFromPoint(x, y, root)
+              : null;
+          },
+        };
+        roots.push(root);
+        return root;
+      },
+    };
+    return el;
+  };
+
+  const sandbox = {
+    document: {
+      documentElement: { appendChild() {} },
+      createElement: makeElement,
+      addEventListener(type, handler, capture) {
+        documentListeners.set(type, { handler, capture: Boolean(capture) });
+      },
+      removeEventListener(type, handler) {
+        const entry = documentListeners.get(type);
+        if (entry && entry.handler === handler) {
+          documentListeners.delete(type);
+        }
+      },
+    },
+    window: {
+      innerWidth,
+      innerHeight,
+      addEventListener() {},
+      removeEventListener() {},
+      setTimeout,
+      clearTimeout,
+    },
+    setTimeout,
+    clearTimeout,
+    globalThis: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(statusSource, sandbox);
+  vm.runInContext(source, sandbox);
+
+  const field = {
+    tagName: "TEXTAREA",
+    getBoundingClientRect: () => ({
+      top: 400,
+      bottom: 560,
+      left: 40,
+      right: 500,
+      height: 160,
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  return {
+    api: sandbox.__lexiconSuggestions,
+    field,
+    documentListeners,
+    measurementSnapshots,
+    roots,
+  };
+}
+
+function firstTooltipChip(tip) {
+  const chips = tip.children.find((child) => child.className === "chips");
+  return chips?.children?.[0] || null;
+}
+
+test("tooltipPosition keeps below when it fits and flips above using measured height", () => {
+  const { api } = loadTooltipHarness({ innerWidth: 900, innerHeight: 600 });
+
+  const below = api.tooltipPosition({ left: 100, top: 200, bottom: 217 }, 160);
+  assert.equal(below.left, 100);
+  assert.equal(below.top, 223);
+  assert.equal(below.maxHeight, null);
+
+  const flipShort = api.tooltipPosition({ left: 100, top: 480, bottom: 497 }, 108);
+  assert.equal(flipShort.top, 366);
+  assert.ok(flipShort.top + 108 <= 480 - 6);
+  assert.ok(flipShort.top >= 8);
+  assert.equal(flipShort.maxHeight, null);
+
+  const flipTall = api.tooltipPosition({ left: 100, top: 522, bottom: 539 }, 160);
+  assert.equal(flipTall.top, 356);
+  assert.ok(flipTall.top + 160 <= 522 - 6);
+  assert.ok(flipTall.top >= 8);
+  assert.equal(flipTall.maxHeight, null);
+});
+
+test("tooltipPosition clamps to the taller viewport side with maxHeight when neither side fits", () => {
+  const { api } = loadTooltipHarness({ innerWidth: 900, innerHeight: 200 });
+
+  const above = api.tooltipPosition({ left: 50, top: 100, bottom: 117 }, 160);
+  assert.equal(above.top, 8);
+  assert.equal(above.maxHeight, 86);
+  assert.ok(above.top + above.maxHeight <= 100 - 6);
+
+  const below = api.tooltipPosition({ left: 50, top: 90, bottom: 107 }, 160);
+  assert.equal(below.top, 113);
+  assert.equal(below.maxHeight, 79);
+  assert.ok(below.top + below.maxHeight <= 200 - 8);
+});
+
+test("showFieldMatchTooltip resets stale position and height caps before measuring", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["one", "two", "three", "four"],
+  };
+
+  const normal = loadTooltipHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    tipRectHeight: 159.67,
+    tipOffsetHeight: 160,
+  });
+  normal.api.showField(normal.field, [match]);
+  const tip = normal.api.fieldState(normal.field).tooltipEl;
+  tip.style.left = "880px";
+  tip.style.top = "590px";
+  tip.style.maxHeight = "60px";
+  tip.style.overflowY = "auto";
+  normal.api.showFieldMatchTooltip(normal.field, match, {
+    left: 750,
+    top: 522,
+    bottom: 539,
+  });
+  assert.equal(normal.measurementSnapshots.length, 1);
+  assert.equal(normal.measurementSnapshots[0].left, "604px");
+  assert.equal(normal.measurementSnapshots[0].top, "0px");
+  assert.equal(normal.measurementSnapshots[0].maxHeight, "");
+  assert.equal(normal.measurementSnapshots[0].overflowY, "");
+  assert.equal(normal.measurementSnapshots[0].hidden, false);
+  assert.ok(normal.measurementSnapshots[0].childCount > 0);
+  assert.equal(tip.style.left, "604px");
+  assert.equal(tip.style.top, "356px");
+  assert.equal(tip.style.maxHeight, "");
+  assert.equal(tip.style.overflowY, "");
+
+  const tight = loadTooltipHarness({
+    innerWidth: 900,
+    innerHeight: 200,
+    tipRectHeight: 160,
+    tipOffsetHeight: 160,
+  });
+  tight.api.showField(tight.field, [match]);
+  tight.api.showFieldMatchTooltip(tight.field, match, {
+    left: 50,
+    top: 100,
+    bottom: 117,
+  });
+  const tightTip = tight.api.fieldState(tight.field).tooltipEl;
+  assert.equal(tightTip.style.top, "8px");
+  assert.equal(tightTip.style.maxHeight, "86px");
+  assert.equal(tightTip.style.overflowY, "auto");
+});
+
+test("showMatchTooltip resets stale position and height caps before measuring", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["one", "two", "three", "four"],
+  };
+  const h = loadTooltipHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    tipRectHeight: 159.67,
+    tipOffsetHeight: 160,
+  });
+  h.api.show(h.field, [match]);
+  const tip = h.api.state().tooltipEl;
+  tip.style.left = "880px";
+  tip.style.top = "590px";
+  tip.style.maxHeight = "60px";
+  tip.style.overflowY = "auto";
+  h.api.showMatchTooltip(match, { left: 750, top: 522, bottom: 539 });
+  assert.equal(h.measurementSnapshots[0].left, "604px");
+  assert.equal(h.measurementSnapshots[0].top, "0px");
+  assert.equal(h.measurementSnapshots[0].maxHeight, "");
+  assert.equal(h.measurementSnapshots[0].overflowY, "");
+  assert.equal(tip.style.top, "356px");
+});
+
+test("showFieldMatchTooltip preserves DOM nodes when re-triggered for the same match", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  const h = loadTooltipHarness();
+  h.api.showField(h.field, [match]);
+  const state = h.api.fieldState(h.field);
+  const rect = { left: 100, top: 200, bottom: 217 };
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: false });
+  const chip = firstTooltipChip(state.tooltipEl);
+  const replaceCount = state.tooltipEl.replaceCount;
+  assert.ok(chip);
+  assert.equal(h.documentListeners.has("mousedown"), false);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: false });
+  assert.equal(state.tooltipEl.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(state.tooltipEl), chip);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+  assert.equal(state.tooltipEl.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(state.tooltipEl), chip);
+  assert.equal(state.tooltipPinned, true);
+  assert.equal(h.documentListeners.has("mousedown"), true);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+  assert.equal(state.tooltipEl.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(state.tooltipEl), chip);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: false });
+  assert.equal(state.tooltipEl.replaceCount, replaceCount);
+  assert.equal(state.tooltipPinned, true);
+});
+
+test("showMatchTooltip preserves DOM nodes when re-triggered for the same match", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  const h = loadTooltipHarness();
+  h.api.show(h.field, [match]);
+  const tip = h.api.state().tooltipEl;
+  const rect = { left: 100, top: 200, bottom: 217 };
+
+  h.api.showMatchTooltip(match, rect, { pinned: false });
+  const chip = firstTooltipChip(tip);
+  const replaceCount = tip.replaceCount;
+  assert.ok(chip);
+
+  h.api.showMatchTooltip(match, rect, { pinned: false });
+  assert.equal(tip.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(tip), chip);
+
+  h.api.showMatchTooltip(match, rect, { pinned: true });
+  assert.equal(tip.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(tip), chip);
+  assert.equal(h.documentListeners.has("mousedown"), true);
+
+  h.api.showMatchTooltip(match, rect, { pinned: true });
+  assert.equal(tip.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(tip), chip);
+});
+
+test("pinned multi-field tooltip ignores closed-shadow mousedown inside tooltip or badge", () => {
+  let hitNode = null;
+  const h = loadTooltipHarness({ elementFromPoint: () => hitNode });
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  h.api.showField(h.field, [match]);
+  const state = h.api.fieldState(h.field);
+  const rect = { left: 100, top: 200, bottom: 217 };
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+  const chip = firstTooltipChip(state.tooltipEl);
+  const outside = h.documentListeners.get("mousedown").handler;
+
+  hitNode = chip;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 120, clientY: 230 });
+  assert.equal(state.tooltipEl.hidden, false);
+
+  hitNode = state.badgeEl;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 460, clientY: 540 });
+  assert.equal(state.tooltipEl.hidden, false);
+
+  hitNode = state.panelEl;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 300, clientY: 300 });
+  assert.equal(state.tooltipEl.hidden, true);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+  hitNode = null;
+  h.documentListeners.get("mousedown").handler({
+    target: state.host,
+    composedPath: () => [state.host],
+    clientX: 120,
+    clientY: 230,
+  });
+  assert.equal(state.tooltipEl.hidden, true);
+
+  h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+  const pageEl = { tagName: "DIV" };
+  h.documentListeners.get("mousedown").handler({
+    target: pageEl,
+    composedPath: () => [pageEl],
+    clientX: 10,
+    clientY: 10,
+  });
+  assert.equal(state.tooltipEl.hidden, true);
+});
+
+test("pinned legacy tooltip ignores closed-shadow mousedown inside tooltip or badge", () => {
+  let hitNode = null;
+  const h = loadTooltipHarness({ elementFromPoint: () => hitNode });
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  h.api.show(h.field, [match]);
+  const state = h.api.state();
+  const rect = { left: 100, top: 200, bottom: 217 };
+
+  h.api.showMatchTooltip(match, rect, { pinned: true });
+  const chip = firstTooltipChip(state.tooltipEl);
+  const outside = h.documentListeners.get("mousedown").handler;
+
+  hitNode = chip;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 120, clientY: 230 });
+  assert.equal(state.tooltipEl.hidden, false);
+
+  hitNode = state.badgeEl;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 460, clientY: 540 });
+  assert.equal(state.tooltipEl.hidden, false);
+
+  hitNode = state.panelEl;
+  outside({ target: state.host, composedPath: () => [state.host], clientX: 300, clientY: 300 });
+  assert.equal(state.tooltipEl.hidden, true);
+});
+
+test("isSuggestionUiFocus matches both fieldHost and legacy state.host", () => {
+  const h = loadTooltipHarness();
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  h.api.showField(h.field, [match]);
+  const multiHost = h.api.fieldState(h.field).host;
+  assert.equal(h.api.isSuggestionUiFocus({ target: multiHost }), true);
+  assert.equal(
+    h.api.isSuggestionUiFocus({ target: {}, composedPath: () => [multiHost] }),
+    true,
+  );
+
+  h.api.show(h.field, [match]);
+  const legacyHost = h.api.state().host;
+  assert.equal(h.api.isSuggestionUiFocus({ target: legacyHost }), true);
+  assert.equal(
+    h.api.isSuggestionUiFocus({ target: {}, composedPath: () => [legacyHost] }),
+    true,
+  );
+  assert.equal(
+    h.api.isSuggestionUiFocus({ target: {}, composedPath: () => [] }),
+    false,
+  );
+});
+
+test("same-match tooltip repositions when anchor rect or viewport changes and skips reflow when unchanged", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+
+  const multi = loadTooltipHarness({ innerWidth: 900, innerHeight: 600 });
+  multi.api.showField(multi.field, [match]);
+  const multiState = multi.api.fieldState(multi.field);
+  const rect1 = { left: 100, top: 200, right: 160, bottom: 217 };
+
+  multi.api.showFieldMatchTooltip(multi.field, match, rect1, { pinned: false });
+  const chip = firstTooltipChip(multiState.tooltipEl);
+  const replaceCount = multiState.tooltipEl.replaceCount;
+  assert.equal(multi.measurementSnapshots.length, 1);
+  assert.equal(multiState.tooltipEl.style.top, "223px");
+
+  // Unchanged rect + viewport skips re-measurement.
+  multi.api.showFieldMatchTooltip(multi.field, match, { ...rect1 }, { pinned: false });
+  assert.equal(multi.measurementSnapshots.length, 1);
+  assert.equal(multiState.tooltipEl.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(multiState.tooltipEl), chip);
+
+  // Scrolled anchor rect repositions without rebuilding DOM.
+  const rect2 = { left: 100, top: 80, right: 160, bottom: 97 };
+  multi.api.showFieldMatchTooltip(multi.field, match, rect2, { pinned: false });
+  assert.equal(multi.measurementSnapshots.length, 2);
+  assert.equal(multiState.tooltipEl.replaceCount, replaceCount);
+  assert.equal(firstTooltipChip(multiState.tooltipEl), chip);
+  assert.equal(multiState.tooltipEl.style.top, "103px");
+
+  // Legacy single-field path behaves identically on anchor rect change.
+  const legacy = loadTooltipHarness({ innerWidth: 900, innerHeight: 600 });
+  legacy.api.show(legacy.field, [match]);
+  const legacyTip = legacy.api.state().tooltipEl;
+  legacy.api.showMatchTooltip(match, rect1, { pinned: false });
+  const legacyChip = firstTooltipChip(legacyTip);
+  const legacyReplaces = legacyTip.replaceCount;
+  assert.equal(legacy.measurementSnapshots.length, 1);
+  assert.equal(legacyTip.style.top, "223px");
+
+  legacy.api.showMatchTooltip(match, { ...rect1 }, { pinned: false });
+  assert.equal(legacy.measurementSnapshots.length, 1);
+
+  legacy.api.showMatchTooltip(match, rect2, { pinned: false });
+  assert.equal(legacy.measurementSnapshots.length, 2);
+  assert.equal(legacyTip.replaceCount, legacyReplaces);
+  assert.equal(firstTooltipChip(legacyTip), legacyChip);
+  assert.equal(legacyTip.style.top, "103px");
+});
+
+test("same-match tooltip repositions when viewport size changes", () => {
+  const match = {
+    offset: 0,
+    length: 6,
+    message: "Spelling issue",
+    replacements: ["fixed"],
+  };
+  const windowObj = {
+    innerWidth: 900,
+    innerHeight: 600,
+    addEventListener() {},
+    removeEventListener() {},
+    setTimeout,
+    clearTimeout,
+  };
+  const sandbox = {
+    document: {
+      documentElement: { appendChild() {} },
+      createElement(tag) {
+        const el = {
+          tagName: tag.toUpperCase(),
+          className: "",
+          classList: {
+            classes: new Set(),
+            add(...classes) { classes.forEach((n) => this.classes.add(n)); },
+            remove(...classes) { classes.forEach((n) => this.classes.delete(n)); },
+            toggle(n, v) { if (v) this.classes.add(n); else this.classes.delete(n); },
+            contains(n) { return this.classes.has(n); },
+          },
+          style: {},
+          children: [],
+          hidden: false,
+          textContent: "",
+          title: "",
+          scrollTop: 0,
+          offsetHeight: 160,
+          onmouseenter: null,
+          onmouseleave: null,
+          getBoundingClientRect() {
+            return { top: 0, left: 0, width: 288, height: 160 };
+          },
+          contains(target) {
+            return target === el || el.children.some((c) => c?.contains?.(target));
+          },
+          appendChild(child) { el.children.push(child); return child; },
+          replaceChildren(...nodes) { el.children = nodes; },
+          addEventListener() {},
+          removeEventListener() {},
+          setAttribute() {},
+          remove() {},
+          attachShadow() {
+            return { children: [], appendChild(c) { this.children.push(c); return c; } };
+          },
+        };
+        return el;
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    window: windowObj,
+    setTimeout,
+    clearTimeout,
+    globalThis: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(statusSource, sandbox);
+  vm.runInContext(source, sandbox);
+  const api = sandbox.__lexiconSuggestions;
+  const field = {
+    tagName: "TEXTAREA",
+    getBoundingClientRect: () => ({ top: 200, bottom: 500, left: 40, right: 500, height: 300 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const rect = { left: 100, top: 300, right: 160, bottom: 317 };
+
+  api.showField(field, [match]);
+  api.showFieldMatchTooltip(field, match, rect, { pinned: false });
+  const tip = api.fieldState(field).tooltipEl;
+  assert.equal(tip.style.top, "323px");
+
+  // Shrink viewport height so tooltip must flip above.
+  windowObj.innerHeight = 400;
+  api.showFieldMatchTooltip(field, match, rect, { pinned: false });
+  assert.equal(tip.style.top, "134px");
+});
+
+test("rendering a new match resets tooltip scrollTop to 0", () => {
+  const match1 = { offset: 0, length: 3, message: "First", replacements: ["one"] };
+  const match2 = { offset: 5, length: 3, message: "Second", replacements: ["two"] };
+  const rect = { left: 100, top: 200, right: 160, bottom: 217 };
+
+  const multi = loadTooltipHarness();
+  multi.api.showField(multi.field, [match1, match2]);
+  const multiTip = multi.api.fieldState(multi.field).tooltipEl;
+  multi.api.showFieldMatchTooltip(multi.field, match1, rect);
+  multiTip.scrollTop = 48;
+  multi.api.showFieldMatchTooltip(multi.field, match2, rect);
+  assert.equal(multiTip.scrollTop, 0);
+
+  const legacy = loadTooltipHarness();
+  legacy.api.show(legacy.field, [match1, match2]);
+  const legacyTip = legacy.api.state().tooltipEl;
+  legacy.api.showMatchTooltip(match1, rect);
+  legacyTip.scrollTop = 48;
+  legacy.api.showMatchTooltip(match2, rect);
+  assert.equal(legacyTip.scrollTop, 0);
+});
+
+test("isInsideTooltipOrBadge guards elementFromPoint against non-finite coordinates", () => {
+  let calls = 0;
+  const h = loadTooltipHarness({
+    elementFromPoint: () => {
+      calls += 1;
+      return h.api.fieldState(h.field).tooltipEl;
+    },
+  });
+  const match = { offset: 0, length: 6, message: "Issue", replacements: ["fix"] };
+  h.api.showField(h.field, [match]);
+  const state = h.api.fieldState(h.field);
+  const rect = { left: 100, top: 200, right: 160, bottom: 217 };
+
+  for (const coords of [
+    { clientX: NaN, clientY: 230 },
+    { clientX: 120, clientY: Infinity },
+    { clientX: undefined, clientY: 230 },
+  ]) {
+    h.api.showFieldMatchTooltip(h.field, match, rect, { pinned: true });
+    h.documentListeners.get("mousedown").handler({
+      target: state.host,
+      composedPath: () => [state.host],
+      ...coords,
+    });
+    assert.equal(state.tooltipEl.hidden, true);
+  }
+  assert.equal(calls, 0);
+});
+
+test("overlay hosts disable pointer events while interactive elements opt back in", () => {
+  const h = loadTooltipHarness();
+  const match = { offset: 0, length: 6, message: "Issue", replacements: ["fix"] };
+  h.api.showField(h.field, [match]);
+  const multiHost = h.api.fieldState(h.field).host;
+  assert.equal(multiHost.style.pointerEvents, "none");
+
+  h.api.show(h.field, [match]);
+  const legacyHost = h.api.state().host;
+  assert.equal(legacyHost.style.pointerEvents, "none");
+
+  const css = h.roots[0].children[0].textContent;
+  for (const selector of [".badge{", ".badge-group{", ".panel{", ".tooltip{"]) {
+    const start = css.indexOf(selector);
+    assert.ok(start >= 0, `missing rule for ${selector}`);
+    const end = css.indexOf("}", start);
+    assert.ok(
+      css.slice(start, end).includes("pointer-events:auto"),
+      `${selector} must declare pointer-events:auto`,
+    );
+  }
+});
+

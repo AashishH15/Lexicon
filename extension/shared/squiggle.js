@@ -313,14 +313,25 @@
     }
   }
 
+  // Closed shadow roots retarget document capture-phase pointer events to the
+  // overlay host. Skip hit-testing so overlapping squiggles cannot hijack or
+  // rebuild the active tooltip during hover or click.
+  function isOverSuggestionUi(event) {
+    const ui = globalThis.__lexiconSuggestions;
+    if (!ui || typeof ui.isSuggestionUiFocus !== "function") {
+      return false;
+    }
+    return Boolean(ui.isSuggestionUiFocus(event));
+  }
+
   function onPointerMove(event) {
-    if (!state) return;
+    if (!state || isOverSuggestionUi(event)) return;
     const hit = findHit(event.clientX, event.clientY);
     if (hit && activeIndex !== hit.index) activate(hit, false);
   }
 
   function onPointerDown(event) {
-    if (!state) return;
+    if (!state || isOverSuggestionUi(event)) return;
     const hit = findHit(event.clientX, event.clientY);
     if (hit) activate(hit, true);
   }
@@ -539,6 +550,7 @@
   }
 
   function onFieldPointerMove(event) {
+    if (isOverSuggestionUi(event)) return;
     let selectedState = null;
     let selectedHit = null;
     const states = [...fieldStates.values()];
@@ -555,6 +567,7 @@
   }
 
   function onFieldPointerDown(event) {
+    if (isOverSuggestionUi(event)) return;
     const states = [...fieldStates.values()];
     for (let i = states.length - 1; i >= 0; i--) {
       const hit = findFieldHit(states[i], event.clientX, event.clientY);
