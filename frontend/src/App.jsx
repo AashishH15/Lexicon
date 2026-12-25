@@ -678,6 +678,7 @@ export default function App() {
   const deepBaselineRequestRef = useRef(null);
   const deepRequestRef = useRef(null);
   const grammarSnapshotRef = useRef("");
+  const proofreadApplyRef = useRef(false);
   const transformRunningRef = useRef(false);
   const cancelTransformRef = useRef(false);
   const runIdRef = useRef(0);
@@ -1803,7 +1804,7 @@ export default function App() {
       // Re-emphasize the squiggle under the caret so the user can see which
       // suggestion Ctrl/Cmd+Alt+A / +D will target.
       setGrammarMatches((current) => {
-        if (current.length === 0) {
+        if (current.length === 0 || activeToolRef.current !== "Proofread") {
           return current;
         }
         applyGrammarDecorations(
@@ -2443,27 +2444,39 @@ export default function App() {
     if (isDeep) {
       deepApplyRef.current = true;
     }
-    if (match.action === "remove") {
-      applySuggestion(editor, match.id, "", match);
-    } else if (shouldReplaceSentence(match)) {
-      const { map } = buildTextWithMap(editor.state.doc);
-      const from = map[match.sentenceOffset];
-      const last = map[match.sentenceOffset + match.sentenceLength - 1];
-      if (from != null && last != null) {
-        editor
-          .chain()
-          .focus()
-          .insertContentAt({ from, to: last + 1 }, replacement)
-          .command(({ tr, dispatch }) => {
-            if (dispatch) tr.setMeta(grammarPluginKey, { removeId: match.id });
-            return true;
-          })
-          .run();
+    if (!isDeep) {
+      proofreadApplyRef.current = true;
+    }
+    try {
+      if (match.action === "remove") {
+        applySuggestion(editor, match.id, "", match);
+      } else if (shouldReplaceSentence(match)) {
+        const { map } = buildTextWithMap(editor.state.doc);
+        const from = map[match.sentenceOffset];
+        const last = map[match.sentenceOffset + match.sentenceLength - 1];
+        if (from != null && last != null) {
+          editor
+            .chain()
+            .focus()
+            .insertContentAt({ from, to: last + 1 }, replacement)
+            .command(({ tr, dispatch }) => {
+              if (dispatch) tr.setMeta(grammarPluginKey, { removeId: match.id });
+              return true;
+            })
+            .run();
+        } else {
+          applySuggestion(editor, match.id, replacement, match);
+        }
       } else {
         applySuggestion(editor, match.id, replacement, match);
       }
-    } else {
-      applySuggestion(editor, match.id, replacement, match);
+      if (!isDeep) {
+        grammarSnapshotRef.current = buildTextWithMap(editor.state.doc).text;
+      }
+    } finally {
+      if (!isDeep) {
+        proofreadApplyRef.current = false;
+      }
     }
     setGrammarMatches((current) => {
       const next = current.filter((m) => m.id !== match.id);
@@ -2624,7 +2637,20 @@ export default function App() {
       tr = tr.insertText(replacement, from, to);
     });
     tr.setMeta(grammarPluginKey, { decorations: DecorationSet.empty });
-    editor.view.dispatch(tr);
+    const isDeep = activeToolRef.current === DEEP_PROOFREAD_TOOL;
+    if (!isDeep) {
+      proofreadApplyRef.current = true;
+    }
+    try {
+      editor.view.dispatch(tr);
+      if (!isDeep) {
+        grammarSnapshotRef.current = buildTextWithMap(editor.state.doc).text;
+      }
+    } finally {
+      if (!isDeep) {
+        proofreadApplyRef.current = false;
+      }
+    }
 
     setActiveErrorId(null);
     activeErrorRef.current = null;
@@ -4100,10 +4126,21 @@ export default function App() {
   // 300-400ms is the sweet spot
   const GRAMMAR_DEBOUNCE_MS = 350;
   function scheduleCheck(immediate = false) {
+    if (proofreadApplyRef.current) {
+      return;
+    }
+    const toolActive = activeToolRef.current === "Proofread";
+    const textUnchanged = Boolean(
+      toolActive &&
+        editor &&
+        !checkTimer.current &&
+        buildTextWithMap(editor.state.doc).text === grammarSnapshotRef.current,
+    );
     const plan = planProofreadCheck({
-      toolActive: activeToolRef.current === "Proofread",
+      toolActive,
       autoRecheck: proofreadAutoRecheckRef.current,
       immediate,
+      textUnchanged,
     });
     if (plan === "ignore") {
       return;
@@ -4113,7 +4150,12 @@ export default function App() {
       checkTimer.current = null;
     }
     grammarRunRef.current?.invalidate();
-    if (grammarMatches.length > 0 || activeErrorId != null) {
+    if (
+      grammarMatches.length > 0 ||
+      matchesRef.current.length > 0 ||
+      activeErrorId != null
+    ) {
+      matchesRef.current = [];
       setGrammarMatches([]);
       setActiveErrorId(null);
       activeErrorRef.current = null;
@@ -4123,6 +4165,13 @@ export default function App() {
       }
     }
     if (plan === "clear-only") {
+      if (editor) {
+        clearGrammarDecorations(editor);
+      }
+      grammarSnapshotRef.current = "";
+      activeToolRef.current = "";
+      setActiveTool("");
+      setChecking(false);
       return;
     }
     if (plan === "run-now") {
