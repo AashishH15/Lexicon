@@ -13,7 +13,13 @@ if [ ! -d "backend/venv" ]; then
   python3 -m venv backend/venv
   # shellcheck disable=SC1091
   source backend/venv/bin/activate
-  pip install -r backend/requirements.txt
+  # Remove the venv on failure. The next run skips setup when the folder exists.
+  pip install --require-hashes -r backend/requirements.txt || {
+    status=$?
+    rm -rf backend/venv
+    echo "Python dependency setup failed. The incomplete backend/venv was removed." >&2
+    exit "$status"
+  }
 else
   source backend/venv/bin/activate
 fi
