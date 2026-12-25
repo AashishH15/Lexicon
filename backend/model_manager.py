@@ -12,7 +12,9 @@ done here — the file just lands on disk, ready for the loader to pick up.
 """
 
 import concurrent.futures
+import hashlib
 import os
+import re
 import shutil
 import sys
 import threading
@@ -27,6 +29,8 @@ NUM_DOWNLOAD_WORKERS = 4
 # Safety margin added to the expected download size when checking free disk
 # space, so we don't start a multi-GB download that the disk can't finish.
 SPACE_MARGIN_BYTES = 200 * 1024 * 1024
+
+HASH_CHUNK_BYTES = 8 * 1024 * 1024
 
 # Pinned models. `filename` must exactly match the repo's GGUF file.
 # `revision` is a commit, because a branch such as `main` can change its files.
@@ -138,6 +142,33 @@ def legacy_model_path(model_key: str = DEFAULT_MODEL_KEY) -> str | None:
     return None
 
 
+def _staged_model_path(model_key: str) -> str:
+    """Path that holds a download until its digest is verified.
+
+    The revision in the name prevents a resume with parts from another revision.
+    """
+    revision = MODELS[model_key]["revision"][:12]
+    return f"{primary_model_path(model_key)}.{revision}.partial"
+
+
+# Older app versions did not put a revision in the names of unfinished downloads.
+_PARTIAL_SUFFIX = re.compile(r"(\.[0-9a-f]{12}\.partial)?(\.part_\d+|\.tmp)?")
+
+
+def _partial_files(model_key: str) -> list[str]:
+    """Paths of unfinished downloads for a tier, from any revision or app version."""
+    bases = [primary_model_path(model_key), legacy_model_path(model_key)]
+    names = [os.path.basename(base) for base in bases if base]
+    folder = models_dir()
+    found = []
+    for entry in os.listdir(folder):
+        for name in names:
+            suffix = entry.removeprefix(name)
+            if suffix and suffix != entry and _PARTIAL_SUFFIX.fullmatch(suffix):
+                found.append(os.path.join(folder, entry))
+    return found
+
+
 def model_path(model_key: str = DEFAULT_MODEL_KEY) -> str:
     """Absolute path to the GGUF file for `model_key` (whether or not present).
 
@@ -187,6 +218,56 @@ def _is_structurally_valid_model_file(path: str | None, spec: dict) -> bool:
             return fh.read(4) == b"GGUF"
     except OSError:
         return False
+
+
+# Digest results for this process. The key changes when a file changes.
+_DIGEST_RESULTS: dict[tuple, bool] = {}
+_DIGEST_LOCK = threading.Lock()
+
+
+def _digest_cache_key(path: str, info: os.stat_result, expected: str) -> tuple:
+    """Identify one version of a file and the digest that it must match.
+
+    The device and inode stay the same after a rename. A promoted download thus
+    keeps its result. Some file systems report inode 0 for every file. The path
+    then keeps different files apart.
+    """
+    location = (info.st_dev, info.st_ino) if info.st_ino else os.path.realpath(path)
+    # A float st_mtime cannot represent each 100 ns step of an NTFS time.
+    return (location, info.st_size, info.st_mtime_ns, expected)
+
+
+def _matches_pinned_digest(path: str, spec: dict, cancel_key: str | None = None) -> bool:
+    """Return whether the file has the exact size and SHA-256 digest of its pin.
+
+    Raise OSError when the file cannot be read or changes during the check. The
+    caller can then reject the file without a claim that its bytes are wrong.
+    """
+    expected = spec.get("sha256") or ""
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        return False
+    before = os.stat(path)
+    if before.st_size != spec["size"]:
+        return False
+    key = _digest_cache_key(path, before, expected)
+    with _DIGEST_LOCK:
+        known = _DIGEST_RESULTS.get(key)
+    if known is not None:
+        return known
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while chunk := fh.read(HASH_CHUNK_BYTES):
+            digest.update(chunk)
+            if cancel_key is not None and _is_cancelled(cancel_key):
+                raise RuntimeError(f"Download of {cancel_key} cancelled by user.")
+    if _digest_cache_key(path, os.stat(path), expected) != key:
+        raise OSError("The model file changed during its integrity check.")
+
+    matches = digest.hexdigest() == expected
+    with _DIGEST_LOCK:
+        _DIGEST_RESULTS[key] = matches
+    return matches
 
 
 def is_model_file_available(model_key: str) -> bool:
@@ -448,10 +529,7 @@ def delete_model(model_key: str) -> None:
         primary = primary_model_path(model_key)
         legacy = legacy_model_path(model_key)
         failures = []
-        candidates = [primary, legacy, f"{primary}.tmp"]
-        for i in range(16):
-            candidates.append(f"{primary}.part_{i}")
-        for path in candidates:
+        for path in [primary, legacy, *_partial_files(model_key)]:
             if path and os.path.exists(path):
                 try:
                     os.remove(path)
@@ -501,31 +579,28 @@ def _download_model_locked(model_key: str) -> dict:
         "error": None,
     }
 
-    if is_primary_installed(model_key):
-        MODEL_STATUS[model_key]["state"] = "ready"
-        MODEL_STATUS[model_key]["bytes_done"] = MODELS[model_key]["size"]
-        legacy_path = legacy_model_path(model_key)
-        if legacy_path and is_legacy_installed(model_key):
-            cleanup_res = cleanup_legacy_model(model_key, primary_verified=True)
-            if cleanup_res.get("cleaned"):
-                MODEL_STATUS[model_key]["legacy_reclaimed"] = True
-                MODEL_STATUS[model_key]["reclaimed_message"] = (
-                    "Upgrade complete! Removed previous model file to reclaim "
-                    f"{cleanup_res.get('reclaimed_gb', 'disk space')} of disk space."
-                )
-            elif cleanup_res.get("error"):
-                MODEL_STATUS[model_key]["cleanup_error"] = cleanup_res["error"]
-        return dict(MODEL_STATUS[model_key])
-
-    needed = int(MODELS[model_key]["size"] * 1.05)
-    if _free_space(models_dir()) < needed:
-        MODEL_STATUS[model_key]["state"] = "error"
-        MODEL_STATUS[model_key]["error"] = "Not enough free disk space to download the model."
-        raise RuntimeError(MODEL_STATUS[model_key]["error"])
-
     had_legacy = is_legacy_installed(model_key)
 
     try:
+        if is_primary_installed(model_key):
+            MODEL_STATUS[model_key]["state"] = "verifying"
+            if _matches_pinned_digest(
+                primary_model_path(model_key), MODELS[model_key], cancel_key=model_key
+            ):
+                MODEL_STATUS[model_key]["state"] = "ready"
+                MODEL_STATUS[model_key]["bytes_done"] = MODELS[model_key]["size"]
+                if had_legacy:
+                    cleanup_res = cleanup_legacy_model(model_key, primary_verified=True)
+                    if cleanup_res.get("cleaned"):
+                        MODEL_STATUS[model_key]["legacy_reclaimed"] = True
+                        MODEL_STATUS[model_key]["reclaimed_message"] = (
+                            "Upgrade complete! Removed previous model file to reclaim "
+                            f"{cleanup_res.get('reclaimed_gb', 'disk space')} of disk space."
+                        )
+                    elif cleanup_res.get("error"):
+                        MODEL_STATUS[model_key]["cleanup_error"] = cleanup_res["error"]
+                return dict(MODEL_STATUS[model_key])
+
         MODEL_STATUS[model_key]["state"] = "downloading"
         path = _stream_download(model_key)
         if _is_cancelled(model_key):
@@ -836,45 +911,63 @@ def _parallel_chunk_download(
     return dest
 
 
+def _fail_download(model_key: str, message: str) -> None:
+    """Record a message that is safe to show, then raise it."""
+    MODEL_STATUS[model_key]["error"] = message
+    raise RuntimeError(message)
+
+
 def _stream_download(model_key: str) -> str:
-    """Stream the pinned GGUF to disk with 4-worker chunk acceleration."""
+    """Download the pinned GGUF, verify its digest, and move it to its final path."""
     spec = MODELS[model_key]
     dest = primary_model_path(model_key)
-    url = hf_hub_url(
-        repo_id=spec["repo_id"],
-        filename=spec["filename"],
-        revision=spec["revision"],
-    )
+    staged = _staged_model_path(model_key)
 
-    resume_pos = os.path.getsize(dest) if os.path.exists(dest) else 0
-    expected_min = int(spec["size"] * 0.95)
-    invalid_existing = resume_pos >= expected_min
-    if 4 <= resume_pos < expected_min:
-        try:
-            with open(dest, "rb") as fh:
-                invalid_existing = fh.read(4) != b"GGUF"
-        except OSError:
-            invalid_existing = True
-    if invalid_existing:
-        try:
-            os.remove(dest)
-        except OSError as exc:
-            raise RuntimeError(f"Could not replace invalid model file: {exc}") from exc
-        resume_pos = 0
-
-    if 0 < resume_pos < expected_min and not os.path.exists(f"{dest}.part_0"):
+    # The caller found no usable file at the final path.
+    if os.path.exists(dest):
         try:
             os.remove(dest)
         except OSError as exc:
             raise RuntimeError(f"Could not replace partial model file: {exc}") from exc
 
-    return _parallel_chunk_download(
-        url=url,
-        dest=dest,
-        total_size=spec["size"],
-        model_key=model_key,
-        num_workers=NUM_DOWNLOAD_WORKERS,
-    )
+    staged_complete = os.path.exists(staged) and os.path.getsize(staged) == spec["size"]
+    for path in _partial_files(model_key):
+        if path.startswith(f"{staged}.part_") or (path == staged and staged_complete):
+            continue
+        try:
+            os.remove(path)
+        except OSError as exc:
+            if path.startswith(staged):
+                raise RuntimeError(f"Could not replace partial model file: {exc}") from exc
+            # No download reads the other names. The next download removes a locked file.
+
+    if not staged_complete:
+        if _free_space(models_dir()) < int(spec["size"] * 1.05):
+            _fail_download(model_key, "Not enough free disk space to download the model.")
+        url = hf_hub_url(
+            repo_id=spec["repo_id"],
+            filename=spec["filename"],
+            revision=spec["revision"],
+        )
+        _parallel_chunk_download(
+            url=url,
+            dest=staged,
+            total_size=spec["size"],
+            model_key=model_key,
+            num_workers=NUM_DOWNLOAD_WORKERS,
+        )
+
+    MODEL_STATUS[model_key]["state"] = "verifying"
+    if not _matches_pinned_digest(staged, spec, cancel_key=model_key):
+        for path in _partial_files(model_key):
+            if path.startswith(staged):
+                os.remove(path)
+        _fail_download(
+            model_key,
+            "The downloaded model failed its integrity check. Try the download again.",
+        )
+    os.replace(staged, dest)
+    return dest
 
 
 if __name__ == "__main__":
