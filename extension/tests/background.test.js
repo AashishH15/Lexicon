@@ -13,11 +13,13 @@ const sentMessages = [];
 let storedSettings = {};
 let storedPairingToken = null;
 let messageHandler;
+let commandHandler;
 
 globalThis.browser = {
   runtime: {
     id: "test-extension",
     getManifest: () => ({ version: "test" }),
+    getURL: (path) => `chrome-extension://test-extension/${path}`,
     onInstalled: { addListener() {} },
     onMessage: {
       addListener(handler) {
@@ -26,7 +28,11 @@ globalThis.browser = {
     },
   },
   commands: {
-    onCommand: { addListener() {} },
+    onCommand: {
+      addListener(handler) {
+        commandHandler = handler;
+      },
+    },
   },
   storage: {
     local: {
@@ -1185,4 +1191,433 @@ test("pairing messages reject content script senders", async () => {
     storedPairingToken = previousToken;
     globalThis.fetch = previousFetch;
   }
+});
+
+const POPUP_URL = "chrome-extension://test-extension/popup.html";
+const EXTENSION_PAGE_REQUESTS = [
+  {
+    type: "lexicon:content-command",
+    tabId: 7,
+    message: { type: "lexicon:get-text" },
+  },
+  { type: "lexicon:set-site-disabled", site: "victim.test", disabled: true },
+  { type: "lexicon:set-paused", paused: true },
+  { type: "lexicon:set-deep-auto-run", enabled: true },
+  { type: "lexicon:remove-from-dictionary", word: "Keep" },
+  { type: "lexicon:sync-dictionary" },
+  { type: "lexicon:get-ai-status" },
+];
+
+function guardSettings() {
+  return {
+    paused: false,
+    deepAutoRun: false,
+    disabledSites: [],
+    userDictionary: ["Keep"],
+  };
+}
+
+// Returns the response and every side effect the background produced.
+async function sendAndRecord(message, sender) {
+  const previousFetch = globalThis.fetch;
+  const previousSet = globalThis.browser.storage.local.set;
+  const effects = [];
+  storedSettings = guardSettings();
+  sentMessages.length = 0;
+  globalThis.fetch = async (url) => {
+    effects.push(`fetch ${url}`);
+    throw new Error("offline");
+  };
+  globalThis.browser.storage.local.set = async (value) => {
+    effects.push("storage");
+    return previousSet(value);
+  };
+  try {
+    const response = await messageHandler(message, sender);
+    effects.push(...sentMessages.map((sent) => `tab ${sent.message.type}`));
+    return { response, effects };
+  } finally {
+    globalThis.fetch = previousFetch;
+    globalThis.browser.storage.local.set = previousSet;
+  }
+}
+
+const UNTRUSTED_SENDERS = {
+  "a content script": {
+    id: "test-extension",
+    tab: { id: 7 },
+    frameId: 0,
+    url: "https://forms.example.test/",
+  },
+  "a tab without a URL": { id: "test-extension", tab: { id: 7 }, frameId: 0 },
+  "a URL that only contains the extension origin": {
+    id: "test-extension",
+    tab: { id: 7 },
+    frameId: 0,
+    url: `https://evil.test/${POPUP_URL}`,
+  },
+  "an extension ID with a matching prefix": {
+    id: "test-extension",
+    tab: { id: 7 },
+    frameId: 0,
+    url: "chrome-extension://test-extension-other/popup.html",
+  },
+  "a web URL without a tab": {
+    id: "test-extension",
+    url: "https://forms.example.test/",
+  },
+  "another extension": { id: "other-extension", url: POPUP_URL },
+};
+
+for (const [name, sender] of Object.entries(UNTRUSTED_SENDERS)) {
+  test(`extension page messages reject ${name}`, async () => {
+    for (const message of EXTENSION_PAGE_REQUESTS) {
+      const { response, effects } = await sendAndRecord(message, sender);
+      assert.deepEqual(
+        response,
+        { ok: false, error: "forbidden" },
+        `${message.type} must be forbidden`,
+      );
+      assert.deepEqual(effects, [], `${message.type} must have no effect`);
+      assert.deepEqual(storedSettings, guardSettings());
+    }
+  });
+}
+
+const EXTENSION_PAGE_SENDERS = {
+  "the toolbar popup": { id: "test-extension", url: POPUP_URL },
+  "an extension page in a tab": {
+    id: "test-extension",
+    tab: { id: 9, url: POPUP_URL },
+    frameId: 0,
+    url: POPUP_URL,
+  },
+};
+
+for (const [name, sender] of Object.entries(EXTENSION_PAGE_SENDERS)) {
+  test(`extension page messages accept ${name}`, async () => {
+    for (const message of EXTENSION_PAGE_REQUESTS) {
+      const { response } = await sendAndRecord(message, sender);
+      assert.notEqual(response?.error, "forbidden", message.type);
+      if (message.type === "lexicon:set-paused") {
+        assert.equal(storedSettings.paused, true);
+      }
+      if (message.type === "lexicon:set-site-disabled") {
+        assert.deepEqual(storedSettings.disabledSites, ["victim.test"]);
+      }
+      if (message.type === "lexicon:set-deep-auto-run") {
+        assert.equal(storedSettings.deepAutoRun, true);
+      }
+      if (message.type === "lexicon:remove-from-dictionary") {
+        assert.deepEqual(storedSettings.userDictionary, []);
+      }
+    }
+  });
+}
+
+test("get-settings uses the requested site only for extension pages", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: ["other.test"] };
+  const request = { type: "lexicon:get-settings", site: "other.test" };
+
+  const fromPage = await messageHandler(
+    request,
+    UNTRUSTED_SENDERS["a content script"],
+  );
+  assert.equal(fromPage.site, "forms.example.test");
+  assert.equal(fromPage.siteDisabled, false);
+
+  const fromPopup = await messageHandler(
+    request,
+    EXTENSION_PAGE_SENDERS["the toolbar popup"],
+  );
+  assert.equal(fromPopup.site, "other.test");
+  assert.equal(fromPopup.siteDisabled, true);
+});
+
+function frameSender(tabId, frameId, url, origin) {
+  return { id: "test-extension", tab: { id: tabId }, frameId, url, origin };
+}
+
+async function withTab(tab, reply, run) {
+  const { tabs } = globalThis.browser;
+  const previous = { ...tabs };
+  tabs.query = async () => [tab];
+  tabs.get = async () => tab;
+  tabs.sendMessage = async (tabId, message, options) => {
+    sentMessages.push({ tabId, message, options });
+    return reply(message, options.frameId);
+  };
+  sentMessages.length = 0;
+  try {
+    return await run();
+  } finally {
+    Object.assign(tabs, previous);
+  }
+}
+
+// Saves the disabled sites from the popup. Returns siteDisabled for each frame.
+async function broadcastDisabledSite(tab, site) {
+  storedSettings = guardSettings();
+  await withTab(
+    tab,
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:set-site-disabled", site, disabled: true },
+        EXTENSION_PAGE_SENDERS["the toolbar popup"],
+      ),
+  );
+  return Object.fromEntries(
+    sentMessages
+      .filter(({ message }) => message.type === "lexicon:settings-changed")
+      .map(({ message, options }) => [
+        options.frameId,
+        message.settings.siteDisabled,
+      ]),
+  );
+}
+
+test("settings broadcasts compute siteDisabled for each frame", async () => {
+  const tab = { id: 101, url: "https://top.test/page" };
+  const ready = { type: "lexicon:frame-ready" };
+  await messageHandler(ready, frameSender(101, 0, "https://top.test/page"));
+  await messageHandler(ready, frameSender(101, 2, "https://embed.test/editor"));
+
+  assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
+    0: true,
+    2: false,
+  });
+  assert.deepEqual(await broadcastDisabledSite(tab, "embed.test"), {
+    0: false,
+    2: true,
+  });
+});
+
+test("settings broadcasts use recorded frame sites without a tab URL", async () => {
+  const ready = { type: "lexicon:frame-ready" };
+  await messageHandler(ready, frameSender(102, 0, "https://top.test/"));
+  await messageHandler(ready, frameSender(102, 2, "https://embed.test/"));
+
+  assert.deepEqual(await broadcastDisabledSite({ id: 102 }, "embed.test"), {
+    0: false,
+    2: true,
+  });
+});
+
+test("settings broadcasts resolve frames that have no host name", async () => {
+  const tab = { id: 103, url: "https://top.test/" };
+  const ready = { type: "lexicon:frame-ready" };
+  await messageHandler(ready, frameSender(103, 0, "https://top.test/"));
+  await messageHandler(
+    ready,
+    frameSender(103, 2, "about:blank", "https://embed.test"),
+  );
+  await messageHandler(ready, frameSender(103, 3, "about:srcdoc", "null"));
+
+  assert.deepEqual(await broadcastDisabledSite(tab, "embed.test"), {
+    0: false,
+    2: true,
+    3: false,
+  });
+  assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
+    0: true,
+    2: false,
+    3: true,
+  });
+  assert.deepEqual(await broadcastDisabledSite({ id: 103 }, "top.test"), {
+    0: true,
+    2: false,
+    3: true,
+  });
+});
+
+test("every content script message records the frame site", async () => {
+  const messages = [
+    { type: "lexicon:frame-ready" },
+    { type: "lexicon:frame-fields", hasFields: true },
+    { type: "lexicon:active-field" },
+    { type: "lexicon:get-settings" },
+    { type: "lexicon:check-text", text: "" },
+    { type: "lexicon:deep-proofread", text: "" },
+    { type: "lexicon:transform-text", text: "" },
+    { type: "lexicon:add-to-dictionary", word: "" },
+  ];
+  for (const [index, message] of messages.entries()) {
+    const tab = { id: 200 + index, url: "https://top.test/" };
+    await messageHandler(message, frameSender(tab.id, 2, "https://embed.test/"));
+    assert.deepEqual(
+      await broadcastDisabledSite(tab, "embed.test"),
+      { 0: false, 2: true },
+      `${message.type} must record the frame site`,
+    );
+  }
+});
+
+test("a frame that navigates replaces its recorded site", async () => {
+  const tab = { id: 104, url: "https://top.test/" };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(104, 2, "https://embed.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(104, 2, "https://next.test/"),
+  );
+
+  assert.deepEqual(await broadcastDisabledSite(tab, "embed.test"), {
+    0: false,
+    2: false,
+  });
+  assert.deepEqual(await broadcastDisabledSite(tab, "next.test"), {
+    0: false,
+    2: true,
+  });
+});
+
+test("the tab URL overrides an old recorded site for the top frame", async () => {
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(105, 0, "https://old.test/"),
+  );
+  assert.deepEqual(
+    await broadcastDisabledSite({ id: 105, url: "https://top.test/" }, "top.test"),
+    { 0: true },
+  );
+});
+
+test("settings broadcasts omit siteDisabled for a frame with no known site", async () => {
+  const tab = { id: 106, url: "https://top.test/" };
+  await withTab(tab, () => ({ ok: true }), () =>
+    messageHandler(
+      {
+        type: "lexicon:content-command",
+        tabId: 106,
+        frameId: 4,
+        message: { type: "lexicon:get-text" },
+      },
+      EXTENSION_PAGE_SENDERS["the toolbar popup"],
+    ),
+  );
+  assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
+    0: true,
+    4: undefined,
+  });
+});
+
+// Runs the shortcut with an active field in frame 2. Returns the proofread traffic.
+async function runShortcut({ tabId, disabledSites, reply }) {
+  const previousFetch = globalThis.fetch;
+  const tab = { id: tabId, url: "https://top.test/" };
+  const checkedTexts = [];
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(tabId, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(tabId, 2, "https://embed.test/"),
+  );
+  storedSettings = { ...guardSettings(), disabledSites };
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    const body = {
+      "/extension/ping": { ok: true, app: "lexicon" },
+      "/dictionary": { ok: true, words: [], revision: 1 },
+      "/dictionary/add": { ok: true, words: ["Keep"], revision: 1 },
+      "/ai/status": languageStatusPayload("en-US"),
+      "/grammar/check": { matches: [] },
+    }[path];
+    if (!body) throw new Error(`unexpected request: ${url}`);
+    if (path === "/grammar/check") {
+      checkedTexts.push(JSON.parse(options.body).text);
+    }
+    return { ok: true, async json() { return body; } };
+  };
+  try {
+    await withTab(tab, reply, () => commandHandler("lexicon-proofread"));
+  } finally {
+    globalThis.fetch = previousFetch;
+    await resetLanguageCache();
+    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+  }
+  const framesFor = (type) =>
+    sentMessages
+      .filter(({ message }) => message.type === type)
+      .map(({ options }) => options.frameId);
+  return {
+    read: framesFor("lexicon:get-text"),
+    highlighted: framesFor("lexicon:highlight"),
+    checkedTexts,
+  };
+}
+
+const textFromEveryFrame = (message, frameId) =>
+  message.type === "lexicon:get-text"
+    ? { ok: true, text: `Text from frame ${frameId}.` }
+    : { ok: true };
+
+test("the shortcut checks an enabled subframe on a disabled top site", async () => {
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 111,
+      disabledSites: ["top.test"],
+      reply: textFromEveryFrame,
+    }),
+    { read: [2], highlighted: [2], checkedTexts: ["Text from frame 2."] },
+  );
+});
+
+test("the shortcut stops at a disabled active subframe", async () => {
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 112,
+      disabledSites: ["embed.test"],
+      reply: textFromEveryFrame,
+    }),
+    { read: [], highlighted: [], checkedTexts: [] },
+  );
+});
+
+test("the shortcut stops when the active subframe reports a disabled site", async () => {
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 113,
+      disabledSites: [],
+      reply: (message, frameId) =>
+        message.type === "lexicon:get-text" && frameId === 2
+          ? { ok: false, error: "site-disabled" }
+          : textFromEveryFrame(message, frameId),
+    }),
+    { read: [2], highlighted: [], checkedTexts: [] },
+  );
+});
+
+test("the shortcut does not fall back to a disabled top frame", async () => {
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 114,
+      disabledSites: ["top.test"],
+      reply: (message, frameId) => {
+        if (message.type === "lexicon:get-text" && frameId === 2) {
+          throw new Error("no receiver");
+        }
+        return textFromEveryFrame(message, frameId);
+      },
+    }),
+    { read: [2], highlighted: [], checkedTexts: [] },
+  );
+});
+
+test("the shortcut highlights the frame that supplied the text", async () => {
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 115,
+      disabledSites: [],
+      reply: (message, frameId) =>
+        message.type === "lexicon:get-text" && frameId === 2
+          ? { ok: false, error: "no-editable-field" }
+          : textFromEveryFrame(message, frameId),
+    }),
+    { read: [2, 0], highlighted: [0], checkedTexts: ["Text from frame 0."] },
+  );
 });

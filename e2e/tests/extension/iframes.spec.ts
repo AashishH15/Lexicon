@@ -151,5 +151,79 @@ test.describe("Extension iframe coverage", () => {
         expect(hostOrigin).not.toBe(frameOrigin);
       });
     }
+
+    test("keeps checking a cross-origin frame when the host site is disabled", async ({
+      extensionContext,
+      extensionBackend,
+      extensionId,
+      fixtureServer,
+      openPopupForUrl,
+    }) => {
+      void extensionId;
+      extensionBackend.setMatches([
+        {
+          token: "errror",
+          message: "Possible spelling mistake found.",
+          replacements: ["error"],
+          category: "TYPOS",
+        },
+      ]);
+
+      const hostUrl = `${fixtureServer.url}/iframe-host.html?port=${crossOriginServer!.port}`;
+      // The toolbar popup grants activeTab, which exposes tab.url to the background.
+      // This test opens the popup as a page, so the test supplies the URL instead.
+      const [worker] = extensionContext.serviceWorkers();
+      await worker.evaluate((url) => {
+        interface TabsApi {
+          query: (info: Record<string, unknown>) => Promise<Array<{ url?: string }>>;
+        }
+        const { tabs } = (globalThis as unknown as { browser: { tabs: TabsApi } }).browser;
+        const query = tabs.query;
+        tabs.query = async (info) =>
+          (await query(info)).map((tab) => ({ ...tab, url: tab.url || url }));
+      }, hostUrl);
+
+      const page = await extensionContext.newPage();
+      await page.goto(hostUrl);
+      await expect
+        .poll(() =>
+          page.frames().some((f) => f.url().startsWith(crossOriginServer!.url)),
+        )
+        .toBe(true);
+      const child = page.frames().find((f) => f.url().startsWith(crossOriginServer!.url))!;
+      const hostSquiggles = page.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+      const frameSquiggles = child.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+
+      await page.locator("#host-notes").click();
+      await page.keyboard.type("Host errror");
+      await expect(hostSquiggles.first()).toBeVisible();
+      await typeTypoInFrame(page, child);
+      await expect(async () => {
+        await nudgeFrameInput(child);
+        await expect(frameSquiggles.first()).toBeVisible({ timeout: 2_000 });
+      }).toPass();
+
+      const popup = await openPopupForUrl(hostUrl);
+      const disableSite = popup.locator("#disable-site");
+      await expect(disableSite).toBeEnabled();
+      await disableSite.check();
+      await expect(popup.locator("#settings-status")).toContainText(
+        "Lexicon is disabled on this site.",
+      );
+
+      await page.bringToFront();
+      await expect(hostSquiggles).toHaveCount(0);
+      const checksBefore = extensionBackend.requests.filter(
+        (r) => r.path === "/grammar/check",
+      ).length;
+      await child.locator("#frame-notes").fill("Another errror in the frame");
+      await expect
+        .poll(
+          () =>
+            extensionBackend.requests.filter((r) => r.path === "/grammar/check").length,
+        )
+        .toBeGreaterThan(checksBefore);
+      await expect(frameSquiggles.first()).toBeVisible();
+    });
   });
 });
