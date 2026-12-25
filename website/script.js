@@ -1517,20 +1517,27 @@
     function build(item) {
       var zoneRect = item.target.getBoundingClientRect();
       var zoneW = zoneRect.width;
-      var width = Math.min(zoneW + PAD_SIDE * 2, MAX_WIDTH);
+      // Keep the padded artboard inside the viewport so it cannot widen mobile pages.
+      var viewW = document.documentElement.clientWidth;
+      var width = Math.min(zoneW + PAD_SIDE * 2, MAX_WIDTH, viewW);
       var height = zoneRect.height + PAD_TOP + PAD_BOTTOM;
       var dpr = window.devicePixelRatio || 1;
       var x, y, cols, rows, startX, startY, dots = [];
+      var pageLeft = zoneRect.left + window.scrollX;
+      var left = Math.min(
+        Math.max(pageLeft - (width - zoneW) / 2, window.scrollX),
+        window.scrollX + viewW - width
+      );
       item.cssW = width;
       item.cssH = height;
       item.canvas.style.width = width + 'px';
       item.canvas.style.height = height + 'px';
-      item.canvas.style.left = (zoneRect.left + window.scrollX - (width - zoneW) / 2) + 'px';
+      item.canvas.style.left = left + 'px';
       item.canvas.style.top = (zoneRect.top + window.scrollY - PAD_TOP) + 'px';
       item.canvas.width = Math.round(width * dpr);
       item.canvas.height = Math.round(height * dpr);
       item.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      item.rect.left = zoneRect.left + window.scrollX - (width - zoneW) / 2;
+      item.rect.left = left;
       item.rect.top = zoneRect.top + window.scrollY - PAD_TOP;
       item.rect.width = width;
       item.rect.height = height;

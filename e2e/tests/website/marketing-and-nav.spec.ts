@@ -42,6 +42,35 @@ test.describe("Website Marketing Pages & Navigation", () => {
     });
   }
 
+  test("homepage header keeps only primary navigation links", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    await page.goto(`${websiteServer.url}/index.html`);
+
+    const navLinks = page.locator("#nav-links a");
+    const expectedLinks = [
+      { label: "Features", href: "#features" },
+      { label: "Benchmark", href: "benchmark.html" },
+      { label: "Extension", href: "#extension" },
+      { label: "FAQ", href: "#faq" },
+      { label: "Support", href: "#support" },
+    ];
+
+    await expect(navLinks).toHaveText(expectedLinks.map(({ label }) => label));
+    for (const [index, link] of expectedLinks.entries()) {
+      await expect(navLinks.nth(index)).toBeVisible();
+      await expect(navLinks.nth(index)).toHaveAttribute("href", link.href);
+    }
+    await expect(page.locator(".btn-nav-github")).toBeVisible();
+    await expect(page.locator("#nav-toggle")).toBeHidden();
+  });
+
   test("shows the benchmark last-updated date", async ({
     page,
     websiteServer,
@@ -87,3 +116,52 @@ test.describe("Website Marketing Pages & Navigation", () => {
     await expect(links).not.toHaveClass(/\bis-open\b/);
   });
 });
+
+for (const width of [320, 440]) {
+  test.describe(`Homepage mobile layout at ${width}px`, () => {
+    test.use({
+      viewport: { width, height: 956 },
+      isMobile: true,
+      hasTouch: true,
+    });
+
+    test("fits within the mobile visual viewport", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const metrics = await page.evaluate(() => ({
+        innerWidth: window.innerWidth,
+        visualViewportWidth:
+          window.visualViewport?.width ?? window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+      }));
+
+      expect(metrics.innerWidth).toBeLessThanOrEqual(
+        metrics.visualViewportWidth,
+      );
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(
+        metrics.visualViewportWidth,
+      );
+
+      const toggle = page.locator("#nav-toggle");
+      await expect(toggle).toBeVisible();
+      const toggleBox = await toggle.boundingBox();
+      expect(toggleBox).not.toBeNull();
+      expect(toggleBox!.x).toBeGreaterThanOrEqual(0);
+      expect(toggleBox!.x + toggleBox!.width).toBeLessThanOrEqual(
+        metrics.visualViewportWidth,
+      );
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("#nav-links")).toHaveClass(/\bis-open\b/);
+    });
+  });
+}
