@@ -7,7 +7,9 @@ cd /d "%~dp0"
 
 echo Lexicon quick start
 
+set "SETUP_STATUS=0"
 if not exist "backend\venv" call :setup_backend
+if not "%SETUP_STATUS%"=="0" exit /b %SETUP_STATUS%
 if exist "backend\venv" call backend\venv\Scripts\activate.bat
 
 if not exist "backend\lt\LanguageTool-6.8\languagetool-server.jar" (
@@ -43,8 +45,16 @@ goto :eof
 echo Setting up Python backend (venv)
 py -m venv backend\venv
 call backend\venv\Scripts\activate.bat
-pip install -r backend\requirements.txt
+pip install --require-hashes -r backend\requirements.txt
+if errorlevel 1 goto :setup_backend_failed
 goto :eof
+
+:setup_backend_failed
+REM Remove the venv on failure. The next run skips setup when the folder exists.
+set "SETUP_STATUS=%errorlevel%"
+rmdir /s /q backend\venv
+echo Python dependency setup failed. The incomplete backend\venv was removed.
+exit /b %SETUP_STATUS%
 
 :setup_frontend
 echo Installing frontend deps (npm install)

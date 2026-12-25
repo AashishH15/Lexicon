@@ -1,0 +1,4 @@
+# Edit this file, then run the command at the top of requirements-ci.txt from backend/.
+ruff
+pytest
+httpx
