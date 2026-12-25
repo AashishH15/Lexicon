@@ -13,9 +13,16 @@ const source = readFileSync(
   "utf-8",
 );
 
-function loadSquiggle({ spanRect = null, scrollX = 0, scrollY = 0 } = {}) {
+function loadSquiggle({
+  spanRect = null,
+  scrollX = 0,
+  scrollY = 0,
+  clientRects = null,
+  suggestionsApi = null,
+} = {}) {
   let layer = null;
   const mirrors = [];
+  const documentListeners = new Map();
   const makeElement = (tagName) => ({
     tagName: tagName.toUpperCase(),
     style: {},
@@ -57,6 +64,7 @@ function loadSquiggle({ spanRect = null, scrollX = 0, scrollY = 0 } = {}) {
     },
   });
 
+  let rangeIndex = 0;
   const sandbox = {
     document: {
       documentElement: {
@@ -75,10 +83,12 @@ function loadSquiggle({ spanRect = null, scrollX = 0, scrollY = 0 } = {}) {
         return { textContent: text };
       },
       createRange() {
+        const idx = rangeIndex++;
         return {
           setStart() {},
           setEnd() {},
           getClientRects() {
+            if (typeof clientRects === "function") return clientRects(idx);
             return [
               {
                 top: 0,
@@ -92,8 +102,15 @@ function loadSquiggle({ spanRect = null, scrollX = 0, scrollY = 0 } = {}) {
           },
         };
       },
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(type, handler, capture) {
+        documentListeners.set(type, { handler, capture: Boolean(capture) });
+      },
+      removeEventListener(type, handler) {
+        const entry = documentListeners.get(type);
+        if (entry && entry.handler === handler) {
+          documentListeners.delete(type);
+        }
+      },
     },
     window: {
       addEventListener() {},
@@ -130,10 +147,17 @@ function loadSquiggle({ spanRect = null, scrollX = 0, scrollY = 0 } = {}) {
     globalThis: {},
   };
   sandbox.globalThis = sandbox;
+  if (suggestionsApi) sandbox.__lexiconSuggestions = suggestionsApi;
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox);
   sandbox.__lexiconSquiggle.__testLayer = () => layer;
   sandbox.__lexiconSquiggle.__testMirrors = () => mirrors;
+  sandbox.__lexiconSquiggle.__testFireDocumentEvent = (type, event) => {
+    const entry = documentListeners.get(type);
+    assert.ok(entry, `missing document listener for ${type}`);
+    assert.equal(entry.capture, true);
+    entry.handler(event);
+  };
   return sandbox.__lexiconSquiggle;
 }
 
@@ -295,4 +319,105 @@ test("textarea mirror compensates field scroll", () => {
   assert.equal(mirrors.length, 1);
   assert.equal(mirrors[0].style.left, "8px");
   assert.equal(mirrors[0].style.top, "60px");
+});
+
+test("legacy pointer listeners ignore events targeting suggestion UI", () => {
+  const calls = [];
+  const api = loadSquiggle({
+    suggestionsApi: {
+      isSuggestionUiFocus: (event) => Boolean(event.__inUi),
+    },
+  });
+  const textNode = { nodeType: 3, parentElement: { nodeType: 1 } };
+  api.applySquiggles(
+    { tagName: "DIV" },
+    [{ startNode: textNode, startOffset: 0, endNode: textNode, endOffset: 3 }],
+    "teh",
+    {
+      onActivate: (index, _rect, meta) => calls.push({ index, pinned: meta.pinned }),
+    },
+  );
+
+  api.__testFireDocumentEvent("mousemove", { clientX: 10, clientY: 6, __inUi: true });
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 6, __inUi: true });
+  assert.equal(calls.length, 0);
+
+  api.__testFireDocumentEvent("mousemove", { clientX: 10, clientY: 6, __inUi: false });
+  assert.deepEqual(calls, [{ index: 0, pinned: false }]);
+
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 6, __inUi: true });
+  assert.equal(calls.length, 1);
+
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 6, __inUi: false });
+  assert.deepEqual(calls, [
+    { index: 0, pinned: false },
+    { index: 0, pinned: true },
+  ]);
+});
+
+test("multi-field pointer listeners ignore events targeting suggestion UI", () => {
+  const activated = [];
+  let deactivated = 0;
+  const rects = [
+    [{ top: 0, bottom: 12, left: 0, right: 20, width: 20, height: 12 }],
+    [{ top: 14, bottom: 26, left: 0, right: 20, width: 20, height: 12 }],
+  ];
+  const api = loadSquiggle({
+    clientRects: (idx) => rects[idx] || [],
+    suggestionsApi: {
+      isSuggestionUiFocus: (event) => Boolean(event.__inUi),
+    },
+  });
+  const textNode = { nodeType: 3, parentElement: { nodeType: 1 } };
+  api.applyFieldSquiggles(
+    { tagName: "DIV" },
+    [
+      { startNode: textNode, startOffset: 0, endNode: textNode, endOffset: 3 },
+      { startNode: textNode, startOffset: 4, endNode: textNode, endOffset: 7 },
+    ],
+    "teh teh",
+    {
+      onActivate: (index, _rect, meta) => activated.push({ index, pinned: meta.pinned }),
+      onDeactivate: () => {
+        deactivated += 1;
+      },
+    },
+  );
+
+  api.__testFireDocumentEvent("mousemove", { clientX: 10, clientY: 6, __inUi: false });
+  assert.deepEqual(activated, [{ index: 0, pinned: false }]);
+
+  api.__testFireDocumentEvent("mousemove", { clientX: 10, clientY: 20, __inUi: true });
+  api.__testFireDocumentEvent("mousemove", { clientX: 500, clientY: 500, __inUi: true });
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 20, __inUi: true });
+  assert.equal(activated.length, 1);
+  assert.equal(deactivated, 0);
+
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 20, __inUi: false });
+  assert.equal(deactivated, 1);
+  assert.deepEqual(activated, [
+    { index: 0, pinned: false },
+    { index: 1, pinned: true },
+  ]);
+});
+
+test("pointer listeners still activate when __lexiconSuggestions is absent", () => {
+  const calls = [];
+  const api = loadSquiggle();
+  const textNode = { nodeType: 3, parentElement: { nodeType: 1 } };
+  api.applyFieldSquiggles(
+    { tagName: "DIV" },
+    [{ startNode: textNode, startOffset: 0, endNode: textNode, endOffset: 3 }],
+    "teh",
+    {
+      onActivate: (index, _rect, meta) => calls.push({ index, pinned: meta.pinned }),
+    },
+  );
+
+  api.__testFireDocumentEvent("mousemove", { clientX: 10, clientY: 6 });
+  api.__testFireDocumentEvent("mousedown", { clientX: 10, clientY: 6 });
+  assert.deepEqual(calls, [
+    { index: 0, pinned: false },
+    { index: 0, pinned: true },
+  ]);
 });
