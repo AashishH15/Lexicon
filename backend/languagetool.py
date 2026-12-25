@@ -15,6 +15,8 @@ from grammar_enhancements import _slice_utf16, enhance_matches
 REQUEST_TIMEOUT = 30
 READINESS_TIMEOUT = 20
 READINESS_POLL = 0.1
+HEALTH_PROBE_TIMEOUT = 2
+RESTART_COOLDOWN_SECONDS = 5.0
 LANGUAGETOOL_SERVER_CLASS = "org.languagetool.server.HTTPServer"
 LANGUAGETOOL_SERVER_JAR = "languagetool-server.jar"
 LOCAL_SERVER_HOST = "127.0.0.1"
@@ -54,11 +56,13 @@ _server_lock = threading.RLock()
 _server_process = None
 _server_url = None
 _warm = False
+_restart_blocked_until = 0.0
 
 
 JVM_MEMORY_FLAGS = [
     "-Xms64M",
-    "-Xmx384M",
+    "-Xmx1024M",
+    "-XX:+ExitOnOutOfMemoryError",
     "-XX:+UseG1GC",
     "-XX:MinHeapFreeRatio=10",
     "-XX:MaxHeapFreeRatio=20",
@@ -282,7 +286,7 @@ def _terminate_process(process) -> None:
         try:
             process.kill()
             process.wait(timeout=3)
-        except (subprocess.TimeoutExpired, AttributeError):
+        except (subprocess.TimeoutExpired, OSError, AttributeError):
             pass
 
 
@@ -307,31 +311,97 @@ def _start_local_server() -> str:
     return base_url
 
 
-def _ensure_local_server() -> str:
+def _ensure_local_server_handle() -> tuple[str, object]:
     global _server_process, _server_url, _warm
     with _server_lock:
-        if _process_running(_server_process):
-            return _server_url
+        if _process_running(_server_process) and _server_url:
+            return _server_url, _server_process
         if _server_process is not None:
-            _terminate_process(_server_process)
+            process = _server_process
             _server_process = None
             _server_url = None
             _warm = False
-        return _start_local_server()
+            _terminate_process(process)
+        base_url = _start_local_server()
+        return base_url, _server_process
 
 
-def _local_server_failed() -> bool:
-    with _server_lock:
-        return _server_process is not None and not _process_running(_server_process)
+def _ensure_local_server() -> str:
+    base_url, _process = _ensure_local_server_handle()
+    return base_url
 
 
-def _reset_failed_server() -> None:
+def _is_restart_exception(exc: requests.RequestException) -> tuple[bool, bool]:
+    """Return (is_server_failure, needs_health_probe) for a request error."""
+    if isinstance(
+        exc, (requests.ConnectionError, requests.exceptions.ChunkedEncodingError)
+    ):
+        return True, False
+    if isinstance(exc, requests.Timeout):
+        return True, True
+    if isinstance(exc, requests.HTTPError):
+        response = exc.response
+        if (
+            response is not None
+            and response.status_code is not None
+            and response.status_code >= 500
+        ):
+            return True, False
+    return False, False
+
+
+def _probe_server_healthy(base_url: str) -> bool:
+    """Return true when the local server answers /v2/languages with HTTP 200."""
+    try:
+        response = requests.get(
+            f"{base_url}/v2/languages",
+            timeout=HEALTH_PROBE_TIMEOUT,
+            allow_redirects=False,
+        )
+        return response.status_code == 200
+    except requests.RequestException:
+        return False
+
+
+def _restart_local_server(failed_process) -> tuple[str, object] | None:
+    """Replace failed_process if it is still current, or return None if stopped."""
     global _server_process, _server_url, _warm
     with _server_lock:
-        if _server_process is not None and not _process_running(_server_process):
+        if _server_process is None:
+            return None
+        if (
+            _server_process is not failed_process
+            and _process_running(_server_process)
+            and _server_url
+        ):
+            return _server_url, _server_process
+        process = _server_process
+        _server_process = None
+        _server_url = None
+        _warm = False
+        _terminate_process(process)
+        base_url = _start_local_server()
+        return base_url, _server_process
+
+
+def _record_retry_failure(process, should_terminate: bool) -> None:
+    """Start restart cooldown and clear or stop process if it is still current."""
+    global _server_process, _server_url, _warm, _restart_blocked_until
+    with _server_lock:
+        if _server_process is not process:
+            return
+        _restart_blocked_until = time.monotonic() + RESTART_COOLDOWN_SECONDS
+        if should_terminate or not _process_running(process):
             _server_process = None
             _server_url = None
             _warm = False
+            _terminate_process(process)
+
+
+def _clear_restart_cooldown() -> None:
+    global _restart_blocked_until
+    with _server_lock:
+        _restart_blocked_until = 0.0
 
 
 def warm_up(language="en-US"):
@@ -350,12 +420,13 @@ def warm_up(language="en-US"):
 
 def close_tool():
     """Stop the local LanguageTool server owned by this backend."""
-    global _server_process, _server_url, _warm
+    global _server_process, _server_url, _warm, _restart_blocked_until
     with _server_lock:
         process = _server_process
         _server_process = None
         _server_url = None
         _warm = False
+        _restart_blocked_until = 0.0
         if process is not None:
             _terminate_process(process)
 
@@ -542,15 +613,51 @@ def _check_remote(text, language):
 
 
 def _check_local(text, language):
-    base_url = _ensure_local_server()
+    base_url, process = _ensure_local_server_handle()
     try:
-        return _post_check(f"{base_url}/v2/check", text, language)
-    except requests.RequestException:
-        if not _local_server_failed():
+        matches = _post_check(f"{base_url}/v2/check", text, language)
+        _clear_restart_cooldown()
+        return matches
+    except requests.RequestException as exc:
+        is_failure, needs_probe = _is_restart_exception(exc)
+        if not is_failure:
             raise
-        _reset_failed_server()
-        base_url = _ensure_local_server()
-        return _post_check(f"{base_url}/v2/check", text, language)
+        with _server_lock:
+            current = _server_process
+            in_cooldown = time.monotonic() < _restart_blocked_until
+        if current is None:
+            raise
+        if current is process and _process_running(process):
+            if in_cooldown:
+                raise
+            if needs_probe and _probe_server_healthy(base_url):
+                raise
+        restarted = _restart_local_server(process)
+        if restarted is None:
+            raise
+        retry_url, retry_process = restarted
+        try:
+            matches = _post_check(f"{retry_url}/v2/check", text, language)
+            _clear_restart_cooldown()
+            return matches
+        except requests.RequestException as retry_exc:
+            retry_is_failure, retry_needs_probe = _is_restart_exception(retry_exc)
+            if retry_is_failure:
+                with _server_lock:
+                    current = _server_process
+                if current is retry_process:
+                    should_terminate = (
+                        not _process_running(retry_process)
+                        or (
+                            not retry_needs_probe
+                            and not isinstance(retry_exc, requests.HTTPError)
+                        )
+                        or not _probe_server_healthy(retry_url)
+                    )
+                    _record_retry_failure(
+                        retry_process, should_terminate=should_terminate
+                    )
+            raise
 
 
 def _post_check(url, text, language):

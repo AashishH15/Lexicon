@@ -1,9 +1,12 @@
 """Tests for Lexicon's LanguageTool HTTP client and process lifecycle."""
 
 import json
+import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
+from http.client import RemoteDisconnected
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -49,6 +52,7 @@ def reset_languagetool_state(monkeypatch):
     monkeypatch.setattr(languagetool, "_server_process", None)
     monkeypatch.setattr(languagetool, "_server_url", None)
     monkeypatch.setattr(languagetool, "_warm", False)
+    monkeypatch.setattr(languagetool, "_restart_blocked_until", 0.0)
     yield
     languagetool.close_tool()
 
@@ -418,8 +422,472 @@ def test_java_command_uses_the_language_tool_http_server(tmp_path):
     )
 
     assert command[:2] == ["java", "-Xms64M"]
+    assert "-Xmx1024M" in command
+    assert "-Xmx384M" not in command
+    assert "-XX:+ExitOnOutOfMemoryError" in command
     assert "org.languagetool.server.HTTPServer" in command
     assert command[-2:] == ["--port", "18004"]
+
+
+def _setup_fake_local_server(monkeypatch, tmp_path, port=18003):
+    engine_dir = tmp_path / "LanguageTool-6.8"
+    engine_dir.mkdir(exist_ok=True)
+    (engine_dir / "languagetool-server.jar").write_bytes(b"jar")
+    processes = []
+
+    def fake_popen(*_args, **_kwargs):
+        process = FakeProcess()
+        processes.append(process)
+        return process
+
+    monkeypatch.setenv("LEXICON_LT_DIR", str(engine_dir))
+    monkeypatch.setattr(languagetool, "_resolve_java", lambda: "java")
+    monkeypatch.setattr(languagetool, "_server_port", lambda: port)
+    monkeypatch.setattr(languagetool, "_popen_kwargs", lambda _engine: {})
+    monkeypatch.setattr(languagetool, "_wait_for_server", lambda *_args: None)
+    monkeypatch.setattr(languagetool.subprocess, "Popen", fake_popen)
+    return processes
+
+
+def _make_http_error(status_code):
+    response = requests.Response()
+    response.status_code = status_code
+    return requests.HTTPError(f"HTTP {status_code}", response=response)
+
+
+def test_zombie_http_500_is_terminated_and_restarted_once(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            raise _make_http_error(500)
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    assert languagetool._check_local("text", "de-DE") == []
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+    assert len(calls) == 2
+
+
+def test_zombie_connection_error_is_terminated_and_restarted_once(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            raise requests.ConnectionError(RemoteDisconnected("closed"))
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    assert languagetool._check_local("text", "de-DE") == []
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+    assert len(calls) == 2
+
+
+def test_zombie_chunked_encoding_error_is_terminated_and_restarted_once(
+    monkeypatch, tmp_path
+):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            raise requests.exceptions.ChunkedEncodingError("truncated")
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    assert languagetool._check_local("text", "de-DE") == []
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+    assert len(calls) == 2
+
+
+def test_timeout_restarts_when_health_probe_fails(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+    probe_kwargs = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            raise requests.Timeout("timed out")
+        return []
+
+    def fake_get(_url, **kwargs):
+        probe_kwargs.append(kwargs)
+        raise requests.ConnectionError("unresponsive")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    assert languagetool._check_local("text", "de-DE") == []
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+    assert len(calls) == 2
+    assert probe_kwargs[0]["allow_redirects"] is False
+    assert probe_kwargs[0]["timeout"] == languagetool.HEALTH_PROBE_TIMEOUT
+
+
+def test_timeout_does_not_restart_when_health_probe_succeeds(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    probe_kwargs = []
+
+    class OkResponse:
+        status_code = 200
+
+    def fake_post(*_args, **_kwargs):
+        raise requests.Timeout("slow doc")
+
+    def fake_get(_url, **kwargs):
+        probe_kwargs.append(kwargs)
+        return OkResponse()
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    with pytest.raises(requests.Timeout, match="slow doc"):
+        languagetool._check_local("text", "en-US")
+
+    assert len(processes) == 1
+    assert not processes[0].terminated
+    assert probe_kwargs[0]["allow_redirects"] is False
+    assert probe_kwargs[0]["timeout"] == languagetool.HEALTH_PROBE_TIMEOUT
+
+
+@pytest.mark.parametrize("status_code", [400, 413])
+def test_client_http_4xx_does_not_restart_server(monkeypatch, tmp_path, status_code):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        raise _make_http_error(status_code)
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("text", "en-US")
+
+    assert len(processes) == 1
+    assert not processes[0].terminated
+    assert len(calls) == 1
+
+
+def test_http_error_without_response_does_not_restart_server(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        raise requests.HTTPError("ambiguous")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    with pytest.raises(requests.HTTPError, match="ambiguous"):
+        languagetool._check_local("text", "en-US")
+
+    assert len(processes) == 1
+    assert not processes[0].terminated
+    assert len(calls) == 1
+
+
+def test_http_error_with_none_status_code_does_not_restart_server(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+
+    def fake_post(*_args, **_kwargs):
+        raise requests.HTTPError("missing status", response=requests.Response())
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    with pytest.raises(requests.HTTPError, match="missing status"):
+        languagetool._check_local("text", "en-US")
+
+    assert len(processes) == 1
+    assert not processes[0].terminated
+
+
+def test_close_during_initial_check_does_not_respawn_server(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    probe_calls = []
+
+    def fake_post(*_args, **_kwargs):
+        languagetool.close_tool()
+        raise requests.ConnectionError("closed during check")
+
+    def fake_get(*_args, **_kwargs):
+        probe_calls.append(True)
+        raise AssertionError("health probe must not run after close_tool")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    with pytest.raises(requests.ConnectionError, match="closed during check"):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 1
+    assert processes[0].terminated
+    assert probe_calls == []
+    assert languagetool._server_process is None
+
+
+def test_close_during_timeout_health_probe_does_not_respawn_server(
+    monkeypatch, tmp_path
+):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        raise requests.Timeout("timed out")
+
+    def fake_get(*_args, **_kwargs):
+        languagetool.close_tool()
+        raise requests.ConnectionError("closed during probe")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    with pytest.raises(requests.Timeout, match="timed out"):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 1
+    assert processes[0].terminated
+    assert len(calls) == 1
+    assert languagetool._server_process is None
+
+
+def test_dead_server_restarts_even_during_cooldown(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            processes[0].running = False
+            raise requests.ConnectionError("crashed")
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool, "_restart_blocked_until", time.monotonic() + 60.0)
+
+    assert languagetool._check_local("text", "de-DE") == []
+    assert len(processes) == 2
+    assert len(calls) == 2
+    assert languagetool._restart_blocked_until == 0.0
+
+
+def test_persistent_connection_error_stops_after_one_retry_and_cleans_up(
+    monkeypatch, tmp_path
+):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        raise requests.ConnectionError("reset by peer")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    with pytest.raises(requests.ConnectionError, match="reset by peer"):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 2
+    assert len(calls) == 2
+    assert processes[0].terminated
+    assert processes[1].terminated
+    assert languagetool._server_process is None
+    assert languagetool._server_url is None
+    assert languagetool._warm is False
+
+
+def test_persistent_http_500_respects_cooldown_when_server_is_healthy(
+    monkeypatch, tmp_path
+):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    class OkResponse:
+        status_code = 200
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        raise _make_http_error(500)
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", lambda *_a, **_k: OkResponse())
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 2
+    assert not processes[1].terminated
+    assert len(calls) == 3
+
+
+def test_persistent_http_500_terminates_retry_process_when_health_probe_fails(
+    monkeypatch, tmp_path
+):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+
+    def fake_post(*_args, **_kwargs):
+        raise _make_http_error(500)
+
+    def fake_get(*_args, **_kwargs):
+        raise requests.ConnectionError("dead")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("text", "de-DE")
+
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert processes[1].terminated
+    assert languagetool._server_process is None
+    assert languagetool._server_url is None
+    assert languagetool._warm is False
+
+
+def test_cooldown_clears_after_successful_check(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+
+    class OkResponse:
+        status_code = 200
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) in (1, 2, 4):
+            raise _make_http_error(500)
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", lambda *_a, **_k: OkResponse())
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("bad", "de-DE")
+    assert languagetool._restart_blocked_until > 0.0
+
+    assert languagetool._check_local("good", "en-US") == []
+    assert languagetool._restart_blocked_until == 0.0
+
+    assert languagetool._check_local("recover", "de-DE") == []
+    assert len(processes) == 3
+    assert processes[1].terminated
+
+
+def test_concurrent_failures_restart_zombie_only_once(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    barrier = threading.Barrier(2)
+    lock = threading.Lock()
+    first_wave = {"count": 0}
+
+    def fake_post(*_args, **_kwargs):
+        with lock:
+            if first_wave["count"] < 2:
+                first_wave["count"] += 1
+                should_fail = True
+            else:
+                should_fail = False
+        if should_fail:
+            barrier.wait(timeout=5)
+            raise requests.ConnectionError("reset")
+        return []
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: languagetool._check_local("t", "de-DE"), range(2)))
+
+    assert results == [[], []]
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert not processes[1].terminated
+
+
+def test_retry_failure_skips_health_probe_when_server_was_closed(monkeypatch, tmp_path):
+    processes = _setup_fake_local_server(monkeypatch, tmp_path)
+    calls = []
+    probe_calls = []
+
+    def fake_post(*_args, **_kwargs):
+        calls.append(True)
+        if len(calls) == 1:
+            raise requests.ConnectionError("reset")
+        languagetool.close_tool()
+        raise _make_http_error(500)
+
+    def fake_get(*_args, **_kwargs):
+        probe_calls.append(True)
+        raise AssertionError("health probe must not run after close_tool")
+
+    monkeypatch.setattr(languagetool, "_post_check", fake_post)
+    monkeypatch.setattr(languagetool.requests, "get", fake_get)
+
+    with pytest.raises(requests.HTTPError):
+        languagetool._check_local("text", "de-DE")
+
+    assert probe_calls == []
+    assert languagetool._restart_blocked_until == 0.0
+    assert len(processes) == 2
+    assert processes[0].terminated
+    assert processes[1].terminated
+
+
+def test_remote_server_is_not_restarted_on_error(monkeypatch):
+    monkeypatch.setattr(languagetool, "CHECK_URL", "http://127.0.0.1:8081/v2/check")
+    popen_calls = []
+    monkeypatch.setattr(
+        languagetool.subprocess,
+        "Popen",
+        lambda *_a, **_k: popen_calls.append(True),
+    )
+
+    def fail_post(*_args, **_kwargs):
+        raise requests.ConnectionError("remote down")
+
+    monkeypatch.setattr(languagetool, "_post_check", fail_post)
+
+    with pytest.raises(requests.ConnectionError, match="remote down"):
+        languagetool.check_text("text", "en-US")
+
+    assert popen_calls == []
+
+
+def test_terminate_process_ignores_oserror_on_kill_race():
+    class RacyProcess(FakeProcess):
+        def wait(self, timeout=None):
+            if not self.killed:
+                raise subprocess.TimeoutExpired(cmd="java", timeout=timeout)
+            return 0
+
+        def kill(self):
+            raise ProcessLookupError("already exited")
+
+    process = RacyProcess()
+    languagetool._terminate_process(process)
+    assert process.terminated
 
 
 def test_engine_directory_discovers_nested_language_tool_folder(
