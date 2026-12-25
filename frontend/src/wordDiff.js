@@ -35,6 +35,23 @@ function isPunctOnly(text) {
 }
 
 // Longest common subsequence over tokens. Card-sized texts only.
+export const WORD_DIFF_LIMITS = Object.freeze({
+  maxChars: 12_000,
+  maxTokens: 600,
+  maxCells: 360_000,
+});
+
+function buildFallback(sourceText, resultText, reason) {
+  const parts = [];
+  if (sourceText.length > 0) {
+    parts.push({ kind: "removed", text: sourceText });
+  }
+  if (resultText.length > 0) {
+    parts.push({ kind: "added", text: resultText });
+  }
+  return { parts, fallback: true, reason };
+}
+
 function lcsOps(left, right) {
   const rows = left.length + 1;
   const cols = right.length + 1;
@@ -74,8 +91,27 @@ function lcsOps(left, right) {
   return ops;
 }
 
-export function alignWords(source, result) {
-  const ops = lcsOps(tokenize(source), tokenize(result));
+export function alignWordsWithStatus(source, result) {
+  const sourceText = String(source ?? "");
+  const resultText = String(result ?? "");
+  if (
+    sourceText.length > WORD_DIFF_LIMITS.maxChars ||
+    resultText.length > WORD_DIFF_LIMITS.maxChars
+  ) {
+    return buildFallback(sourceText, resultText, "chars");
+  }
+  const left = tokenize(sourceText);
+  const right = tokenize(resultText);
+  if (
+    left.length > WORD_DIFF_LIMITS.maxTokens ||
+    right.length > WORD_DIFF_LIMITS.maxTokens
+  ) {
+    return buildFallback(sourceText, resultText, "tokens");
+  }
+  if (left.length * right.length > WORD_DIFF_LIMITS.maxCells) {
+    return buildFallback(sourceText, resultText, "cells");
+  }
+  const ops = lcsOps(left, right);
   const groups = [];
   for (const op of ops) {
     const last = groups[groups.length - 1];
@@ -99,5 +135,13 @@ export function alignWords(source, result) {
       merged.push({ ...part });
     }
   }
-  return merged.filter((part) => part.text.length > 0);
+  return {
+    parts: merged.filter((part) => part.text.length > 0),
+    fallback: false,
+    reason: null,
+  };
+}
+
+export function alignWords(source, result) {
+  return alignWordsWithStatus(source, result).parts;
 }

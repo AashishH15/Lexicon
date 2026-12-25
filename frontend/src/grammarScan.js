@@ -1,10 +1,69 @@
 export const GRAMMAR_SCAN_VERSION = "context-window-v1";
 export const DEFAULT_CONTEXT_PARAGRAPHS = 1;
 export const DEFAULT_MAX_CONTEXT_CHARS = 2048;
+export const DEFAULT_MAX_TOTAL_CHARS = 200_000;
+export const DEFAULT_MAX_CORE_CHARS = 4_000;
+export const DEFAULT_MAX_WINDOWS = 200;
 
 function toNonNegativeInteger(value, fallback = 0) {
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : fallback;
+}
+
+function toPositiveInteger(value, fallback) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : fallback;
+}
+
+function isSurrogateSplit(source, index, minIndex = 0) {
+  if (index <= minIndex || index >= source.length) {
+    return false;
+  }
+  const prev = source.charCodeAt(index - 1);
+  const next = source.charCodeAt(index);
+  return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+}
+
+function clampScanEnd(source, maxTotalChars) {
+  if (source.length <= maxTotalChars) {
+    return source.length;
+  }
+  if (maxTotalChars === 0) {
+    return 0;
+  }
+  return isSurrogateSplit(source, maxTotalChars) ? maxTotalChars - 1 : maxTotalChars;
+}
+
+function chooseCoreSplitEnd(source, start, limitEnd) {
+  const minSplit = start + Math.floor((limitEnd - start) / 2);
+  for (let i = limitEnd - 1; i >= minSplit; i -= 1) {
+    const ch = source[i];
+    if (
+      (ch === "." || ch === "!" || ch === "?") &&
+      i + 2 <= limitEnd &&
+      /\s/.test(source[i + 1])
+    ) {
+      return i + 2;
+    }
+  }
+  for (let i = limitEnd - 1; i >= minSplit; i -= 1) {
+    if (/\s/.test(source[i])) {
+      return i + 1;
+    }
+  }
+  if (isSurrogateSplit(source, limitEnd, start + 1)) {
+    return limitEnd - 1;
+  }
+  return limitEnd;
+}
+
+function hasNonNewlineAfter(source, start, end) {
+  for (let i = start; i < end; i += 1) {
+    if (source[i] !== "\n") {
+      return true;
+    }
+  }
+  return false;
 }
 
 function abortError() {
@@ -42,21 +101,62 @@ function deduplicateMatches(matches) {
     .sort((left, right) => left.offset - right.offset || left.length - right.length);
 }
 
-export function splitGrammarCores(text) {
+export function splitGrammarCores(
+  text,
+  {
+    maxCoreChars = DEFAULT_MAX_CORE_CHARS,
+    maxTotalChars = DEFAULT_MAX_TOTAL_CHARS,
+  } = {},
+) {
   const source = String(text ?? "");
-  const parts = source.split("\n");
+  const coreLimit = toPositiveInteger(maxCoreChars, DEFAULT_MAX_CORE_CHARS);
+  const totalLimit = toNonNegativeInteger(maxTotalChars, DEFAULT_MAX_TOTAL_CHARS);
+  if (totalLimit === 0) {
+    return [];
+  }
+  if (source.length === 0) {
+    return [{ index: 0, start: 0, end: 0, text: "" }];
+  }
+
+  const scanEnd = clampScanEnd(source, totalLimit);
+  const cores = [];
   let offset = 0;
 
-  return parts.map((part, index) => {
-    const core = {
-      index,
-      start: offset,
-      end: offset + part.length,
-      text: part,
-    };
-    offset += part.length + 1;
-    return core;
-  });
+  while (offset < scanEnd) {
+    const newline = source.indexOf("\n", offset);
+    const rawLineEnd = newline === -1 ? source.length : newline;
+    const lineEnd = Math.min(rawLineEnd, scanEnd);
+
+    if (lineEnd === offset) {
+      cores.push({ index: cores.length, start: offset, end: offset, text: "" });
+    } else {
+      let cursor = offset;
+      while (cursor < lineEnd) {
+        const remaining = lineEnd - cursor;
+        const nextEnd =
+          remaining <= coreLimit
+            ? lineEnd
+            : chooseCoreSplitEnd(source, cursor, cursor + coreLimit);
+        cores.push({
+          index: cores.length,
+          start: cursor,
+          end: nextEnd,
+          text: source.slice(cursor, nextEnd),
+        });
+        cursor = nextEnd;
+      }
+    }
+
+    if (newline === -1 || rawLineEnd >= scanEnd) {
+      break;
+    }
+    offset = newline + 1;
+    if (offset === source.length && source.length <= totalLimit) {
+      cores.push({ index: cores.length, start: offset, end: offset, text: "" });
+    }
+  }
+
+  return cores;
 }
 
 function contextCoreAt(nonEmptyCores, targetOrdinal, distance) {
@@ -75,15 +175,20 @@ export function buildGrammarWindows(
   {
     contextParagraphs = DEFAULT_CONTEXT_PARAGRAPHS,
     maxContextChars = DEFAULT_MAX_CONTEXT_CHARS,
+    maxCoreChars = DEFAULT_MAX_CORE_CHARS,
+    maxTotalChars = DEFAULT_MAX_TOTAL_CHARS,
+    maxWindows = DEFAULT_MAX_WINDOWS,
   } = {},
 ) {
   const source = String(text ?? "");
-  const cores = splitGrammarCores(source);
+  const cores = splitGrammarCores(source, { maxCoreChars, maxTotalChars });
   const nonEmptyCores = cores.filter((core) => core.end > core.start);
   const paragraphCount = toNonNegativeInteger(contextParagraphs);
   const contextLimit = toNonNegativeInteger(maxContextChars);
+  const windowLimit = toNonNegativeInteger(maxWindows, DEFAULT_MAX_WINDOWS);
+  const targetCount = Math.min(nonEmptyCores.length, windowLimit);
 
-  return nonEmptyCores.map((core, targetOrdinal) => {
+  return nonEmptyCores.slice(0, targetCount).map((core, targetOrdinal) => {
     const previous = contextCoreAt(
       nonEmptyCores,
       targetOrdinal,
@@ -176,15 +281,24 @@ export async function scanGrammarWindows({
   signal,
   contextParagraphs = DEFAULT_CONTEXT_PARAGRAPHS,
   maxContextChars = DEFAULT_MAX_CONTEXT_CHARS,
+  maxCoreChars = DEFAULT_MAX_CORE_CHARS,
+  maxTotalChars = DEFAULT_MAX_TOTAL_CHARS,
+  maxWindows = DEFAULT_MAX_WINDOWS,
 }) {
   if (typeof checkGrammar !== "function") {
     throw new TypeError("scanGrammarWindows requires a checkGrammar function.");
   }
 
   const source = String(text ?? "");
+  const totalLimit = toNonNegativeInteger(maxTotalChars, DEFAULT_MAX_TOTAL_CHARS);
+  const windowLimit = toNonNegativeInteger(maxWindows, DEFAULT_MAX_WINDOWS);
+  const scanEnd = clampScanEnd(source, totalLimit);
   const windows = buildGrammarWindows(source, {
     contextParagraphs,
     maxContextChars,
+    maxCoreChars,
+    maxTotalChars: totalLimit,
+    maxWindows: windowLimit,
   });
   const matches = [];
   // Scan cost record. Read the clock only. Change no check logic.
@@ -250,6 +364,17 @@ export async function scanGrammarWindows({
 
   const finalMatches = deduplicateMatches(matches);
   const cacheHits = perWindow.filter((entry) => entry.cacheHit).length;
+  const scannedChars =
+    windows.length > 0 ? windows[windows.length - 1].coreEnd : 0;
+  let truncationReason = null;
+  if (
+    windows.length === windowLimit &&
+    hasNonNewlineAfter(source, scannedChars, scanEnd)
+  ) {
+    truncationReason = "maxWindows";
+  } else if (source.length > totalLimit) {
+    truncationReason = "totalChars";
+  }
 
   return {
     windows,
@@ -262,6 +387,10 @@ export async function scanGrammarWindows({
       totalMs: performance.now() - scanStartedAt,
       requestMs,
       matchCount: finalMatches.length,
+      totalChars: source.length,
+      scannedChars,
+      truncated: truncationReason !== null,
+      truncationReason,
       perWindow,
     },
   };
