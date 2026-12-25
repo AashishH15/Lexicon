@@ -829,6 +829,8 @@ def _patch_bundled_loader(monkeypatch, factory, *, set_abort=None):
     _install_fake_llama_cpp(monkeypatch, set_abort=set_abort, llama_factory=factory)
     monkeypatch.setattr(inference, "is_model_file_available", lambda _key: True)
     monkeypatch.setattr(inference, "model_path", lambda _key: "fake-model.gguf")
+    # No model file exists here. test_model_integrity.py covers the digest check.
+    monkeypatch.setattr(inference, "verify_model_file", lambda _path: True)
     monkeypatch.setattr(
         inference,
         "load_prefs",
