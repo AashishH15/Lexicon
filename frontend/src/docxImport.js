@@ -49,7 +49,7 @@ function assertZipEocdEntryCount(bytes) {
   }
 }
 
-function createXmlDepthScanner(maxDepth) {
+export function createXmlDepthScanner(maxDepth) {
   let decoder = null;
   let bomLead = null;
   let pending = "";
@@ -110,6 +110,23 @@ function createXmlDepthScanner(maxDepth) {
 
       if (inDeclaration) {
         const ch = text[i];
+        if (!quote && ch === "<") {
+          // Hold back short tails so <!-- and <? split across chunks stay intact.
+          if (!isFinal && text.length - i < 4) {
+            pending = text.slice(i);
+            return;
+          }
+          if (text.startsWith("<!--", i)) {
+            inComment = true;
+            i += 4;
+            continue;
+          }
+          if (text.startsWith("<?", i)) {
+            inPI = true;
+            i += 2;
+            continue;
+          }
+        }
         if (quote) {
           if (ch === quote) quote = "";
         } else if (ch === '"' || ch === "'") {
@@ -191,6 +208,7 @@ function createXmlDepthScanner(maxDepth) {
 
   return {
     push(chunk) {
+      if (chunk.length === 0) return;
       let data = chunk;
       if (!decoder) {
         if (bomLead !== null) {
@@ -229,7 +247,7 @@ function createXmlDepthScanner(maxDepth) {
   };
 }
 
-function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml }) {
+function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml, isMedia }) {
   return new Promise((resolve, reject) => {
     const stream = entry.internalStream("uint8array");
     const scanner = scanXml ? createXmlDepthScanner(MAX_DOCX_XML_DEPTH) : null;
@@ -249,20 +267,22 @@ function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml }) {
       .on("data", (chunk) => {
         if (settled) return;
         entryBytes += chunk.byteLength;
+        if (entryBytes > remainingTotal) {
+          fail(
+            new Error(
+              "DOCX archive exceeds the maximum uncompressed size limit.",
+            ),
+          );
+          return;
+        }
         if (entryBytes > maxEntryBytes) {
           fail(
             new Error(
               scanXml
                 ? "DOCX XML entry exceeds the safe size limit."
-                : "DOCX entry exceeds the safe size limit.",
-            ),
-          );
-          return;
-        }
-        if (entryBytes > remainingTotal) {
-          fail(
-            new Error(
-              "DOCX archive exceeds the maximum uncompressed size limit.",
+                : isMedia
+                  ? "DOCX embedded images exceed the 25 MB import limit."
+                  : "DOCX entry exceeds the safe size limit.",
             ),
           );
           return;
@@ -344,21 +364,12 @@ async function inspectDocxArchive(arrayBuffer) {
         ? Math.min(MAX_DOCX_IMAGE_BYTES - totalImageBytes, remainingTotal)
         : remainingTotal;
 
-    let entryBytes;
-    try {
-      entryBytes = await inspectEntryStream(entry, {
-        maxEntryBytes,
-        remainingTotal,
-        scanXml,
-      });
-    } catch (err) {
-      if (isMedia && totalImageBytes + maxEntryBytes <= MAX_DOCX_IMAGE_BYTES && /size limit/i.test(String(err?.message || ""))) {
-        throw new Error(
-          "DOCX embedded images exceed the 25 MB import limit.",
-        );
-      }
-      throw err;
-    }
+    const entryBytes = await inspectEntryStream(entry, {
+      maxEntryBytes,
+      remainingTotal,
+      scanXml,
+      isMedia,
+    });
 
     totalUncompressedBytes += entryBytes;
     if (isMedia) {

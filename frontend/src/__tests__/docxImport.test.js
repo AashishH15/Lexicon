@@ -8,6 +8,7 @@ import {
   MAX_DOCX_UNCOMPRESSED_BYTES,
   MAX_DOCX_XML_BYTES,
   MAX_DOCX_XML_DEPTH,
+  createXmlDepthScanner,
   docxToHtml,
 } from "../docxImport.js";
 
@@ -386,5 +387,113 @@ describe("docxToHtml defensive caps", () => {
     });
     expect(compressed.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
     await expect(docxToHtml(compressed)).rejects.toThrow(/image/i);
+  });
+
+  it("rejects excessive XML nesting after DOCTYPE comment or PI containing an unpaired quote", async () => {
+    const depth = MAX_DOCX_XML_DEPTH + 10;
+    const nested = `${"<w:r>".repeat(depth)}<w:t>deep</w:t>${"</w:r>".repeat(depth)}`;
+    const commentXml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE w:document [<!-- don't -->]>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${nested}</w:p></w:body></w:document>`;
+    await expect(docxToHtml(await makeDocx(commentXml))).rejects.toThrow(/nesting|depth/i);
+
+    const piXml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE w:document [<?pi it's ?>]>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${nested}</w:p></w:body></w:document>`;
+    await expect(docxToHtml(await makeDocx(piXml))).rejects.toThrow(/nesting|depth/i);
+  });
+
+  it("imports valid XML containing DOCTYPE comment with an unpaired quote", async () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE w:document [<!-- don't -->]>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body><w:p><w:r><w:t>Valid body</w:t></w:r></w:p></w:body>
+</w:document>`;
+    const { html } = await docxToHtml(await makeDocx(xml));
+    expect(html).toContain("Valid body");
+  });
+
+  it("handles 1-byte chunks with split DOCTYPE comment/PI delimiters and a leading empty chunk before UTF-16LE BOM", () => {
+    const encodeUtf16LeWithBom = (str) => {
+      const out = new Uint8Array(2 + str.length * 2);
+      out[0] = 0xff;
+      out[1] = 0xfe;
+      for (let i = 0; i < str.length; i += 1) {
+        const code = str.charCodeAt(i);
+        out[2 + i * 2] = code & 0xff;
+        out[2 + i * 2 + 1] = (code >> 8) & 0xff;
+      }
+      return out;
+    };
+
+    const deepXml =
+      `<!DOCTYPE w:document [<!-- don't --><?pi it's ?>]>` +
+      `<w:document>${"<w:r>".repeat(MAX_DOCX_XML_DEPTH + 1)}${"</w:r>".repeat(MAX_DOCX_XML_DEPTH + 1)}</w:document>`;
+    const deepBytes = encodeUtf16LeWithBom(deepXml);
+    const deepScanner = createXmlDepthScanner(MAX_DOCX_XML_DEPTH);
+    expect(() => {
+      deepScanner.push(new Uint8Array(0));
+      for (let i = 0; i < deepBytes.length; i += 1) {
+        deepScanner.push(deepBytes.subarray(i, i + 1));
+      }
+      deepScanner.finish();
+    }).toThrow(/nesting|depth/i);
+
+    const safeXml =
+      `<!DOCTYPE w:document [<!-- don't ]> --><?pi it's ]> ?>]>` +
+      `<w:document><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>`;
+    const safeBytes = encodeUtf16LeWithBom(safeXml);
+    const safeScanner = createXmlDepthScanner(MAX_DOCX_XML_DEPTH);
+    expect(() => {
+      safeScanner.push(new Uint8Array(0));
+      for (let i = 0; i < safeBytes.length; i += 1) {
+        safeScanner.push(safeBytes.subarray(i, i + 1));
+      }
+      safeScanner.finish();
+    }).not.toThrow();
+  });
+
+  it("reports archive uncompressed-size error when a media entry hits the cumulative archive cap", async () => {
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", CONTENT_TYPES);
+    zip.folder("_rels").file(".rels", RELS);
+    zip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    // 95 MiB non-media padding + 6 MiB media (well under 25 MiB image cap) = 101 MiB total.
+    const padChunk = new Uint8Array(19 * 1024 * 1024);
+    for (let i = 0; i < 5; i += 1) {
+      zip.file(`word/pad${i}.bin`, padChunk);
+    }
+    zip.file("word/media/pic.png", new Uint8Array(6 * 1024 * 1024));
+    const buf = await zip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    // Spoof Central Directory uncompressedSize for word/media/pic.png to 100 bytes so
+    // declaredTotal stays under 100 MiB and the streaming archive cap runs on the real 6 MiB media.
+    const bytes = new Uint8Array(buf);
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const decoder = new TextDecoder("utf-8");
+    for (let pos = 0; pos <= bytes.length - 46; pos += 1) {
+      if (
+        bytes[pos] === 0x50 &&
+        bytes[pos + 1] === 0x4b &&
+        bytes[pos + 2] === 0x01 &&
+        bytes[pos + 3] === 0x02
+      ) {
+        const nameLen = view.getUint16(pos + 28, true);
+        if (pos + 46 + nameLen <= bytes.length) {
+          const name = decoder.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
+          if (name === "word/media/pic.png") {
+            view.setUint32(pos + 24, 100, true);
+          }
+        }
+      }
+    }
+    expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    await expect(docxToHtml(buf)).rejects.toThrow(/uncompressed size limit/i);
   });
 });
