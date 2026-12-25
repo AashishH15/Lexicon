@@ -1,7 +1,15 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import JSZip from "jszip";
-import { docxToHtml } from "../docxImport.js";
+import {
+  MAX_DOCX_COMPRESSED_BYTES,
+  MAX_DOCX_ENTRIES,
+  MAX_DOCX_IMAGE_BYTES,
+  MAX_DOCX_UNCOMPRESSED_BYTES,
+  MAX_DOCX_XML_BYTES,
+  MAX_DOCX_XML_DEPTH,
+  docxToHtml,
+} from "../docxImport.js";
 
 const CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -291,5 +299,92 @@ describe("docxToHtml", () => {
     expect(imported).toContain("<li>One</li>");
     expect(imported).toContain("<table>");
     expect(imported).toContain("C");
+  });
+});
+
+describe("docxToHtml defensive caps", () => {
+  it("exports expected DOCX limit constants", () => {
+    expect(MAX_DOCX_COMPRESSED_BYTES).toBe(25 * 1024 * 1024);
+    expect(MAX_DOCX_ENTRIES).toBe(1_000);
+    expect(MAX_DOCX_UNCOMPRESSED_BYTES).toBe(100 * 1024 * 1024);
+    expect(MAX_DOCX_XML_BYTES).toBe(20 * 1024 * 1024);
+    expect(MAX_DOCX_XML_DEPTH).toBe(256);
+    expect(MAX_DOCX_IMAGE_BYTES).toBe(25 * 1024 * 1024);
+  });
+
+  it("rejects payloads exceeding MAX_DOCX_COMPRESSED_BYTES before parsing", async () => {
+    const oversized = { byteLength: MAX_DOCX_COMPRESSED_BYTES + 1 };
+    await expect(docxToHtml(oversized)).rejects.toThrow(/25 MB/i);
+  });
+
+  it("rejects archives exceeding MAX_DOCX_ENTRIES", async () => {
+    const zip = new JSZip();
+    for (let i = 0; i <= MAX_DOCX_ENTRIES; i += 1) {
+      zip.file(`extra/${i}.txt`, "x");
+    }
+    const buf = await zip.generateAsync({ type: "arraybuffer", compression: "STORE" });
+    await expect(docxToHtml(buf)).rejects.toThrow(/too many entries/i);
+  });
+
+  it("rejects XML archives with excessive nesting depth before mammoth parses", async () => {
+    const depth = MAX_DOCX_XML_DEPTH + 10;
+    const nested = `${"<w:r>".repeat(depth)}<w:t>deep</w:t>${"</w:r>".repeat(depth)}`;
+    const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${nested}</w:p></w:body></w:document>`;
+    await expect(docxToHtml(await makeDocx(xml))).rejects.toThrow(/nesting|depth/i);
+  });
+
+  it("accepts comments, CDATA, processing instructions, doctype, and self-closing tags", async () => {
+    const selfClosing = "<w:b/><w:i/>".repeat(MAX_DOCX_XML_DEPTH + 50);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE w:document [<!ENTITY unused "ignored">]>
+<!-- ${"<fake>".repeat(400)} -->
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:rPr>${selfClosing}</w:rPr><w:t>Safe text</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+    const customXml = `<?xml version="1.0" encoding="UTF-8"?>
+<root><![CDATA[${"<x>".repeat(300)}]]></root>`;
+    const { html } = await docxToHtml(
+      await makeDocx(xml, { "customXml/item1.xml": customXml }),
+    );
+    expect(html).toContain("Safe text");
+  });
+
+  it("rejects highly compressed zip bombs exceeding MAX_DOCX_UNCOMPRESSED_BYTES", async () => {
+    // 101 MiB of zeros compresses to ~100 KiB via DEFLATE.
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", CONTENT_TYPES);
+    zip.folder("_rels").file(".rels", RELS);
+    zip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    zip.file("word/bomb.bin", new Uint8Array(MAX_DOCX_UNCOMPRESSED_BYTES + 1024));
+    const buf = await zip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    await expect(docxToHtml(buf)).rejects.toThrow(/size limit|uncompressed|too large/i);
+  });
+
+  it("rejects embedded media totaling more than MAX_DOCX_IMAGE_BYTES", async () => {
+    const big = new Uint8Array(13 * 1024 * 1024);
+    const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>img</w:t></w:r></w:p></w:body></w:document>`;
+    const buf = await makeDocx(xml, {
+      "word/media/a.png": big,
+      "word/media/b.png": big,
+    });
+    // Compress so the outer zip stays under MAX_DOCX_COMPRESSED_BYTES.
+    const zip = await JSZip.loadAsync(buf);
+    const compressed = await zip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(compressed.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    await expect(docxToHtml(compressed)).rejects.toThrow(/image/i);
   });
 });

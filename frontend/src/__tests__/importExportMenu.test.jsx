@@ -372,4 +372,33 @@ describe("ImportExportMenu — Markdown export caps and linear list numbering", 
       }),
     );
   });
+
+  it("rejects oversized .docx files before reading arrayBuffer or prompting overwrite", async () => {
+    const { onRequestConfirm } = await renderMenu();
+    const arrayBuffer = vi.fn();
+    const oversizedDocx = {
+      name: "huge.docx",
+      size: 25 * 1024 * 1024 + 1,
+      arrayBuffer,
+    };
+    await act(async () => {
+      const input = document.querySelector('input[type="file"]');
+      Object.defineProperty(input, "files", {
+        value: [oversizedDocx],
+        configurable: true,
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(arrayBuffer).not.toHaveBeenCalled();
+    expect(onRequestConfirm).toHaveBeenCalledTimes(1);
+    expect(onRequestConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Import Failed",
+        variant: "danger",
+        confirmLabel: "OK",
+        onConfirm: null,
+        message: expect.stringContaining("25 MB"),
+      }),
+    );
+  });
 });

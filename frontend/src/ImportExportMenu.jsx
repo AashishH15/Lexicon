@@ -20,6 +20,8 @@ import { downloadBlob } from "./download.js";
 export const MAX_MARKDOWN_HTML_CHARS = 5_000_000;
 export const MAX_MARKDOWN_NODES = 50_000;
 export const MAX_MARKDOWN_DEPTH = 64;
+// Kept in sync with docxImport.js without eagerly bundling mammoth.
+const MAX_DOCX_COMPRESSED_BYTES = 25 * 1024 * 1024;
 
 function validateMarkdownRoot(root) {
   const stack = [{ node: root, depth: 0 }];
@@ -173,8 +175,19 @@ export default function ImportExportMenu({
     event.target.value = "";
     if (!file || !editor) return;
 
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".docx") && file.size > MAX_DOCX_COMPRESSED_BYTES) {
+      onRequestConfirm?.({
+        title: "Import Failed",
+        message: `Could not import "${file.name}". This .docx file exceeds the 25 MB import limit.`,
+        confirmLabel: "OK",
+        variant: "danger",
+        onConfirm: null,
+      });
+      return;
+    }
+
     const processImport = async () => {
-      const lower = file.name.toLowerCase();
       try {
         let html;
         if (lower.endsWith(".txt")) {
