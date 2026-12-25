@@ -177,53 +177,78 @@ test.describe("Extension iframe coverage", () => {
         interface TabsApi {
           query: (info: Record<string, unknown>) => Promise<Array<{ url?: string }>>;
         }
-        const { tabs } = (globalThis as unknown as { browser: { tabs: TabsApi } }).browser;
-        const query = tabs.query;
+        const key = Symbol.for("lexicon.e2e.originalTabsQuery");
+        const holder = globalThis as unknown as {
+          browser: { tabs: TabsApi };
+          [key: symbol]: TabsApi["query"] | undefined;
+        };
+        const { tabs } = holder.browser;
+        const originalQuery = tabs.query.bind(tabs);
+        holder[key] = originalQuery;
         tabs.query = async (info) =>
-          (await query(info)).map((tab) => ({ ...tab, url: tab.url || url }));
+          (await originalQuery(info)).map((tab) => ({ ...tab, url: tab.url || url }));
       }, hostUrl);
+      try {
+        const page = await extensionContext.newPage();
+        await page.goto(hostUrl);
+        await expect
+          .poll(() =>
+            page.frames().some((f) => f.url().startsWith(crossOriginServer!.url)),
+          )
+          .toBe(true);
+        const child = page.frames().find((f) => f.url().startsWith(crossOriginServer!.url))!;
+        const hostSquiggles = page.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+        const frameSquiggles = child.locator("#lexicon-squiggle-layer .lexicon-squiggle");
 
-      const page = await extensionContext.newPage();
-      await page.goto(hostUrl);
-      await expect
-        .poll(() =>
-          page.frames().some((f) => f.url().startsWith(crossOriginServer!.url)),
-        )
-        .toBe(true);
-      const child = page.frames().find((f) => f.url().startsWith(crossOriginServer!.url))!;
-      const hostSquiggles = page.locator("#lexicon-squiggle-layer .lexicon-squiggle");
-      const frameSquiggles = child.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+        await page.locator("#host-notes").click();
+        await page.keyboard.type("Host errror");
+        await expect(hostSquiggles.first()).toBeVisible();
+        await typeTypoInFrame(page, child);
+        await expect(async () => {
+          await nudgeFrameInput(child);
+          await expect(frameSquiggles.first()).toBeVisible({ timeout: 2_000 });
+        }).toPass();
 
-      await page.locator("#host-notes").click();
-      await page.keyboard.type("Host errror");
-      await expect(hostSquiggles.first()).toBeVisible();
-      await typeTypoInFrame(page, child);
-      await expect(async () => {
-        await nudgeFrameInput(child);
-        await expect(frameSquiggles.first()).toBeVisible({ timeout: 2_000 });
-      }).toPass();
+        const popup = await openPopupForUrl(hostUrl);
+        const disableSite = popup.locator("#disable-site");
+        await expect(disableSite).toBeEnabled();
+        await disableSite.check();
+        await expect(popup.locator("#settings-status")).toContainText(
+          "Lexicon is disabled on this site.",
+        );
 
-      const popup = await openPopupForUrl(hostUrl);
-      const disableSite = popup.locator("#disable-site");
-      await expect(disableSite).toBeEnabled();
-      await disableSite.check();
-      await expect(popup.locator("#settings-status")).toContainText(
-        "Lexicon is disabled on this site.",
-      );
-
-      await page.bringToFront();
-      await expect(hostSquiggles).toHaveCount(0);
-      const checksBefore = extensionBackend.requests.filter(
-        (r) => r.path === "/grammar/check",
-      ).length;
-      await child.locator("#frame-notes").fill("Another errror in the frame");
-      await expect
-        .poll(
-          () =>
-            extensionBackend.requests.filter((r) => r.path === "/grammar/check").length,
-        )
-        .toBeGreaterThan(checksBefore);
-      await expect(frameSquiggles.first()).toBeVisible();
+        await page.bringToFront();
+        await expect(hostSquiggles).toHaveCount(0);
+        const checksBefore = extensionBackend.requests.filter(
+          (r) => r.path === "/grammar/check",
+        ).length;
+        await child.locator("#frame-notes").fill("Another errror in the frame");
+        await expect
+          .poll(
+            () =>
+              extensionBackend.requests.filter((r) => r.path === "/grammar/check").length,
+          )
+          .toBeGreaterThan(checksBefore);
+        await expect(frameSquiggles.first()).toBeVisible();
+      } finally {
+        await worker
+          .evaluate(() => {
+            interface TabsApi {
+              query: (info: Record<string, unknown>) => Promise<Array<{ url?: string }>>;
+            }
+            const key = Symbol.for("lexicon.e2e.originalTabsQuery");
+            const holder = globalThis as unknown as {
+              browser: { tabs: TabsApi };
+              [key: symbol]: TabsApi["query"] | undefined;
+            };
+            const originalQuery = holder[key];
+            if (originalQuery) {
+              holder.browser.tabs.query = originalQuery;
+              delete holder[key];
+            }
+          })
+          .catch(() => {});
+      }
     });
   });
 });

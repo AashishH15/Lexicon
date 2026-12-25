@@ -14,6 +14,8 @@ let storedSettings = {};
 let storedPairingToken = null;
 let messageHandler;
 let commandHandler;
+const POPUP_URL = "chrome-extension://test-extension/popup.html";
+const POPUP_SENDER = { id: "test-extension", url: POPUP_URL };
 
 globalThis.browser = {
   runtime: {
@@ -93,7 +95,7 @@ test("routes field listing to a frame that contains visible fields", async () =>
       tabId: 7,
       message: { type: "lexicon:list-fields" },
     },
-    {},
+    POPUP_SENDER,
   );
 
   assert.equal(response.ok, true);
@@ -110,7 +112,7 @@ test("routes later field commands to the selected frame", async () => {
       frameId: 2,
       message: { type: "lexicon:select-field", fieldId: "field-1" },
     },
-    {},
+    POPUP_SENDER,
   );
 
   assert.deepEqual(response, { ok: true, selected: 2 });
@@ -388,7 +390,7 @@ test("does not replace a newer extension cache with a stale revision", async () 
     return response({ ok: true, words: ["StaleWord"], revision: 4 });
   };
   try {
-    const result = await messageHandler({ type: "lexicon:sync-dictionary" }, {});
+    const result = await messageHandler({ type: "lexicon:sync-dictionary" }, POPUP_SENDER);
     assert.equal(result.ok, true);
     assert.deepEqual(result.userDictionary, ["CachedWord"]);
     assert.equal(result.dictionaryRevision, 5);
@@ -424,11 +426,11 @@ async function getAiStatusResponse(payload) {
     throw new Error(`unexpected request: ${url}`);
   };
   try {
-    return await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    return await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   } finally {
     globalThis.fetch = previousFetch;
     // Reset the probed base URL so later tests start disconnected.
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 }
 
@@ -556,7 +558,7 @@ async function transformResponse({ status, modelText, onTransform } = {}) {
     return { result, transformCalls };
   } finally {
     globalThis.fetch = previousFetch;
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 }
 
@@ -602,7 +604,7 @@ test("express transform blocks long input with no model call", async () => {
     assert.equal(transformCalls, 0);
   } finally {
     globalThis.fetch = previousFetch;
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 });
 
@@ -640,7 +642,7 @@ test("express transform blocks Light with no model call", async () => {
     assert.equal(transformCalls, 0);
   } finally {
     globalThis.fetch = previousFetch;
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 });
 
@@ -680,7 +682,7 @@ test("express transform asks for setup when nothing is ready", async () => {
     assert.equal(transformCalls, 0);
   } finally {
     globalThis.fetch = previousFetch;
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 });
 
@@ -720,7 +722,7 @@ async function deepProofreadResponse({ status, modelText, text, baseline } = {})
     return { result, transformCalls };
   } finally {
     globalThis.fetch = previousFetch;
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 }
 
@@ -783,12 +785,12 @@ test("deep auto-run toggle persists through settings", async () => {
   storedSettings = {};
   const saved = await messageHandler(
     { type: "lexicon:set-deep-auto-run", enabled: true },
-    {},
+    POPUP_SENDER,
   );
   assert.equal(saved.deepAutoRun, true);
   const off = await messageHandler(
     { type: "lexicon:set-deep-auto-run", enabled: false },
-    {},
+    POPUP_SENDER,
   );
   assert.equal(off.deepAutoRun, false);
 });
@@ -835,7 +837,7 @@ test("check-text uses the app proofreading language", async () => {
   } finally {
     globalThis.fetch = previousFetch;
     await resetLanguageCache();
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 });
 
@@ -890,12 +892,12 @@ async function getAiStatusWithLite({ lite, full, liteFails = false }) {
   };
   try {
     await resetLanguageCache();
-    const result = await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    const result = await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
     return { result, fullCalls };
   } finally {
     globalThis.fetch = previousFetch;
     await resetLanguageCache();
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 }
 
@@ -960,7 +962,7 @@ test("transform prompts keep the draft language", async () => {
   } finally {
     globalThis.fetch = previousFetch;
     await resetLanguageCache();
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
 });
 
@@ -1024,12 +1026,12 @@ test("concurrent settings toggles and dictionary mutations preserve all updates"
 
   try {
     await Promise.all([
-      messageHandler({ type: "lexicon:set-paused", paused: true }, {}),
+      messageHandler({ type: "lexicon:set-paused", paused: true }, POPUP_SENDER),
       messageHandler(
         { type: "lexicon:set-site-disabled", site: "example.com", disabled: true },
-        {},
+        POPUP_SENDER,
       ),
-      messageHandler({ type: "lexicon:set-deep-auto-run", enabled: true }, {}),
+      messageHandler({ type: "lexicon:set-deep-auto-run", enabled: true }, POPUP_SENDER),
       messageHandler({ type: "lexicon:add-to-dictionary", word: "LexiconWord" }, {}),
     ]);
 
@@ -1078,8 +1080,8 @@ test("set-paused running concurrently with sync-dictionary still syncs and keeps
 
   try {
     const [pauseRes, syncRes] = await Promise.all([
-      messageHandler({ type: "lexicon:set-paused", paused: true }, {}),
-      messageHandler({ type: "lexicon:sync-dictionary" }, {}),
+      messageHandler({ type: "lexicon:set-paused", paused: true }, POPUP_SENDER),
+      messageHandler({ type: "lexicon:sync-dictionary" }, POPUP_SENDER),
     ]);
     assert.equal(pauseRes.paused, true);
     assert.equal(syncRes.ok, true);
@@ -1128,13 +1130,13 @@ test("pairing messages exchange a code and store the paired token", async () => 
 
     const initialStatus = await messageHandler(
       { type: "lexicon:get-pairing-status" },
-      {},
+      POPUP_SENDER,
     );
     assert.deepEqual(initialStatus, { ok: true, paired: false });
 
     const invalid = await messageHandler(
       { type: "lexicon:pair", code: "AAAA-AAAA" },
-      {},
+      POPUP_SENDER,
     );
     assert.equal(invalid.ok, false);
     assert.match(invalid.error, /Invalid or expired pairing code/);
@@ -1142,7 +1144,7 @@ test("pairing messages exchange a code and store the paired token", async () => 
 
     const paired = await messageHandler(
       { type: "lexicon:pair", code: "ABCD-EFGH" },
-      {},
+      POPUP_SENDER,
     );
     assert.deepEqual(paired, { ok: true, paired: true });
     assert.equal(storedPairingToken, "paired-token-bg");
@@ -1151,7 +1153,7 @@ test("pairing messages exchange a code and store the paired token", async () => 
 
     const status = await messageHandler(
       { type: "lexicon:get-pairing-status" },
-      {},
+      POPUP_SENDER,
     );
     assert.deepEqual(status, { ok: true, paired: true });
   } finally {
@@ -1193,7 +1195,37 @@ test("pairing messages reject content script senders", async () => {
   }
 });
 
-const POPUP_URL = "chrome-extension://test-extension/popup.html";
+test("pairing messages reject empty and undefined senders", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousToken = storedPairingToken;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("must not call backend for missing sender URL");
+  };
+  try {
+    storedPairingToken = "existing-paired-token";
+    for (const sender of [{}, undefined]) {
+      const status = await messageHandler(
+        { type: "lexicon:get-pairing-status" },
+        sender,
+      );
+      assert.deepEqual(status, { ok: false, error: "forbidden" });
+
+      const pair = await messageHandler(
+        { type: "lexicon:pair", code: "ABCD-EFGH" },
+        sender,
+      );
+      assert.deepEqual(pair, { ok: false, error: "forbidden" });
+    }
+    assert.equal(fetchCalled, false);
+    assert.equal(storedPairingToken, "existing-paired-token");
+  } finally {
+    storedPairingToken = previousToken;
+    globalThis.fetch = previousFetch;
+  }
+});
+
 const EXTENSION_PAGE_REQUESTS = [
   {
     type: "lexicon:content-command",
@@ -1267,6 +1299,8 @@ const UNTRUSTED_SENDERS = {
     url: "https://forms.example.test/",
   },
   "another extension": { id: "other-extension", url: POPUP_URL },
+  "an empty sender object": {},
+  "an undefined sender": undefined,
 };
 
 for (const [name, sender] of Object.entries(UNTRUSTED_SENDERS)) {
@@ -1285,7 +1319,7 @@ for (const [name, sender] of Object.entries(UNTRUSTED_SENDERS)) {
 }
 
 const EXTENSION_PAGE_SENDERS = {
-  "the toolbar popup": { id: "test-extension", url: POPUP_URL },
+  "the toolbar popup": POPUP_SENDER,
   "an extension page in a tab": {
     id: "test-extension",
     tab: { id: 9, url: POPUP_URL },
@@ -1538,7 +1572,7 @@ async function runShortcut({ tabId, disabledSites, reply }) {
   } finally {
     globalThis.fetch = previousFetch;
     await resetLanguageCache();
-    await messageHandler({ type: "lexicon:get-ai-status" }, {});
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
   }
   const framesFor = (type) =>
     sentMessages

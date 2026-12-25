@@ -156,8 +156,7 @@ function isExtensionPageSender(sender) {
   ) {
     return false;
   }
-  if (!sender?.tab && !sender?.url) return true;
-  return String(sender.url || "").startsWith(browser.runtime.getURL(""));
+  return String(sender?.url || "").startsWith(browser.runtime.getURL(""));
 }
 
 async function getSettingsForSite(site) {
@@ -611,11 +610,11 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   // Every message updates the record. This restores it after the service
   // worker restarts, and replaces the site when a frame navigates.
   if (!fromExtensionPage) {
-    rememberFrame(sender.tab?.id, sender.frameId, senderFrameSite(sender));
+    rememberFrame(sender?.tab?.id, sender?.frameId, senderFrameSite(sender));
   }
 
   if (msg?.type === "lexicon:pair") {
-    if (sender?.tab) {
+    if (sender?.tab || !fromExtensionPage) {
       return Promise.resolve({ ok: false, error: "forbidden" });
     }
     return (async () => {
@@ -639,7 +638,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:get-pairing-status") {
-    if (sender?.tab) {
+    if (sender?.tab || !fromExtensionPage) {
       return Promise.resolve({ ok: false, error: "forbidden" });
     }
     return hasPairedExtensionToken()
