@@ -400,7 +400,7 @@
       </ul>
       <p>
         Those third parties process connection metadata (such as IP address) under their own
-        policies (for example Cloudflare, GitHub, Google Fonts, unpkg,
+        policies (for example Cloudflare, GitHub, Google Fonts,
         <code>img.shields.io</code>, Hugging Face, GitHub Releases for GPU
         packs, Maven Central, PyPI, npm,
         Discord, or an image host you link to). The operator of any external AI
@@ -414,10 +414,9 @@
         <a href="https://lexicon-writer.pages.dev/">lexicon-writer.pages.dev</a>
         is hosted on Cloudflare Pages. Like most websites, hosting and CDN providers may
         process technical logs (such as IP address, user agent, and request timing). The site
-        may load fonts from Google Fonts, a scrolling library from a public CDN (unpkg), and
+        may load fonts from Google Fonts and
         public repository metadata from GitHub’s API (for example release or star counts).
-        The Lenis file from unpkg executes third-party JavaScript on this marketing page and
-        can access the page DOM for scrolling.
+        The Lenis scrolling library is self-hosted on this marketing site.
         The download selector also reads browser architecture, bitness, and limited WebGL
         renderer hints locally, without putting those values in Lexicon request bodies or URLs.
         README status badges can request images from <code>img.shields.io</code> when the
