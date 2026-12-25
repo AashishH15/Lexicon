@@ -915,7 +915,7 @@ fn native_pdf_preview_ready(app_handle: tauri::AppHandle) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn native_pdf_save(app_handle: tauri::AppHandle) -> Result<bool, String> {
+async fn native_pdf_save(app_handle: tauri::AppHandle) -> Result<bool, String> {
     #[cfg(not(target_os = "windows"))]
     {
         let _ = app_handle;
@@ -927,15 +927,23 @@ fn native_pdf_save(app_handle: tauri::AppHandle) -> Result<bool, String> {
         let preview_window = app_handle
             .get_webview_window(NATIVE_PDF_WINDOW_LABEL)
             .ok_or_else(|| "The native PDF preview window is unavailable.".to_string())?;
-        let selected_path = app_handle
+        let (path_tx, mut path_rx) = tauri::async_runtime::channel(1);
+        app_handle
             .dialog()
             .file()
             .set_title("Save PDF")
             .set_file_name("document.pdf")
             .add_filter("PDF document", &["pdf"])
             .set_parent(&preview_window)
-            .blocking_save_file();
-        let Some(selected_path) = selected_path else {
+            .save_file(move |selected_path| {
+                // A non-blocking send avoids panics if the callback runs on a runtime thread.
+                let _ = path_tx.try_send(selected_path);
+            });
+        let Some(selected_path) = path_rx
+            .recv()
+            .await
+            .ok_or_else(|| "The PDF save dialog closed unexpectedly.".to_string())?
+        else {
             return Ok(false);
         };
 
@@ -1055,6 +1063,7 @@ async fn native_pdf_export(app_handle: tauri::AppHandle, html: String) -> Result
             NATIVE_PDF_WINDOW_LABEL,
             WebviewUrl::App(PathBuf::from("print.html")),
         )
+        .title("PDF Preview")
         .visible(true)
         .on_page_load(move |window, payload| {
             if payload.event() != PageLoadEvent::Finished
@@ -1834,5 +1843,130 @@ mod tests {
         assert!(!auth_token_ipc_allowed(NATIVE_PDF_WINDOW_LABEL));
         assert!(!auth_token_ipc_allowed(""));
         assert!(!auth_token_ipc_allowed("Main"));
+    }
+
+    fn command_block(source: &str, name: &str) -> (String, String) {
+        let normalized = source.replace("\r\n", "\n");
+        let section = normalized
+            .split("#[tauri::command]")
+            .skip(1)
+            .find(|chunk| {
+                chunk.split_once('{').is_some_and(|(sig, _)| {
+                    sig.split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|token| token == name)
+                })
+            })
+            .unwrap_or_else(|| panic!("missing #[tauri::command] for {name}"));
+        let (signature, after_open) = section
+            .split_once('{')
+            .unwrap_or_else(|| panic!("missing body for command {name}"));
+
+        // Strip line comments and skip string/char literals while matching the
+        // closing brace so later functions cannot satisfy assertions.
+        let mut depth = 1usize;
+        let mut code_body = String::new();
+        let mut chars = after_open.chars().peekable();
+        let mut in_string = false;
+        let mut in_char = false;
+        let mut in_line_comment = false;
+        let mut escaped = false;
+
+        while let Some(ch) = chars.next() {
+            if in_line_comment {
+                if ch == '\n' {
+                    in_line_comment = false;
+                    code_body.push(ch);
+                }
+                continue;
+            }
+            if in_string {
+                code_body.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            if in_char {
+                code_body.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '\'' {
+                    in_char = false;
+                }
+                continue;
+            }
+
+            if ch == '/' && chars.peek() == Some(&'/') {
+                chars.next();
+                in_line_comment = true;
+                continue;
+            }
+            match ch {
+                '"' => {
+                    in_string = true;
+                    code_body.push(ch);
+                }
+                '\'' => {
+                    // Skip char literals like '{' without treating lifetimes like 'static as chars.
+                    let mut lookahead = chars.clone();
+                    let is_char_literal = match lookahead.next() {
+                        Some('\\') => lookahead.nth(1) == Some('\''),
+                        Some(_) => lookahead.next() == Some('\''),
+                        None => false,
+                    };
+                    if is_char_literal {
+                        in_char = true;
+                    }
+                    code_body.push(ch);
+                }
+                '{' => {
+                    depth += 1;
+                    code_body.push(ch);
+                }
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return (signature.to_string(), code_body);
+                    }
+                    code_body.push(ch);
+                }
+                _ => code_body.push(ch),
+            }
+        }
+
+        panic!("unterminated body for command {name}");
+    }
+
+    #[test]
+    fn test_native_pdf_save_is_async_and_non_blocking() {
+        let (signature, body) = command_block(include_str!("main.rs"), "native_pdf_save");
+        let normalized_sig = signature.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert!(
+            normalized_sig.contains("async fn native_pdf_save("),
+            "native_pdf_save must be async so it never executes on the main UI thread"
+        );
+        assert!(
+            !body.contains("blocking_save_file") && !body.contains(".blocking_"),
+            "native_pdf_save must not call blocking dialog APIs"
+        );
+        assert!(
+            body.contains(".save_file("),
+            "native_pdf_save must use the non-blocking save_file callback API"
+        );
+    }
+
+    #[test]
+    fn test_native_pdf_export_sets_preview_window_title() {
+        let (_, body) = command_block(include_str!("main.rs"), "native_pdf_export");
+        assert!(
+            body.contains(".title(\"PDF Preview\")"),
+            "native_pdf_export must set the preview window title instead of defaulting to Tauri App"
+        );
     }
 }
