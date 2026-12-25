@@ -159,9 +159,13 @@ jobs:
           LEXICON_INCLUDE_LLAMA: ${{ matrix.include_llama }}
           PLATFORM: ${{ matrix.platform }}
         run: |
-          python -m pip install -r requirements.txt pyinstaller huggingface-hub==0.29.3
+          # pip does not check hashes for build tools that it downloads for a source
+          # build. Install the locked build tools first and turn off build isolation.
+          # --no-cache-dir keeps wheels from earlier runs out of the release.
+          python -m pip install --no-cache-dir --require-hashes --only-binary :all: -r requirements-release.txt
+          python -m pip install --no-cache-dir --require-hashes --no-build-isolation -r requirements.txt
           if [[ "${LEXICON_INCLUDE_LLAMA}" == "true" ]]; then
-            python -m pip install llama-cpp-python==0.3.34
+            python -m pip install --no-cache-dir --require-hashes --no-build-isolation -r requirements-llama.txt
           fi
           pyinstaller lexicon.spec --noconfirm --clean
           rm -rf ../frontend/src-tauri/lexicon-backend

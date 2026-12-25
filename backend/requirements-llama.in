@@ -1,0 +1,3 @@
+# Edit this file, then run the command at the top of requirements-llama.txt from backend/.
+# PyPI has only a source archive for this version, so the release job compiles it.
+llama-cpp-python==0.3.34

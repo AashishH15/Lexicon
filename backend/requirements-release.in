@@ -1,0 +1,8 @@
+# Edit this file, then run the command at the top of requirements-release.txt from backend/.
+pyinstaller
+# Source builds run with --no-build-isolation, so their build tools must be locked here.
+# llama-cpp-python needs scikit-build-core, and Ninja on macOS and Linux.
+# psutil needs setuptools on Windows x86.
+scikit-build-core>=0.9.2
+ninja ; sys_platform != 'win32'
+setuptools
