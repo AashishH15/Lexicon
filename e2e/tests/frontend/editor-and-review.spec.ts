@@ -77,7 +77,21 @@ test.describe("Frontend Editor & Writing Flows", () => {
     // The shared mock ignores payload.ignore; filter here so the re-check
     // after adding a word verifies the real client contract.
     await page.route("**/grammar/check", async (route) => {
-      const payload = route.request().postDataJSON() as {
+      const req = route.request();
+      const origin = req.headers()["origin"] || "*";
+      const corsHeaders = {
+        "access-control-allow-origin": origin,
+        "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+        "access-control-allow-headers": "Authorization, Content-Type",
+        vary: "Origin",
+      };
+
+      if (req.method() === "OPTIONS") {
+        await route.fulfill({ status: 204, headers: corsHeaders });
+        return;
+      }
+
+      const payload = req.postDataJSON() as {
         text?: string;
         ignore?: string[];
       };
@@ -109,6 +123,7 @@ test.describe("Frontend Editor & Writing Flows", () => {
       }
       await route.fulfill({
         status: 200,
+        headers: corsHeaders,
         contentType: "application/json",
         body: JSON.stringify({ matches }),
       });
@@ -144,12 +159,15 @@ test.describe("Frontend Editor & Writing Flows", () => {
       expect(btnBox).not.toBeNull();
       expect(cardBox).not.toBeNull();
       expect(acceptBox).not.toBeNull();
-      expect(btnBox!.x).toBeGreaterThanOrEqual(cardBox!.x);
+      expect(btnBox!.x).toBeGreaterThanOrEqual(cardBox!.x - 0.5);
       expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(
         cardBox!.x + cardBox!.width + 0.5,
       );
       expect(btnBox!.y).toBeGreaterThanOrEqual(
         acceptBox!.y + acceptBox!.height - 0.5,
+      );
+      expect(btnBox!.y + btnBox!.height).toBeLessThanOrEqual(
+        cardBox!.y + cardBox!.height + 0.5,
       );
     }
 

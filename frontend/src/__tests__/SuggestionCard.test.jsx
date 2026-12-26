@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import React from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SuggestionCard from "../SuggestionCard.jsx";
@@ -119,6 +118,26 @@ describe("SuggestionCard Add to Dictionary button", () => {
       (el) => el.textContent.trim() === "Add to Dictionary",
     );
     expect(proseButton).toBeUndefined();
+
+    renderCard({
+      category: undefined,
+      original: "teh",
+      replacements: ["the"],
+    });
+    const missingCategoryButton = Array.from(container.querySelectorAll("button")).find(
+      (el) => el.textContent.trim() === "Add to Dictionary",
+    );
+    expect(missingCategoryButton).toBeTruthy();
+
+    renderCard({
+      category: "Custom PROSE",
+      original: "in order to",
+      replacements: ["to"],
+    });
+    const mixedCaseProseButton = Array.from(container.querySelectorAll("button")).find(
+      (el) => el.textContent.trim() === "Add to Dictionary",
+    );
+    expect(mixedCaseProseButton).toBeUndefined();
   });
 
   it("calls onAddToDictionary without triggering onLocate when clicked", () => {
