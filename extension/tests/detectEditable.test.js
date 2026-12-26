@@ -35,6 +35,7 @@ const {
   replaceContentDirect,
   matchRanges,
   detectEditableFields,
+  MAX_FIELDS,
   isNotionEditor,
   isYoutubeEditor,
   isHelperTextarea,
@@ -564,3 +565,88 @@ test("detectEditableFields ignores helper textareas even when active", () => {
   assert.equal(fields[0], realBox);
 });
 
+function makeTextarea({ visible = true } = {}) {
+  const field = {
+    nodeType: 1,
+    tagName: "TEXTAREA",
+    rectReads: 0,
+    getAttribute: () => null,
+    getClientRects() {
+      field.rectReads += 1;
+      return visible ? [{}] : [];
+    },
+  };
+  return field;
+}
+
+const makeTextareas = (length, options) =>
+  Array.from({ length }, () => makeTextarea(options));
+
+function makeRoot(textareas, elements = []) {
+  return {
+    querySelectorAll: (selector) =>
+      selector === "textarea" ? textareas : selector === "*" ? elements : [],
+  };
+}
+
+const makePage = (textareas, elements) => ({
+  activeElement: null,
+  body: {},
+  location: { hostname: "example.com" },
+  ...makeRoot(textareas, elements),
+});
+
+test("detectEditableFields returns at most 50 fields", () => {
+  assert.equal(MAX_FIELDS, 50);
+  assert.equal(detectEditableFields(makePage(makeTextareas(50))).length, 50);
+  assert.equal(detectEditableFields(makePage(makeTextareas(51))).length, 50);
+  assert.equal(
+    detectEditableFields(makePage(makeTextareas(200, { visible: false })), {
+      visibleOnly: false,
+    }).length,
+    50,
+  );
+});
+
+test("detectEditableFields prefers visible fields over earlier hidden fields", () => {
+  const hidden = makeTextareas(80, { visible: false });
+  const visible = makeTextareas(10);
+  const fields = detectEditableFields(makePage([...hidden, ...visible]), {
+    visibleOnly: false,
+  });
+  assert.equal(fields.length, 50);
+  assert.ok(visible.every((field) => fields.includes(field)));
+});
+
+test("detectEditableFields always includes the focused field", () => {
+  for (const visible of [true, false]) {
+    const focused = makeTextarea({ visible });
+    const page = makePage([...makeTextareas(80), focused]);
+    page.activeElement = focused;
+    const fields = detectEditableFields(page, { visibleOnly: false });
+    assert.equal(fields.length, 50);
+    assert.equal(fields[0], focused);
+  }
+});
+
+test("detectEditableFields counts fields in open shadow roots", () => {
+  const shadowFields = makeTextareas(40);
+  const host = { shadowRoot: makeRoot(shadowFields) };
+  const fields = detectEditableFields(makePage(makeTextareas(30), [host]));
+  assert.equal(fields.length, 50);
+  assert.equal(shadowFields.filter((field) => fields.includes(field)).length, 20);
+});
+
+test("detectEditableFields stops when it has enough visible fields", () => {
+  const textareas = makeTextareas(500);
+  const page = makePage(textareas);
+  const selectors = [];
+  const { querySelectorAll } = page;
+  page.querySelectorAll = (selector) => {
+    selectors.push(selector);
+    return querySelectorAll(selector);
+  };
+  detectEditableFields(page, { visibleOnly: false });
+  assert.equal(textareas.filter((field) => field.rectReads > 0).length, 50);
+  assert.ok(!selectors.includes("*"));
+});

@@ -20,10 +20,11 @@ function createHarness(options = {}) {
   let transformRequest = null;
   let focusedMatch = null;
   const addedWords = [];
-  const field = {
+  const documentListeners = new Map();
+  const makeField = (value) => ({
     tagName: "TEXTAREA",
     isConnected: true,
-    value: options.value ?? "teh teh",
+    value,
     listeners: new Map(),
     getBoundingClientRect: () => ({
       top: 100,
@@ -38,7 +39,9 @@ function createHarness(options = {}) {
     removeEventListener(type) {
       this.listeners.delete(type);
     },
-  };
+  });
+  const fields = (options.values ?? [options.value ?? "teh teh"]).map(makeField);
+  const field = fields[0];
   const suggestions = {
     fieldInViewport: () => true,
     isSuggestionUiFocus: () => false,
@@ -58,8 +61,10 @@ function createHarness(options = {}) {
   const sandbox = {
     document: {
       documentElement: {},
-      contains: (node) => node === field,
-      addEventListener() {},
+      contains: (node) => fields.includes(node) && node.isConnected,
+      addEventListener(type, handler) {
+        documentListeners.set(type, handler);
+      },
     },
     window: {
       innerWidth: 1000,
@@ -70,6 +75,10 @@ function createHarness(options = {}) {
     location: { hostname: "example.test" },
     setTimeout(callback, delay) {
       const id = ++timerId;
+      if (options.timers) {
+        options.timers.push(callback);
+        return id;
+      }
       if (delay === 0 || options.fireTimers) callback();
       return id;
     },
@@ -132,7 +141,8 @@ function createHarness(options = {}) {
       },
     },
     __lexiconEditable: {
-      detectEditableFields: () => [field],
+      MAX_FIELDS: 50,
+      detectEditableFields: () => fields.filter((item) => item.isConnected),
       detectEditableField: () => field,
       isVisible: () => true,
       extractEditableText: (target) => {
@@ -158,7 +168,8 @@ function createHarness(options = {}) {
         replacedOnce = true;
         return true;
       },
-      editableFromNode: () => field,
+      editableFromNode: (node) =>
+        node?.tagName ? (node.readOnly ? null : node) : field,
     },
     __lexiconSquiggle: {
       applyFieldSquiggles() {},
@@ -169,12 +180,15 @@ function createHarness(options = {}) {
       },
     },
     __lexiconSuggestions: suggestions,
+    ...options.globals,
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
   vm.runInContext(source, sandbox);
   return {
     field,
+    fields,
+    documentListeners,
     addedWords,
     checkRequests,
     get renderedMatches() {
@@ -660,4 +674,138 @@ test("an AI tool accepts a short selection in a field over the text limit", asyn
 
   assert.equal(result.ok, true);
   assert.equal(harness.transformRequest.text, "secret");
+});
+
+const MAX_FIELDS = 50;
+
+// A page with many fields. Timers run only when a test calls settle().
+async function createFieldPage(count) {
+  const timers = [];
+  const observed = new Set();
+  let onMutation = null;
+  let onIntersection = null;
+  const harness = createHarness({
+    values: Array.from({ length: count }, (_, index) => `Field ${index}.`),
+    timers,
+    globals: {
+      MutationObserver: class {
+        constructor(callback) {
+          onMutation = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+      IntersectionObserver: class {
+        constructor(callback) {
+          onIntersection = callback;
+        }
+        // Browsers report the first state soon after observe().
+        observe(field) {
+          observed.add(field);
+          timers.push(() => {
+            if (!observed.has(field)) return;
+            onIntersection([{ target: field, isIntersecting: true }]);
+          });
+        }
+        unobserve(field) {
+          observed.delete(field);
+        }
+      },
+    },
+  });
+  async function settle() {
+    await flushDeep();
+    while (timers.length > 0) {
+      for (const callback of timers.splice(0)) callback();
+      await flushDeep();
+    }
+  }
+  await settle();
+  return {
+    harness,
+    fields: harness.fields,
+    observed,
+    checkedTexts: () => harness.checkRequests.map((request) => request.text),
+    async focus(field) {
+      harness.documentListeners.get("focusin")({ target: field });
+      await settle();
+    },
+    async rescan() {
+      onMutation();
+      await settle();
+    },
+    async intersect(field) {
+      onIntersection([{ target: field, isIntersecting: true }]);
+      await settle();
+    },
+  };
+}
+
+test("a page below the field limit has every field checked", async () => {
+  const page = await createFieldPage(12);
+  assert.equal(page.observed.size, 12);
+  assert.equal(new Set(page.checkedTexts()).size, 12);
+});
+
+test("a frame tracks and checks at most 50 fields", async () => {
+  const page = await createFieldPage(120);
+  assert.equal(page.observed.size, MAX_FIELDS);
+  assert.equal(new Set(page.checkedTexts()).size, MAX_FIELDS);
+
+  await page.intersect(page.fields[80]);
+  assert.ok(!page.checkedTexts().includes("Field 80."));
+});
+
+test("focus on a field past the limit makes it active and checks it", async () => {
+  const page = await createFieldPage(120);
+  await page.focus(page.fields[100]);
+
+  assert.ok(page.checkedTexts().includes("Field 100."));
+  const { fields } = page.harness.messageHandler({ type: "lexicon:list-fields" });
+  assert.equal(fields.find((field) => field.active)?.preview, "Field 100.");
+});
+
+test("a rescan keeps the active field past the limit", async () => {
+  const page = await createFieldPage(120);
+  // The detector stops at the limit and never reports the last fields.
+  const active = page.fields[100];
+  await page.focus(active);
+  page.fields.splice(100, 1);
+  await page.rescan();
+
+  assert.ok(page.observed.has(active));
+  const response = page.harness.messageHandler({ type: "lexicon:get-text" });
+  assert.equal(response.text, "Field 100.");
+});
+
+test("a rescan still drops an active field that is no longer editable", async () => {
+  const page = await createFieldPage(3);
+  const active = page.fields[2];
+  await page.focus(active);
+  active.readOnly = true;
+  page.fields.splice(2, 1);
+  await page.rescan();
+  assert.ok(!page.observed.has(active));
+});
+
+test("focus on many fields past the limit keeps only the last one", async () => {
+  const page = await createFieldPage(120);
+  for (const field of page.fields.slice(60, 100)) await page.focus(field);
+
+  assert.equal(page.observed.size, MAX_FIELDS + 1);
+  assert.ok(page.observed.has(page.fields[99]));
+  assert.ok(!page.observed.has(page.fields[98]));
+  assert.ok(page.observed.has(page.fields[0]));
+});
+
+test("removed fields free their places for later fields", async () => {
+  const page = await createFieldPage(60);
+  assert.ok(!page.observed.has(page.fields[59]));
+
+  for (const field of page.fields.slice(0, 20)) field.isConnected = false;
+  await page.rescan();
+
+  assert.equal(page.observed.size, 40);
+  assert.ok(page.observed.has(page.fields[59]));
+  assert.ok(page.checkedTexts().includes("Field 59."));
 });

@@ -4,6 +4,9 @@
 (function () {
   "use strict";
 
+  // Most fields to track in one frame. Each one costs a grammar check.
+  const MAX_FIELDS = 50;
+
   const BLOCK_TAGS = new Set([
     "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
     "FIELDSET", "FIGCAPTION", "FIGURE", "FOOTER", "FORM", "H1", "H2", "H3",
@@ -150,8 +153,11 @@
     return null;
   }
 
+  // Return at most MAX_FIELDS fields: the focused field, then visible fields,
+  // then hidden fields. A page can hold many hidden fields before a visible one.
   function detectEditableFields(doc, options) {
     const fields = [];
+    const hiddenFields = [];
     const seenFields = new Set();
     const seenRoots = new Set();
     const visibleOnly = !options || options.visibleOnly !== false;
@@ -159,25 +165,31 @@
       (doc.location && doc.location.hostname) || "",
     );
 
-    function addField(field) {
+    function addField(field, isFocused = false) {
       if (!field || seenFields.has(field)) return;
       if (!isEditableElement(field)) return;
-      if (visibleOnly && !isVisible(field)) return;
+      const visible = isVisible(field);
+      if (visibleOnly && !visible) return;
       seenFields.add(field);
-      fields.push(field);
+      if (visible || isFocused) fields.push(field);
+      else if (hiddenFields.length < MAX_FIELDS) hiddenFields.push(field);
     }
 
     function scanRoot(root) {
       if (!root || seenRoots.has(root)) return;
       seenRoots.add(root);
       for (const selector of selectors) {
+        if (fields.length >= MAX_FIELDS) return;
         let list;
         try {
           list = root.querySelectorAll(selector);
         } catch {
           continue;
         }
-        for (const field of list) addField(field);
+        for (const field of list) {
+          addField(field);
+          if (fields.length >= MAX_FIELDS) return;
+        }
       }
       let elements;
       try {
@@ -187,16 +199,17 @@
       }
       for (const element of elements) {
         if (element.shadowRoot) scanRoot(element.shadowRoot);
+        if (fields.length >= MAX_FIELDS) return;
       }
     }
 
     const active = deepActiveElement(doc);
     if (active && active !== doc.body) {
-      addField(editableFromNode(active));
-      addField(findEditableDescendant(active));
+      addField(editableFromNode(active), true);
+      addField(findEditableDescendant(active), true);
     }
     scanRoot(doc);
-    return fields;
+    return fields.concat(hiddenFields).slice(0, MAX_FIELDS);
   }
 
   function detectEditableField(doc) {
@@ -694,6 +707,7 @@
   }
 
   globalThis.__lexiconEditable = {
+    MAX_FIELDS,
     BLOCK_TAGS,
     SITE_SELECTORS,
     GENERIC_SELECTORS,

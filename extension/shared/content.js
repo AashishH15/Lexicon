@@ -1273,6 +1273,7 @@
   }
 
   function registerVisibleField(field) {
+    if (!observedFields.has(field)) return null;
     if (!isProofreadingEnabled() || !fieldIsInViewport(field)) return null;
     const state = getOrCreateState(field);
     state.visible = true;
@@ -1303,8 +1304,16 @@
     return state;
   }
 
+  // The active field does not use a place, so the user can always check it.
+  function observedFieldCount() {
+    return observedFields.size - (observedFields.has(activeField) ? 1 : 0);
+  }
+
   function observeCandidate(field) {
     if (observedFields.has(field)) return;
+    if (field !== activeField && observedFieldCount() >= editable.MAX_FIELDS) {
+      return;
+    }
     observedFields.add(field);
     if (intersectionObserver) {
       intersectionObserver.observe(field);
@@ -1348,11 +1357,19 @@
       ? editable.detectEditableFields(document, { visibleOnly: false })
       : [editable.detectEditableField(document)].filter(Boolean);
     const candidates = new Set(detected.filter(fieldIsAttached));
+    // The detector stops at the limit, so it can miss the active field.
+    if (
+      fieldIsAttached(activeField) &&
+      editable.editableFromNode(activeField) === activeField
+    ) {
+      candidates.add(activeField);
+    }
     notifyFrameFields(candidates.size > 0);
-    for (const field of candidates) observeCandidate(field);
+    // Release old fields first to free their places.
     for (const field of [...observedFields]) {
       if (!candidates.has(field)) unobserveCandidate(field);
     }
+    for (const field of candidates) observeCandidate(field);
     if (forceVisible) {
       for (const field of candidates) {
         if (fieldIsInViewport(field)) registerVisibleField(field);
@@ -1376,11 +1393,15 @@
 
   function setActiveField(field, notify = true) {
     if (!field || !fieldIsAttached(field)) return null;
+    const previousField = activeField;
+    activeField = field;
     observeCandidate(field);
+    if (observedFieldCount() > editable.MAX_FIELDS) {
+      unobserveCandidate(previousField);
+    }
     const state =
       (fieldIsInViewport(field) && registerVisibleField(field)) ||
       getOrCreateState(field);
-    activeField = field;
     if (notify) notifyActiveField();
     return state;
   }
