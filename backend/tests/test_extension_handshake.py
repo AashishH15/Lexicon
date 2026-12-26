@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import Request
 
 # Allow importing backend modules when tests run from repo root.
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -161,6 +162,9 @@ def test_transform_cancel_endpoint_signals_active_job(monkeypatch):
             raise main.InferenceCancelled("Transform cancelled.")
 
     monkeypatch.setattr(main, "get_backend", lambda: Backend())
+    # Direct calls skip the auth middleware, so set the caller here.
+    http_request = Request({"type": "http"})
+    http_request.state.principal = "test-principal"
     request_id = "cancel-test"
     thread = threading.Thread(
         target=lambda: result.setdefault(
@@ -170,15 +174,19 @@ def test_transform_cancel_endpoint_signals_active_job(monkeypatch):
                     prompt="Rewrite.",
                     text="Text.",
                     request_id=request_id,
-                )
+                ),
+                http_request,
             ),
-        )
+        ),
+        # A failed cancel leaves the stub backend in its loop. A daemon thread
+        # lets pytest report that failure and exit.
+        daemon=True,
     )
     thread.start()
     assert started.wait(1)
 
     assert main.transform_cancel(
-        main.TransformCancelRequest(request_id=request_id)
+        main.TransformCancelRequest(request_id=request_id), http_request
     ) == {"cancelled": True, "request_id": request_id}
     thread.join(1)
 

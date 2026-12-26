@@ -211,6 +211,9 @@ async def authenticate_request(request: Request, call_next):
     Public probes (/health, /extension/ping), handshake (/auth/handshake),
     and pairing exchange (/auth/pair) stay accessible without a token.
     OPTIONS preflight passes through.
+
+    Each authenticated request gets request.state.principal. The value is the
+    token hash, so an endpoint can identify the caller without the raw token.
     """
     if request.method == "OPTIONS":
         return await call_next(request)
@@ -224,6 +227,7 @@ async def authenticate_request(request: Request, call_next):
     desktop_token = getattr(app.state, "auth_token", None) or ""
 
     if auth.validate_token(candidate, desktop_token):
+        request.state.principal = auth.hash_token(candidate)
         return await call_next(request)
 
     extension_token = getattr(app.state, "extension_auth_token", None) or ""
@@ -233,6 +237,7 @@ async def authenticate_request(request: Request, call_next):
     )
     if extension_scope:
         if (request.method, path) in EXTENSION_ALLOWED_ROUTES:
+            request.state.principal = auth.hash_token(candidate)
             return await call_next(request)
         return JSONResponse(
             status_code=403,
@@ -461,25 +466,29 @@ class _TransformJob:
             response.close()
 
 
-_transform_jobs = {}
+# The client chooses the request ID, so the ID alone does not identify a job.
+# The key includes the principal so that a caller can reach only its own jobs.
+_transform_jobs: dict[tuple[str, str], _TransformJob] = {}
 _transform_jobs_lock = threading.Lock()
 
 
-def _start_transform_job(request_id: str | None) -> tuple[str, _TransformJob]:
-    job_id = request_id or uuid.uuid4().hex
+def _start_transform_job(
+    principal: str, request_id: str | None
+) -> tuple[tuple[str, str], _TransformJob]:
+    job_key = (principal, request_id or uuid.uuid4().hex)
     job = _TransformJob()
     with _transform_jobs_lock:
-        previous = _transform_jobs.get(job_id)
-        _transform_jobs[job_id] = job
+        previous = _transform_jobs.get(job_key)
+        _transform_jobs[job_key] = job
     if previous is not None:
         previous.cancel()
-    return job_id, job
+    return job_key, job
 
 
-def _remove_transform_job(job_id: str, job: _TransformJob) -> None:
+def _remove_transform_job(job_key: tuple[str, str], job: _TransformJob) -> None:
     with _transform_jobs_lock:
-        if _transform_jobs.get(job_id) is job:
-            _transform_jobs.pop(job_id, None)
+        if _transform_jobs.get(job_key) is job:
+            _transform_jobs.pop(job_key, None)
 
 
 @app.get("/health")
@@ -975,10 +984,10 @@ def model_cancel(request: ModelDownloadRequest | None = None):
 
 
 @app.post("/transform/cancel")
-def transform_cancel(request: TransformCancelRequest):
-    """Cancel an active transform and close its active model response."""
+def transform_cancel(request: TransformCancelRequest, http_request: Request):
+    """Cancel the caller's active transform and close its model response."""
     with _transform_jobs_lock:
-        job = _transform_jobs.get(request.request_id)
+        job = _transform_jobs.get((http_request.state.principal, request.request_id))
     if job is None:
         return {"cancelled": False, "request_id": request.request_id}
     job.cancel()
@@ -1076,12 +1085,14 @@ def model_download(request: ModelDownloadRequest):
 
 
 @app.post("/transform")
-def transform(request: TransformRequest):
+def transform(request: TransformRequest, http_request: Request):
     """Run a text transform with the active backend.
 
     The request can select a backend or a bundled model tier.
     """
-    job_id, job = _start_transform_job(request.request_id)
+    job_key, job = _start_transform_job(
+        http_request.state.principal, request.request_id
+    )
     try:
         if request.backend == "bundled":
             backend = BundledBackend(model_key=request.model_key or "2b")
@@ -1125,5 +1136,5 @@ def transform(request: TransformRequest):
             content={"error": "transform_failed"},
         )
     finally:
-        _remove_transform_job(job_id, job)
+        _remove_transform_job(job_key, job)
     return {"text": result}
