@@ -1663,9 +1663,9 @@
       background-color: #383838;
     }
 
-    /* Keep review panel keyboard focus rings readable on Dark Slate. */
+    /* Keep review panel and toast keyboard focus rings readable on Dark Slate. */
     .lex-app-shell[data-paper-texture="dark-slate"]
-      .lex-review-panel
+      :is(.lex-review-panel, .lex-zoom-toast)
       .focus-visible\:ring-ink:focus-visible {
       --tw-ring-color: #edece8;
     }

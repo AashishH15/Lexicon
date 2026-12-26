@@ -208,6 +208,10 @@ test.describe("Continue sidebar focus", () => {
     await expect(editor).toContainText(
       /Keep this paragraph\.\s*and clear structure\.\s*and clear structure\./,
     );
+    await expect(editor.locator("p")).toHaveCount(1);
+    await expect(editor.locator("p").first()).toHaveText(
+      "Keep this paragraph. and clear structure. and clear structure.",
+    );
 
     const stored = await readStoredTransformHistory(page);
     expect(stored).toHaveLength(1);
@@ -215,6 +219,70 @@ test.describe("Continue sidebar focus", () => {
     expect(stored[0].mode).toBe("insert");
     expect(stored[0].sourceText).toBe("Keep this paragraph.");
     expect(stored[0].resultText).toBe(" and clear structure.");
+  });
+
+  test("opening Settings hides an active Restore toast so it never floats over modals", async ({
+    page,
+    viteServer,
+  }) => {
+    const editor = await openEditorReady(page, viteServer.url);
+    await editor.click();
+    await page.keyboard.type("Draft sentence.");
+    await toolButton(page, "Continue").click();
+
+    const ghost = editor.locator(".lex-continue-ghost");
+    await expect(ghost).toContainText("and clear structure.");
+    await page.keyboard.press("Escape");
+
+    const toast = page.locator('[data-testid="continue-dismiss-toast"]');
+    await expect(toast).toBeVisible();
+    await expect(
+      page.locator('[data-testid="continue-dismiss-announcer"]'),
+    ).toHaveText("Continue preview dismissed.");
+
+    await page.locator('button[aria-label="Open settings"]').click();
+    const dialog = page.locator(
+      'div[role="dialog"][aria-labelledby="settings-title"]',
+    );
+    await expect(dialog).toBeVisible();
+    await expect(toast).toHaveCount(0);
+
+    await dialog.locator('button[aria-label="Close settings"]').click();
+    await expect(toast).toHaveCount(0);
+  });
+
+  test("focusing the Restore toast pauses auto-dismiss and blurring resumes it", async ({
+    page,
+    viteServer,
+  }) => {
+    const editor = await openEditorReady(page, viteServer.url);
+    await editor.click();
+    await page.keyboard.type("Draft sentence.");
+    await toolButton(page, "Continue").click();
+
+    const ghost = editor.locator(".lex-continue-ghost");
+    await expect(ghost).toContainText("and clear structure.");
+    await page.keyboard.press("Escape");
+
+    const toast = page.locator('[data-testid="continue-dismiss-toast"]');
+    await expect(toast).toBeVisible();
+    const restoreBtn = toast.getByRole("button", {
+      name: "Restore Continue preview",
+    });
+    const closeBtn = toast.getByRole("button", {
+      name: "Dismiss restore notice",
+    });
+
+    // Focus Restore and move focus to × inside the toast — timer must remain paused past 6s.
+    await restoreBtn.focus();
+    await page.waitForTimeout(3500);
+    await closeBtn.focus();
+    await page.waitForTimeout(3500);
+    await expect(toast).toBeVisible();
+
+    // Blur out of the toast — timer resumes and auto-dismisses after ~6s.
+    await editor.focus();
+    await expect(toast).toHaveCount(0, { timeout: 8000 });
   });
 
   test("Auto Continue does not log on generation or dismiss, and logs once when accepted after Restore", async ({

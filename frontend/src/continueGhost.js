@@ -40,14 +40,44 @@ export function clearContinueSuggestion(view, reason = "manual") {
   );
 }
 
+export function resolveTextblockPos(doc, pos) {
+  const docSize = doc.content.size;
+  const clamped = Math.max(0, Math.min(pos, docSize));
+  const $pos = doc.resolve(clamped);
+  if ($pos.parent.isTextblock) {
+    return clamped;
+  }
+  let found = null;
+  doc.nodesBetween(0, clamped, (node, nodePos) => {
+    if (node.isTextblock) {
+      found = nodePos + 1 + node.content.size;
+      return false;
+    }
+    return true;
+  });
+  if (found != null) {
+    return found;
+  }
+  doc.nodesBetween(clamped, docSize, (node, nodePos) => {
+    if (found == null && node.isTextblock) {
+      found = nodePos + 1;
+      return false;
+    }
+    return found == null;
+  });
+  return found ?? clamped;
+}
+
 export function restoreContinueSuggestion(view, { pos, text } = {}) {
   if (!view || !view.state || typeof text !== "string" || !text) {
     return false;
   }
-  const docSize = view.state.doc.content.size;
   const rawPos = Number.isInteger(pos) ? pos : view.state.selection.to;
-  const clampedPos = Math.max(0, Math.min(rawPos, docSize));
-  const selection = TextSelection.near(view.state.doc.resolve(clampedPos));
+  const targetPos = resolveTextblockPos(view.state.doc, rawPos);
+  const $target = view.state.doc.resolve(targetPos);
+  const selection = $target.parent.isTextblock
+    ? TextSelection.create(view.state.doc, targetPos)
+    : TextSelection.near($target, -1);
   const ghostPos = selection.from;
   view.dispatch(
     view.state.tr
@@ -148,6 +178,7 @@ export const ContinueGhost = Extension.create({
             }
             if (activeGhost(view.state) && event.key === "Escape") {
               clearContinueSuggestion(view, "escape");
+              return true;
             }
             return false;
           },

@@ -84,6 +84,7 @@ import {
   ContinueGhost,
   acceptContinueSuggestion,
   continueGhostKey,
+  resolveTextblockPos,
   restoreContinueSuggestion,
   shouldAcceptGhostTab,
 } from "./continueGhost.js";
@@ -645,13 +646,24 @@ export default function App() {
   const continueToastHoldRef = useRef(null);
   const continueToastFadeRef = useRef(null);
   const continueToastHoveredRef = useRef(false);
+  const continueToastFocusedRef = useRef(false);
   const continueToastActiveRef = useRef(false);
+  const lastHistoryIdRef = useRef(0);
   const hideDismissedContinueRef = useRef(() => {});
   const showDismissedContinueRef = useRef(() => {});
   const logContinueHistoryRef = useRef(() => {});
   const aiConfiguredRef = useRef(false);
   continuerRef.current = continuer;
   aiConfiguredRef.current = aiConfigured;
+
+  const hasBlockingModalOpen = Boolean(
+    settingsOpen ||
+      aiSetupOpen ||
+      updateModalOpen ||
+      templateGalleryOpen ||
+      confirmConfig ||
+      diffCard,
+  );
 
   const CONTINUE_TOAST_MS = 6000;
   const CONTINUE_TOAST_FADE_MS = 180;
@@ -667,17 +679,24 @@ export default function App() {
     clearContinueToastTimers();
     continueToastActiveRef.current = false;
     continueToastHoveredRef.current = false;
+    continueToastFocusedRef.current = false;
     setDismissedContinue(null);
   }, [clearContinueToastTimers]);
 
   const scheduleContinueToastDismiss = useCallback(() => {
     clearContinueToastTimers();
-    if (!continueToastActiveRef.current || continueToastHoveredRef.current) {
+    if (
+      !continueToastActiveRef.current ||
+      continueToastHoveredRef.current ||
+      continueToastFocusedRef.current
+    ) {
       return;
     }
     continueToastHoldRef.current = setTimeout(() => {
       continueToastHoldRef.current = null;
-      if (continueToastHoveredRef.current) return;
+      if (continueToastHoveredRef.current || continueToastFocusedRef.current) {
+        return;
+      }
       setDismissedContinue((current) =>
         current ? { ...current, closing: true } : current,
       );
@@ -694,17 +713,26 @@ export default function App() {
       clearContinueToastTimers();
       continueToastActiveRef.current = true;
       continueToastHoveredRef.current = false;
+      continueToastFocusedRef.current = false;
       setDismissedContinue({ ...snapshot, closing: false });
       scheduleContinueToastDismiss();
     },
     [clearContinueToastTimers, scheduleContinueToastDismiss],
   );
 
+  useEffect(() => {
+    if (hasBlockingModalOpen && dismissedContinue) {
+      hideDismissedContinue();
+    }
+  }, [hasBlockingModalOpen, dismissedContinue, hideDismissedContinue]);
+
   const logContinueHistory = useCallback(({ context, text, pos }) => {
     const now = Date.now();
+    const id = Math.max(now, lastHistoryIdRef.current + 1);
+    lastHistoryIdRef.current = id;
     setTransformHistory((prev) => {
       const entry = {
-        id: now,
+        id,
         type: "transform",
         tool: CONTINUE_TOOL_NAME,
         mode: "insert",
@@ -1667,6 +1695,7 @@ export default function App() {
       }
       if (transaction?.docChanged) {
         continueGhostSnapshotRef.current = null;
+        continuerRef.current?.dismiss();
         hideDismissedContinueRef.current();
         return;
       }
@@ -3934,6 +3963,10 @@ export default function App() {
   requestContinueRef.current = requestContinue;
 
   function handleRestoreDismissedContinue() {
+    if (hasBlockingModalOpen) {
+      hideDismissedContinue();
+      return;
+    }
     const saved = dismissedContinue;
     if (!editor || !saved || editor.getText() !== saved.snapshotText) {
       hideDismissedContinue();
@@ -4524,10 +4557,12 @@ export default function App() {
     if (!editor || !entry || typeof entry.resultText !== "string") return;
     if (entry.tool === CONTINUE_TOOL_NAME || entry.mode === "insert") {
       if (!entry.resultText) return;
+      const insertPos = resolveTextblockPos(
+        editor.state.doc,
+        editor.state.selection.to,
+      );
       editor.view.dispatch(
-        editor.state.tr
-          .insertText(entry.resultText, editor.state.selection.to)
-          .scrollIntoView(),
+        editor.state.tr.insertText(entry.resultText, insertPos).scrollIntoView(),
       );
       editor.view.focus();
       return;
@@ -5263,12 +5298,21 @@ export default function App() {
         onConfirm={confirmConfig?.onConfirm}
         onClose={() => setConfirmConfig(null)}
       />
-      {dismissedContinue && (
+      <div
+        data-testid="continue-dismiss-announcer"
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="sr-only"
+      >
+        {dismissedContinue && !hasBlockingModalOpen
+          ? "Continue preview dismissed."
+          : ""}
+      </div>
+      {dismissedContinue && !hasBlockingModalOpen && (
         <div
           data-testid="continue-dismiss-toast"
           data-closing={dismissedContinue.closing ? "true" : undefined}
-          role="status"
-          aria-live="polite"
           onPointerEnter={() => {
             continueToastHoveredRef.current = true;
             clearContinueToastTimers();
@@ -5280,7 +5324,21 @@ export default function App() {
             continueToastHoveredRef.current = false;
             scheduleContinueToastDismiss();
           }}
-          className="lex-zoom-toast lex-no-print fixed bottom-6 left-1/2 z-[65] flex items-center gap-1.5 rounded-full border border-hairline bg-white py-1 pl-4 pr-1.5 text-ink shadow-[0_12px_32px_-12px_rgba(17,17,17,0.28),0_2px_8px_rgba(17,17,17,0.06)]"
+          onFocus={() => {
+            continueToastFocusedRef.current = true;
+            clearContinueToastTimers();
+            setDismissedContinue((current) =>
+              current && current.closing ? { ...current, closing: false } : current,
+            );
+          }}
+          onBlur={(event) => {
+            if (event.currentTarget.contains(event.relatedTarget)) {
+              return;
+            }
+            continueToastFocusedRef.current = false;
+            scheduleContinueToastDismiss();
+          }}
+          className="lex-zoom-toast lex-no-print fixed bottom-6 left-1/2 z-40 flex items-center gap-1.5 rounded-full border border-hairline bg-white py-1 pl-4 pr-1.5 text-ink shadow-[0_12px_32px_-12px_rgba(17,17,17,0.28),0_2px_8px_rgba(17,17,17,0.06)]"
         >
           <span className="font-sans text-[12px] font-medium leading-none text-ink">
             Continue preview dismissed
@@ -5290,7 +5348,7 @@ export default function App() {
             type="button"
             onClick={handleRestoreDismissedContinue}
             aria-label="Restore Continue preview"
-            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-sans text-[11px] font-medium text-ink transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current active:scale-[0.98]"
+            className="inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 font-sans text-[11px] font-medium text-ink transition-colors hover:bg-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink active:scale-[0.98]"
           >
             <ArrowCounterClockwise size={12} weight="bold" aria-hidden="true" />
             Restore
@@ -5299,7 +5357,7 @@ export default function App() {
             type="button"
             onClick={hideDismissedContinue}
             aria-label="Dismiss restore notice"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current active:scale-[0.98]"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink active:scale-[0.98]"
           >
             <X size={12} weight="bold" aria-hidden="true" />
           </button>

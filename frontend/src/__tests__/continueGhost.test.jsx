@@ -249,6 +249,58 @@ describe("ContinueGhost suggestion", () => {
     expect(editor.getText()).toBe("");
     expect(ghostEl(editor)).toBe(null);
   });
+
+  it("restores into the preceding textblock when pos is next to an atom block (hr)", async () => {
+    const editor = await mountEditor("<p>Before</p><hr><p>After</p>");
+    const beforeEndPos = 7; // end of "Before" inside the first <p>
+    const hrEndPos = 9; // doc boundary right after <hr>
+    expect(editor.state.doc.resolve(hrEndPos).parent.isTextblock).toBe(false);
+
+    await act(async () => {
+      expect(
+        restoreContinueSuggestion(editor.view, {
+          pos: hrEndPos,
+          text: " inline",
+        }),
+      ).toBe(true);
+    });
+    expect(editor.state.selection.constructor.name).toBe("TextSelection");
+    expect(editor.state.selection.from).toBe(beforeEndPos);
+
+    await act(async () => {
+      pressKey(editor, "Tab");
+    });
+    expect(editor.getHTML()).toBe("<p>Before inline</p><hr><p>After</p>");
+  });
+
+  it("handles Escape by returning true when a ghost is active and false otherwise", async () => {
+    const editor = await mountEditor("<p>Hello</p>");
+    const plugin = editor.state.plugins.find(
+      (p) => p.spec.key === continueGhostKey,
+    );
+    const makeEscEvent = () =>
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+
+    expect(plugin.props.handleKeyDown(editor.view, makeEscEvent())).toBe(false);
+
+    await act(async () => {
+      editor.commands.setContinueSuggestion({
+        pos: endPos(editor),
+        text: " world",
+      });
+    });
+    let handled;
+    await act(async () => {
+      handled = plugin.props.handleKeyDown(editor.view, makeEscEvent());
+    });
+    expect(handled).toBe(true);
+    expect(ghostEl(editor)).toBe(null);
+    expect(plugin.props.handleKeyDown(editor.view, makeEscEvent())).toBe(false);
+  });
 });
 
 describe("shouldAcceptGhostTab", () => {
