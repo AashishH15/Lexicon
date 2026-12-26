@@ -132,6 +132,69 @@ describe("ImportExportMenu — C46.5 structured dropdown", () => {
     );
   });
 
+  async function quickExportHtml(html) {
+    await renderMenu({
+      editor: { getHTML: () => html, commands: { setContent: vi.fn() } },
+    });
+    await openMenu();
+    await act(async () => {
+      Array.from(document.querySelectorAll("button"))
+        .find((b) => b.textContent.trim() === "Export as HTML")
+        .click();
+    });
+    expect(downloadBlob).toHaveBeenCalledTimes(1);
+    const [content, fileName, type] = downloadBlob.mock.calls[0];
+    expect([fileName, type]).toEqual(["document.html", "text/html"]);
+    return content;
+  }
+
+  it("quick-export HTML removes active content and remote images but keeps their text", async () => {
+    const content = await quickExportHtml(
+      [
+        '<p onclick="alert(1)">Before<script>alert(2)</script></p>',
+        '<img src="https://evil.example/pixel.png" onerror="alert(3)">',
+        '<img src="data:image/png;base64,AA" alt="local" onerror="alert(4)">',
+        '<p><a href="javascript:alert(5)">js link</a> <a href="java&#10;script:alert(6)">split link</a> <a href="vbscript:x">vb link</a> <a href="data:text/html,x">data link</a></p>',
+        '<iframe src="https://evil.example/frame"></iframe>',
+      ].join("")
+    );
+    const { body } = new DOMParser().parseFromString(content, "text/html");
+
+    expect(body.querySelectorAll("script, iframe, a")).toHaveLength(0);
+    expect(body.querySelectorAll("[onclick], [onerror]")).toHaveLength(0);
+    expect(
+      Array.from(body.querySelectorAll("img"), (img) => img.getAttribute("src"))
+    ).toEqual(["data:image/png;base64,AA"]);
+    expect(content).not.toContain("evil.example");
+    expect(content).not.toContain("alert(");
+    expect(body.textContent).toBe("Beforejs link split link vb link data link");
+  });
+
+  it("quick-export HTML keeps document formatting, math, tables, and safe links", async () => {
+    const html = [
+      "<h2>Heading</h2>",
+      '<p style="text-align: center"><strong>Bold</strong> <mark>mark</mark> <code>a &lt; b</code></p>',
+      '<ol start="3" type="a"><li><p>Lettered</p></li></ol>',
+      '<ul data-type="taskList"><li data-checked="true" data-type="taskItem"><label><input type="checkbox" checked="checked"><span></span></label><div><p>Done</p></div></li></ul>',
+      '<table style="min-width: 75px"><colgroup><col style="width: 50px"><col style="min-width: 25px"></colgroup><tbody><tr><td colspan="1" rowspan="1"><p>Cell</p></td></tr></tbody></table>',
+      '<p><span data-latex="E = mc^2" data-type="inline-math"></span></p>',
+      '<div data-latex="a^2" data-type="block-math"></div>',
+      '<img src="data:image/png;base64,AA" alt="Chart">',
+    ].join("");
+    const links =
+      '<p><a href="https://example.com/docs">web</a> <a href="mailto:docs@example.com">mail</a></p>';
+    const content = await quickExportHtml(html + links);
+
+    const expected = new DOMParser().parseFromString(html, "text/html").body;
+    const { body } = new DOMParser().parseFromString(content, "text/html");
+    const linkParagraph = body.lastElementChild;
+    expect(
+      Array.from(linkParagraph.querySelectorAll("a"), (a) => a.getAttribute("href"))
+    ).toEqual(["https://example.com/docs", "mailto:docs@example.com"]);
+    linkParagraph.remove();
+    expect(body.isEqualNode(expected)).toBe(true);
+  });
+
   it("quick-export Markdown converts through TurndownService", async () => {
     await renderMenu();
     await openMenu();

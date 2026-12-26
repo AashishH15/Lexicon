@@ -1,4 +1,5 @@
 import JSZip from "jszip";
+import { sanitizeExportHtml } from "./exportThemes.js";
 
 const MIMETYPE = "application/epub+zip";
 
@@ -14,10 +15,23 @@ img { max-width: 100%; }
 ul[class~="task-list"], ol[class~="task-list"] { list-style: none; margin-left: 0; padding-left: 1.5em; }
 .math-block { text-align: center; margin: 1em 0; font-style: italic; }`;
 
+// XML 1.0 does not allow most control characters or lone surrogates, even as
+// escaped references. One such character makes a reader reject the whole file.
+function removeInvalidXmlChars(value) {
+  return value.replace(
+    /[^\t\n\r\u{20}-\u{d7ff}\u{e000}-\u{fffd}\u{10000}-\u{10ffff}]/gu,
+    ""
+  );
+}
+
 // Serializes the editor's HTML body fragment into well-formed XHTML markup
 // (self-closing void tags, escaped text) via DOMParser + XMLSerializer.
 function htmlBodyToXhtml(html) {
-  const doc = new DOMParser().parseFromString(html, "text/html");
+  // Sanitize before the math step, which needs the data-latex attributes.
+  const doc = new DOMParser().parseFromString(
+    sanitizeExportHtml(html),
+    "text/html"
+  );
   const body = doc.body;
 
   // Replace KaTeX math nodes with their LaTeX source so nothing is lost in
@@ -50,14 +64,13 @@ function htmlBodyToXhtml(html) {
   // declaration, so no per-element xmlns noise) and drop the wrapper tags —
   // serializing child nodes individually would emit redundant xmlns on each,
   // and keeping the <body> wrapper would nest a second body in the chapter.
-  return new XMLSerializer()
-    .serializeToString(body)
+  return removeInvalidXmlChars(new XMLSerializer().serializeToString(body))
     .replace(/^<body[^>]*>/, "")
     .replace(/<\/body>$/, "");
 }
 
 function xmlEscape(value) {
-  return String(value)
+  return removeInvalidXmlChars(String(value))
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

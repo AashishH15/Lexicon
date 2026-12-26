@@ -171,6 +171,97 @@ describe("buildEpub", () => {
   });
 });
 
+describe("buildEpub content sanitization", () => {
+  async function buildChapter(options) {
+    const { files } = await loadEpub(await buildEpub({ title: "Book", ...options }));
+    const chapter = files["OEBPS/chapter1.xhtml"];
+    assertWellFormedXml(chapter);
+    return {
+      files,
+      chapter,
+      doc: new DOMParser().parseFromString(chapter, "text/xml"),
+    };
+  }
+
+  it("removes active content and remote images but keeps their text", async () => {
+    const { chapter, doc } = await buildChapter({
+      html: [
+        '<p onclick="alert(1)">Before<script>alert(2)</script></p>',
+        '<img src="https://evil.example/pixel.png" onerror="alert(3)">',
+        '<img src="data:image/png;base64,AA" alt="local" onerror="alert(4)">',
+        '<p><a href="javascript:alert(5)">js link</a> <a href="vbscript:x">vb link</a> <a href="data:text/html,x">data link</a></p>',
+        '<iframe src="https://evil.example/frame"></iframe>',
+      ].join(""),
+    });
+
+    expect(doc.querySelectorAll("script, iframe, a")).toHaveLength(0);
+    expect(doc.querySelectorAll("[onclick], [onerror]")).toHaveLength(0);
+    expect(
+      Array.from(doc.querySelectorAll("img"), (img) => img.getAttribute("src"))
+    ).toEqual(["data:image/png;base64,AA"]);
+    expect(chapter).not.toContain("evil.example");
+    expect(chapter).not.toContain("alert(");
+    expect(doc.querySelector("body").textContent).toBe(
+      "Beforejs link vb link data link"
+    );
+  });
+
+  it("keeps formatting and safe links in one well-formed body", async () => {
+    const { chapter, doc } = await buildChapter({
+      html: [
+        "<h2>Heading &amp; more</h2>",
+        '<p style="text-align: center"><strong>Bold</strong> 1 &lt; 2<br>next&nbsp;line</p><hr>',
+        '<ol start="3" type="a"><li><p>Lettered</p></li></ol>',
+        '<p><a href="https://example.com/?a=1&amp;b=2">web</a> <a href="mailto:docs@example.com">mail</a></p>',
+        '<p><input type="checkbox" checked="checked"><img src="data:image/png;base64,AA" alt="a &quot;b&quot;"></p>',
+      ].join(""),
+    });
+
+    expect(doc.querySelectorAll("body")).toHaveLength(1);
+    expect(doc.querySelector("h2").textContent).toBe("Heading & more");
+    expect(doc.querySelector("p").getAttribute("style")).toBe("text-align: center");
+    expect(doc.querySelector("p").textContent).toBe("Bold 1 < 2next\u00a0line");
+    expect(doc.querySelector("ol").getAttribute("start")).toBe("3");
+    expect(doc.querySelector("ol").getAttribute("type")).toBe("a");
+    expect(
+      Array.from(doc.querySelectorAll("a"), (a) => a.getAttribute("href"))
+    ).toEqual(["https://example.com/?a=1&b=2", "mailto:docs@example.com"]);
+    expect(doc.querySelector("img").getAttribute("alt")).toBe('a "b"');
+    expect(chapter).toMatch(/<br\s*\/>/);
+    expect(chapter).toMatch(/<hr\s*\/>/);
+    expect(chapter).toMatch(/<input[^>]*\/>/);
+    expect(chapter).toMatch(/<img[^>]*\/>/);
+  });
+
+  it("keeps SVG and MathML in their own namespaces", async () => {
+    const { doc } = await buildChapter({
+      html: '<p><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0"></path></svg><math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi></math></p>',
+    });
+
+    expect(doc.querySelector("svg").namespaceURI).toBe("http://www.w3.org/2000/svg");
+    expect(doc.querySelector("svg").getAttribute("viewBox")).toBe("0 0 1 1");
+    expect(doc.querySelector("mi").namespaceURI).toBe(
+      "http://www.w3.org/1998/Math/MathML"
+    );
+  });
+
+  it("removes characters that XML does not allow from text and metadata", async () => {
+    const { files, doc } = await buildChapter({
+      title: "Ti\u0001tle",
+      author: "Au\u000bthor",
+      html: '<p title="a\u0002b">a\u0001b\u000bc\ufffed\ud800e \ud83d\ude00\tf</p><p><span data-type="inline-math" data-latex="x\u0003y"></span></p>',
+    });
+
+    assertWellFormedXml(files["OEBPS/content.opf"]);
+    assertWellFormedXml(files["OEBPS/toc.xhtml"]);
+    expect(files["OEBPS/content.opf"]).toContain("<dc:title>Title</dc:title>");
+    expect(files["OEBPS/content.opf"]).toContain("<dc:creator>Author</dc:creator>");
+    expect(doc.querySelector("p").textContent).toBe("abcde \ud83d\ude00\tf");
+    expect(doc.querySelector("p").getAttribute("title")).toBe("ab");
+    expect(doc.querySelector(".math-inline").textContent).toBe("\\(xy\\)");
+  });
+});
+
 describe("epubFileName", () => {
   it("slugs titles into safe filenames", () => {
     expect(epubFileName("The Last Lighthouse")).toBe(
