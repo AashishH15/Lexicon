@@ -26,6 +26,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import auth
 import gpu_manager
@@ -252,6 +254,143 @@ async def authenticate_request(request: Request, call_next):
         content={"error": "unauthorized", "detail": "Missing or invalid bearer token"},
     )
 
+
+# Request body limits in bytes. JSON can need more bytes than the text has
+# characters, so each limit stays above the largest body that a client sends.
+DEFAULT_BODY_LIMIT = 64 * 1024
+BODY_LIMITS = {
+    "/auth/handshake": 1024,
+    "/auth/pair": 1024,
+    "/grammar/check": 4 * 1024 * 1024,
+    "/transform": 2 * 1024 * 1024,
+    "/dictionary/add": 16 * 1024,
+    "/dictionary/remove": 16 * 1024,
+}
+# These routes accept callers without a token. The middleware reads their body
+# before the app runs, because /auth/handshake does not read its body.
+UNAUTHENTICATED_BODY_ROUTES = frozenset({"/auth/handshake", "/auth/pair"})
+
+
+def _declared_body_length(scope: Scope) -> int | None:
+    """Return the Content-Length value, or None when the header is absent.
+
+    Raise ValueError when a value is not a plain number or when values conflict.
+    """
+    values = {
+        value.strip()
+        for name, value in scope["headers"]
+        if name.lower() == b"content-length"
+    }
+    if not values:
+        return None
+    # int() accepts a sign and underscores, so check for plain digits first.
+    if len(values) > 1 or not all(value.isdigit() for value in values):
+        raise ValueError("Content-Length is not valid.")
+    return int(values.pop())
+
+
+class RequestBodyLimitMiddleware:
+    """Reject a request body that is larger than the limit for its route.
+
+    This class uses the ASGI interface directly. A chunked request has no
+    Content-Length, so the class also counts the bytes that receive() returns.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope["path"].rstrip("/")
+        limit = BODY_LIMITS.get(path, DEFAULT_BODY_LIMIT)
+        too_large = JSONResponse(
+            status_code=413,
+            content={
+                "error": "request_too_large",
+                "detail": "Request body is too large.",
+            },
+        )
+        try:
+            declared = _declared_body_length(scope)
+        except ValueError:
+            invalid_length = JSONResponse(
+                status_code=400,
+                content={
+                    "error": "invalid_content_length",
+                    "detail": "Content-Length header is invalid.",
+                },
+            )
+            await invalid_length(scope, receive, send)
+            return
+        if declared is not None and declared > limit:
+            await too_large(scope, receive, send)
+            return
+
+        if path in UNAUTHENTICATED_BODY_ROUTES:
+            body = bytearray()
+            more_body = True
+            while more_body:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                body += message.get("body", b"")
+                if len(body) > limit:
+                    await too_large(scope, receive, send)
+                    return
+                more_body = message.get("more_body", False)
+            replayed = False
+
+            async def replay_body() -> Message:
+                nonlocal replayed
+                if replayed:
+                    return await receive()
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            await self.app(scope, replay_body, send)
+            return
+
+        received = 0
+        overflowed = False
+        response_started = False
+
+        async def counted_receive() -> Message:
+            nonlocal received, overflowed
+            if overflowed:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    overflowed = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            # FastAPI turns the disconnect into a 400 response. Drop it so that
+            # the client gets the 413 response.
+            if overflowed and not response_started:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted_receive, guarded_send)
+        except ClientDisconnect:
+            if not overflowed:
+                raise
+        if overflowed and not response_started:
+            await too_large(scope, receive, send)
+
+
+# Register the body limit after authentication and before CORS. The limit then
+# runs before the token check, and its responses carry CORS headers.
+app.add_middleware(RequestBodyLimitMiddleware)
 
 # Register CORS after authentication so FastAPI executes it outermost.
 # This ensures 401 responses carry Access-Control-Allow-Origin for trusted origins.
