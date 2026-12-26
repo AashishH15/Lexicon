@@ -2011,6 +2011,8 @@ function loadClippingHarness({
   const windowListeners = new Map();
   const resizeObservers = [];
   let rafQueue = [];
+  let nextRafId = 1;
+  const cancelledRafIds = [];
 
   const documentElement = {
     tagName: "HTML",
@@ -2175,8 +2177,13 @@ function loadClippingHarness({
   };
   if (withRaf) {
     sandbox.requestAnimationFrame = (cb) => {
-      rafQueue.push(cb);
-      return rafQueue.length;
+      const id = nextRafId++;
+      rafQueue.push({ id, cb });
+      return id;
+    };
+    sandbox.cancelAnimationFrame = (id) => {
+      cancelledRafIds.push(id);
+      rafQueue = rafQueue.filter((entry) => entry.id !== id);
     };
   }
   if (withResizeObserver) {
@@ -2290,9 +2297,10 @@ function loadClippingHarness({
     flushRaf() {
       const batch = rafQueue;
       rafQueue = [];
-      for (const cb of batch) cb();
+      for (const entry of batch) entry.cb();
     },
     rafCount: () => rafQueue.length,
+    cancelledRafIds,
   };
 }
 
@@ -2676,5 +2684,169 @@ test("positions anchored panel relative to clamped visible rect and updates via 
   h.api.hideField(field);
   assert.equal(observer.disconnected, true);
   assert.equal(shadowScroller.listenerCount("scroll"), 0);
+});
+
+test("keeps shadow scroll listener attached when fully clipped out and recovers on shadow scroll (multi-field and legacy)", () => {
+  const h = loadClippingHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    withRaf: true,
+    withResizeObserver: true,
+  });
+  const hostClip = h.makeNode({
+    rect: { left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 },
+    isShadowHost: true,
+  });
+  const shadowRoot = { host: hostClip };
+  const shadowScroller = h.makeNode({
+    rect: { left: 40, top: 100, right: 440, bottom: 260, width: 400, height: 160 },
+    style: { overflowX: "auto", overflowY: "auto" },
+    parentElement: null,
+    getRootNode: () => shadowRoot,
+  });
+  // Field starts completely below the shadow scroll container yet inside the 600px viewport.
+  const field = h.makeNode({
+    rect: { left: 40, top: 320, right: 400, bottom: 520, width: 360, height: 200 },
+    parentElement: shadowScroller,
+    getRootNode: () => shadowRoot,
+  });
+  const match = { offset: 0, length: 3, message: "Typo", replacements: ["the"] };
+
+  // Multi-field path: hidden while clipped out, listener remains attached.
+  h.api.showField(field, [match]);
+  const state = h.api.fieldState(field);
+  assert.equal(h.api.fieldInViewport(field), false);
+  assert.equal(state.badgeGroupEl.style.display, "none");
+  assert.equal(state.badgeEl.style.display, "none");
+  assert.equal(shadowScroller.listenerCount("scroll"), 1);
+
+  // Scrolling the shadow container brings the field back into view.
+  field.setRect({ left: 40, top: 120, right: 400, bottom: 320, width: 360, height: 200 });
+  shadowScroller.dispatch("scroll");
+  assert.equal(h.rafCount(), 1);
+  h.flushRaf();
+  assert.equal(state.badgeGroupEl.style.display, "block");
+  assert.equal(state.badgeEl.style.display, "flex");
+  assert.equal(state.badgeEl.style.left, `${400 - 26}px`);
+  assert.equal(state.badgeEl.style.top, `${260 - 4 - 26}px`);
+  h.api.hideField(field);
+  assert.equal(shadowScroller.listenerCount("scroll"), 0);
+
+  // Legacy path: same recovery behavior after starting clipped out.
+  field.setRect({ left: 40, top: 320, right: 400, bottom: 520, width: 360, height: 200 });
+  h.api.show(field, [match]);
+  assert.equal(h.api.state().badgeEl.style.display, "none");
+  assert.equal(shadowScroller.listenerCount("scroll"), 1);
+
+  field.setRect({ left: 40, top: 120, right: 400, bottom: 320, width: 360, height: 200 });
+  shadowScroller.dispatch("scroll");
+  assert.equal(h.rafCount(), 1);
+  h.flushRaf();
+  assert.equal(h.api.state().badgeEl.style.display, "flex");
+  assert.equal(h.api.state().badgeEl.style.top, `${260 - 4 - 26}px`);
+  h.api.hide();
+  assert.equal(shadowScroller.listenerCount("scroll"), 0);
+});
+
+test("keeps clipping ancestor observed in ResizeObserver when shrunk to zero and recovers on expansion", () => {
+  const h = loadClippingHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    withRaf: true,
+    withResizeObserver: true,
+  });
+  const container = h.makeNode({
+    rect: { left: 40, top: 100, right: 440, bottom: 260, width: 400, height: 160 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+  });
+  const field = h.makeNode({
+    rect: { left: 40, top: 100, right: 380, bottom: 300, width: 340, height: 200 },
+    parentElement: container,
+  });
+  const match = { offset: 0, length: 3, message: "Typo", replacements: ["the"] };
+
+  h.api.showField(field, [match]);
+  const state = h.api.fieldState(field);
+  const observer = h.resizeObservers[0];
+  assert.equal(state.badgeEl.style.display, "flex");
+  assert.equal(observer.observed.has(container), true);
+
+  // Collapse container to 0px height -> hides badge but keeps observing container.
+  container.setRect({ left: 40, top: 100, right: 440, bottom: 100, width: 400, height: 0 });
+  container.clientHeight = 0;
+  container.offsetHeight = 0;
+  observer.trigger();
+  h.flushRaf();
+  assert.equal(state.badgeEl.style.display, "none");
+  assert.equal(observer.observed.has(container), true);
+
+  // Expand container back open -> badge recovers within container bounds.
+  container.setRect({ left: 40, top: 100, right: 440, bottom: 240, width: 400, height: 140 });
+  container.clientHeight = 140;
+  container.offsetHeight = 140;
+  observer.trigger();
+  h.flushRaf();
+  assert.equal(state.badgeGroupEl.style.display, "block");
+  assert.equal(state.badgeEl.style.display, "flex");
+  assert.equal(state.badgeEl.style.left, `${380 - 26}px`);
+  assert.equal(state.badgeEl.style.top, `${240 - 4 - 26}px`);
+
+  // Pending rAF handle is cancelled on teardown.
+  container.setRect({ left: 40, top: 100, right: 440, bottom: 220, width: 400, height: 120 });
+  container.clientHeight = 120;
+  container.offsetHeight = 120;
+  observer.trigger();
+  assert.equal(h.rafCount(), 1);
+  h.api.hideField(field);
+  assert.equal(h.cancelledRafIds.length, 1);
+  assert.equal(h.rafCount(), 0);
+});
+
+test("hides open panel, ai-panel, and tooltip cleanly when field clips out of view", () => {
+  const h = loadClippingHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    withRaf: true,
+    withResizeObserver: true,
+  });
+  const container = h.makeNode({
+    rect: { left: 40, top: 100, right: 440, bottom: 260, width: 400, height: 160 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  const field = h.makeNode({
+    rect: { left: 40, top: 100, right: 380, bottom: 260, width: 340, height: 160 },
+    parentElement: container,
+  });
+  const match = { offset: 0, length: 3, message: "Typo", replacements: ["the"] };
+
+  // Multi-field path: open panel and tooltip, then clip field completely out.
+  h.api.showField(field, [match]);
+  const state = h.api.fieldState(field);
+  state.badgeEl.listeners.click[0].handler({ preventDefault() {}, stopPropagation() {} });
+  h.api.showFieldMatchTooltip(field, match, { left: 60, top: 120, right: 120, bottom: 136 });
+  assert.equal(state.panelEl.hidden, false);
+  assert.equal(state.tooltipEl.hidden, false);
+
+  field.setRect({ left: 40, top: 320, right: 380, bottom: 480, width: 340, height: 160 });
+  h.resizeObservers[0].trigger();
+  h.flushRaf();
+  assert.equal(state.badgeGroupEl.style.display, "none");
+  assert.equal(state.badgeEl.style.display, "none");
+  assert.equal(state.panelEl.hidden, true);
+  assert.equal(state.aiPanelEl.hidden, true);
+  assert.equal(state.tooltipEl.hidden, true);
+
+  // Also verify open ai-panel hides cleanly on clip-out.
+  field.setRect({ left: 40, top: 100, right: 380, bottom: 260, width: 340, height: 160 });
+  h.resizeObservers[0].trigger();
+  h.flushRaf();
+  state.aiTriggerEl.listeners.click[0].handler({ preventDefault() {}, stopPropagation() {} });
+  assert.equal(state.aiPanelEl.hidden, false);
+
+  field.setRect({ left: 40, top: 320, right: 380, bottom: 480, width: 340, height: 160 });
+  h.resizeObservers[0].trigger();
+  h.flushRaf();
+  assert.equal(state.aiPanelEl.hidden, true);
+  h.api.hideField(field);
 });
 

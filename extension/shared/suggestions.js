@@ -459,7 +459,13 @@
   }
 
   function visibleFieldInfo(field) {
-    if (!field || typeof field.getBoundingClientRect !== "function") return null;
+    if (
+      !field ||
+      field.isConnected === false ||
+      typeof field.getBoundingClientRect !== "function"
+    ) {
+      return null;
+    }
     const doc =
       field.ownerDocument || (typeof document !== "undefined" ? document : null);
     const fieldRect = field.getBoundingClientRect();
@@ -521,17 +527,22 @@
       }
     }
 
-    if (right <= left || bottom <= top) return null;
+    // Keep clipTargets and shadowScrollers even when fully clipped out so
+    // scroll/resize recovery listeners remain attached.
+    const visibleRect =
+      right <= left || bottom <= top
+        ? null
+        : {
+            left,
+            top,
+            right,
+            bottom,
+            width: right - left,
+            height: bottom - top,
+          };
     return {
       fieldRect,
-      visibleRect: {
-        left,
-        top,
-        right,
-        bottom,
-        width: right - left,
-        height: bottom - top,
-      },
+      visibleRect,
       clippedRight,
       clippedBottom,
       clipTargets,
@@ -540,7 +551,8 @@
   }
 
   function fieldInViewport(field) {
-    return Boolean(visibleFieldInfo(field));
+    const info = visibleFieldInfo(field);
+    return Boolean(info && info.visibleRect);
   }
 
   // True when the field shows a native resize grip in its corner.
@@ -571,7 +583,7 @@
   function badgePosition(field, precomputedInfo) {
     const info =
       precomputedInfo === undefined ? visibleFieldInfo(field) : precomputedInfo;
-    if (!info) return null;
+    if (!info || !info.visibleRect) return null;
     const { fieldRect, visibleRect, clippedRight, clippedBottom } = info;
     const fieldWidth = Number.isFinite(fieldRect.width)
       ? fieldRect.width
@@ -776,6 +788,7 @@
   const legacyObservedElements = new Set();
   const legacyShadowScrollers = new Set();
   let legacyRafPending = false;
+  let legacyRafId = null;
 
   function schedulePosition() {
     if (typeof requestAnimationFrame !== "function") {
@@ -784,10 +797,12 @@
     }
     if (legacyRafPending) return;
     legacyRafPending = true;
-    requestAnimationFrame(() => {
+    const id = requestAnimationFrame(() => {
       legacyRafPending = false;
+      legacyRafId = null;
       position();
     });
+    if (legacyRafPending && id !== undefined) legacyRafId = id;
   }
 
   function position() {
@@ -804,7 +819,7 @@
       schedulePosition,
     );
     const badge = badgePosition(state.field, info);
-    if (!info || !badge) {
+    if (!info || !info.visibleRect || !badge) {
       state.badgeEl.style.display = "none";
       state.panelEl.hidden = true;
       hideMatchTooltip();
@@ -849,7 +864,11 @@
   function unbindReposition() {
     window.removeEventListener("scroll", schedulePosition, { capture: true });
     window.removeEventListener("resize", schedulePosition);
+    if (legacyRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(legacyRafId);
+    }
     legacyRafPending = false;
+    legacyRafId = null;
     syncShadowScrollListeners(legacyShadowScrollers, [], schedulePosition);
     if (legacyResizeObserver) {
       legacyResizeObserver.disconnect();
@@ -1390,6 +1409,7 @@
   const fieldObservedElements = new Set();
   const fieldShadowScrollers = new Set();
   let fieldRafPending = false;
+  let fieldRafId = null;
 
   function ensureFieldHost() {
     if (fieldHost) return;
@@ -1432,7 +1452,7 @@
     state.shadowScrollers = info ? info.shadowScrollers : [];
     if (!skipObserverSync) syncFieldObservers();
     const badge = badgePosition(state.field, info);
-    if (!info || !badge) {
+    if (!info || !info.visibleRect || !badge) {
       state.badgeGroupEl.style.display = "none";
       state.badgeEl.style.display = "none";
       state.panelEl.hidden = true;
@@ -1569,10 +1589,12 @@
     }
     if (fieldRafPending) return;
     fieldRafPending = true;
-    requestAnimationFrame(() => {
+    const id = requestAnimationFrame(() => {
       fieldRafPending = false;
+      fieldRafId = null;
       positionFields();
     });
+    if (fieldRafPending && id !== undefined) fieldRafId = id;
   }
 
   function bindFieldReposition(state) {
@@ -1607,7 +1629,11 @@
       capture: true,
     });
     window.removeEventListener("resize", schedulePositionFields);
+    if (fieldRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(fieldRafId);
+    }
     fieldRafPending = false;
+    fieldRafId = null;
     syncShadowScrollListeners(
       fieldShadowScrollers,
       [],

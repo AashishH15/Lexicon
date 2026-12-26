@@ -741,8 +741,43 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
       document.querySelector("#wrap-ce")!.scrollTop = 0;
     });
     await expect
-      .poll(async () => Boolean(await badgeForRect(ceWrapInner)))
+      .poll(async () => {
+        const badge = await badgeForRect(ceWrapInner);
+        return Boolean(
+          badge &&
+            badge.right <= ceWrapInner.right - 3.5 &&
+            badge.bottom <= ceWrapInner.bottom - 3.5,
+        );
+      })
       .toBe(true);
+    assertInside((await badgeForRect(ceWrapInner))!, ceWrapInner, true, true);
+
+    // Collapse #wrap-ce to 0px height (full clip-out) -> badge hides, then expand back -> badge recovers inside bounds.
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#wrap-ce") as HTMLElement;
+      wrap.style.height = "0px";
+      wrap.style.borderWidth = "0px";
+    });
+    await expect
+      .poll(async () => (await badgeForRect(ceWrapInner)) === null)
+      .toBe(true);
+
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#wrap-ce") as HTMLElement;
+      wrap.style.height = "150px";
+      wrap.style.borderWidth = "2px";
+    });
+    await expect
+      .poll(async () => {
+        const badge = await badgeForRect(ceWrapInner);
+        return Boolean(
+          badge &&
+            badge.right <= ceWrapInner.right - 3.5 &&
+            badge.bottom <= ceWrapInner.bottom - 3.5,
+        );
+      })
+      .toBe(true);
+    assertInside((await badgeForRect(ceWrapInner))!, ceWrapInner, true, true);
 
     // 2. textarea in overflow:auto stays clamped and clickable.
     const taWrapInner = await innerBox("#wrap-ta");
