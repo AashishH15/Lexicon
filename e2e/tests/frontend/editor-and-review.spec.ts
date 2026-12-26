@@ -68,6 +68,111 @@ test.describe("Frontend Editor & Writing Flows", () => {
     await expect(acceptButtons).toHaveCount(0);
   });
 
+  test("adds flagged words to the dictionary from the labeled card button", async ({
+    page,
+    viteServer,
+    backendMocks,
+  }) => {
+    const grammarIgnoreLists: string[][] = [];
+    // The shared mock ignores payload.ignore; filter here so the re-check
+    // after adding a word verifies the real client contract.
+    await page.route("**/grammar/check", async (route) => {
+      const payload = route.request().postDataJSON() as {
+        text?: string;
+        ignore?: string[];
+      };
+      const text = String(payload?.text || "");
+      const ignore = Array.isArray(payload?.ignore)
+        ? payload.ignore.map((w) => String(w).toLowerCase())
+        : [];
+      grammarIgnoreLists.push(ignore);
+      const matches: Array<Record<string, unknown>> = [];
+      const errIdx = text.indexOf("errror");
+      if (errIdx >= 0 && !ignore.includes("errror")) {
+        matches.push({
+          offset: errIdx,
+          length: 6,
+          message: "Possible spelling mistake found.",
+          replacements: ["error"],
+          category: "TYPOS",
+        });
+      }
+      const isIdx = text.indexOf("They is");
+      if (isIdx >= 0) {
+        matches.push({
+          offset: isIdx,
+          length: 7,
+          message: "Verb agreement error.",
+          replacements: ["They are"],
+          category: "GRAMMAR",
+        });
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ matches }),
+      });
+    });
+
+    const editor = await openEditorReady(page, viteServer.url);
+
+    await editor.click();
+    await page.keyboard.type("An errror and They is broken.");
+
+    await page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Proofread/ })
+      .click();
+
+    const dictButtons = page.getByRole("button", { name: "Add to Dictionary" });
+    await expect(dictButtons).toHaveCount(2);
+
+    for (let i = 0; i < 2; i += 1) {
+      const btn = dictButtons.nth(i);
+      await expect(btn).toBeVisible();
+      await expect(btn).toHaveText("Add to Dictionary");
+      await expect(btn).not.toHaveAttribute("aria-label", /.+/);
+      await expect(btn).not.toHaveAttribute("title", /.+/);
+
+      const card = btn.locator("xpath=ancestor::li[1]");
+      const acceptBtn = card.getByRole("button", { name: "Accept replacement" });
+      const [btnBox, cardBox, acceptBox] = await Promise.all([
+        btn.boundingBox(),
+        card.boundingBox(),
+        acceptBtn.boundingBox(),
+      ]);
+      expect(btnBox).not.toBeNull();
+      expect(cardBox).not.toBeNull();
+      expect(acceptBox).not.toBeNull();
+      expect(btnBox!.x).toBeGreaterThanOrEqual(cardBox!.x);
+      expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(
+        cardBox!.x + cardBox!.width + 0.5,
+      );
+      expect(btnBox!.y).toBeGreaterThanOrEqual(
+        acceptBox!.y + acceptBox!.height - 0.5,
+      );
+    }
+
+    await dictButtons.first().click();
+
+    await expect
+      .poll(() =>
+        backendMocks.requests.some(
+          (req) =>
+            req.method === "POST" &&
+            req.path === "/dictionary/add" &&
+            req.body?.word === "errror",
+        ),
+      )
+      .toBe(true);
+    await expect
+      .poll(() => grammarIgnoreLists.some((list) => list.includes("errror")))
+      .toBe(true);
+    await expect(dictButtons).toHaveCount(1);
+    await expect(page.locator("li").filter({ hasText: "They is" })).toHaveCount(1);
+    await expect(page.locator("li").filter({ hasText: "errror" })).toHaveCount(0);
+  });
+
   test("reviews Rewrite DiffPopover, runs Express in English, and accepts/dismisses Continue ghost", async ({
     page,
     viteServer,
