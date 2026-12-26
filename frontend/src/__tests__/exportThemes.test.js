@@ -1,16 +1,26 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   EXPORT_THEMES,
   getThemeById,
   buildExportHtml,
   printExportHtml,
 } from "../exportThemes.js";
+import katex from "katex";
+import { MAX_LATEX_LENGTH } from "../mathematicsWithInputRules.js";
 
 vi.mock("katex/dist/katex.min.css?inline", () => ({
   default:
     '@font-face{font-family:KaTeX_Main;src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(/assets/KaTeX_Main-Regular-B22Nviop.woff2) format("woff2"),url(/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(https://evil.example/katex.woff2)} .katex-test {} </style><script>alert(9)</script>',
 }));
+
+// The spy calls the real renderer, so tests can check both options and output.
+vi.mock("katex", async (importOriginal) => {
+  const { default: katex } = await importOriginal();
+  return {
+    default: { ...katex, renderToString: vi.fn(katex.renderToString) },
+  };
+});
 
 // Returns only the sanitized caller CSS, without the base and KaTeX rules.
 async function exportedCss(css) {
@@ -740,5 +750,96 @@ describe("printExportHtml", () => {
         value: originalUserAgent,
       });
     }
+  });
+});
+
+describe("print math limits", () => {
+  beforeEach(() => {
+    katex.renderToString.mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function mathHtml(latex) {
+    const doc = document.implementation.createHTMLDocument("Math");
+    for (const [tag, type] of [["span", "inline-math"], ["div", "block-math"]]) {
+      const node = doc.createElement(tag);
+      node.setAttribute("data-type", type);
+      node.setAttribute("data-latex", latex);
+      doc.body.append(node);
+    }
+    return doc.documentElement.outerHTML;
+  }
+
+  async function printInFrame(html) {
+    const printPromise = printExportHtml(html);
+    const frame = document.querySelector('iframe[title="Lexicon print document"]');
+    const printWindow = frame.contentWindow;
+    let printed = "";
+    printWindow.print = () => {
+      printed = frame.contentDocument.documentElement.outerHTML;
+      printWindow.dispatchEvent(new Event("afterprint"));
+    };
+    await printPromise;
+    return printed;
+  }
+
+  async function printWithWindowsPdf(html) {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("__TAURI_INTERNALS__", { invoke });
+    const userAgent = vi
+      .spyOn(window.navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+    try {
+      await printExportHtml(html);
+    } finally {
+      userAgent.mockRestore();
+    }
+    return invoke.mock.calls[0][1].html;
+  }
+
+  describe.each([
+    ["print frame", printInFrame],
+    ["Windows PDF", printWithWindowsPdf],
+  ])("%s", (_name, print) => {
+    it("limits the size and macro expansion of each formula", async () => {
+      const printed = await print(mathHtml("\\rule{500em}{500em}"));
+
+      expect(katex.renderToString.mock.calls).toEqual(
+        [false, true].map((displayMode) => [
+          "\\rule{500em}{500em}",
+          expect.objectContaining({
+            displayMode,
+            throwOnError: false,
+            maxSize: 20,
+            maxExpand: 500,
+          }),
+        ])
+      );
+      const doc = new DOMParser().parseFromString(printed, "text/html");
+      const styles = Array.from(doc.querySelectorAll("[style]"), (el) =>
+        el.getAttribute("style")
+      ).join(";");
+      expect(styles).toContain("20em");
+      expect(styles).not.toContain("500em");
+    });
+
+    it("renders a formula at the length limit", async () => {
+      await print(mathHtml("x".repeat(MAX_LATEX_LENGTH)));
+      expect(katex.renderToString).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows a longer formula as text without a KaTeX call", async () => {
+      const latex = "<img src=x onerror=alert(1)>".padEnd(MAX_LATEX_LENGTH + 1, "x");
+      const printed = await print(mathHtml(latex));
+
+      expect(katex.renderToString).not.toHaveBeenCalled();
+      const doc = new DOMParser().parseFromString(printed, "text/html");
+      expect(doc.querySelector("img")).toBeNull();
+      const nodes = Array.from(doc.querySelectorAll("[data-latex]"));
+      expect(nodes.map((node) => node.textContent)).toEqual([latex, latex]);
+    });
   });
 });

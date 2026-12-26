@@ -6,6 +6,10 @@
 // which the exported HTML wrapper carries.
 
 import { invoke } from "@tauri-apps/api/core";
+import {
+  MAX_LATEX_LENGTH,
+  SAFE_KATEX_OPTIONS,
+} from "./mathematicsWithInputRules.js";
 
 const BASE_EXPORT_CSS = `
 html { font-size: 16px; }
@@ -937,10 +941,15 @@ async function renderPrintMath(doc) {
       if (!node.textContent.trim() && latex) node.textContent = latex;
       continue;
     }
+    if (latex.length > MAX_LATEX_LENGTH) {
+      // Show the source, so the printed document does not lose the formula.
+      node.textContent = latex;
+      continue;
+    }
     try {
       node.innerHTML = katex.renderToString(latex, {
+        ...SAFE_KATEX_OPTIONS,
         displayMode: node.dataset.type === "block-math",
-        throwOnError: false,
       });
     } catch {
       node.textContent = latex;
