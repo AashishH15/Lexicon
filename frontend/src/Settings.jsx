@@ -153,6 +153,57 @@ const LexiconLogo = ({ size = 16, ...props }) => (
 LexiconLogo.displayName = "LexiconLogo";
 
 const GITHUB_URL = "https://github.com/AashishH15/Lexicon";
+const RELEASES_URL = `${GITHUB_URL}/releases`;
+const RELEASE_PATH_RE = /^\/aashishh15\/lexicon\/releases(?:\/.*)?$/;
+const UNSAFE_RELEASE_URL_CHARS_RE = /[\u0000-\u001f\u007f\\]/;
+const ENCODED_RELEASE_PATH_TRICK_RE = /%(?:2e|2f|5c)/i;
+const SAFE_RELEASE_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+
+export function safeReleaseUrl(rawUrl, tagName) {
+  if (
+    typeof rawUrl === "string" &&
+    rawUrl.length > 0 &&
+    rawUrl === rawUrl.trim() &&
+    !UNSAFE_RELEASE_URL_CHARS_RE.test(rawUrl)
+  ) {
+    try {
+      const parsed = new URL(rawUrl);
+      // Inspect the raw path before URL parsing normalizes dot segments or %2e.
+      const rawPathMatch = rawUrl.match(/^https:\/\/[^/?#]+(\/[^?#]*)/i);
+      const rawPath = rawPathMatch?.[1] || "";
+      const hasDotSegment = rawPath
+        .split("/")
+        .some((segment) => segment === "." || segment === "..");
+      if (
+        rawPathMatch &&
+        parsed.protocol === "https:" &&
+        parsed.username === "" &&
+        parsed.password === "" &&
+        parsed.port === "" &&
+        parsed.hostname === "github.com" &&
+        !ENCODED_RELEASE_PATH_TRICK_RE.test(rawPath) &&
+        !hasDotSegment &&
+        RELEASE_PATH_RE.test(parsed.pathname.toLowerCase())
+      ) {
+        return parsed.href;
+      }
+    } catch {
+      // Fall through to the validated tag URL or releases index.
+    }
+  }
+
+  if (
+    typeof tagName === "string" &&
+    tagName.length > 0 &&
+    tagName === tagName.trim() &&
+    !tagName.includes("..") &&
+    SAFE_RELEASE_TAG_RE.test(tagName)
+  ) {
+    return `${RELEASES_URL}/tag/${encodeURIComponent(tagName)}`;
+  }
+
+  return RELEASES_URL;
+}
 
 import { LANGUAGES } from "./languages.js";
 export { LANGUAGES };
@@ -3026,8 +3077,7 @@ export default function Settings({
                                     type="button"
                                     onClick={() =>
                                       openExternalUrl(
-                                        rel.html_url ||
-                                        `https://github.com/AashishH15/Lexicon/releases/tag/${rel.tag_name}`
+                                        safeReleaseUrl(rel.html_url, rel.tag_name)
                                       )
                                     }
                                     className="flex items-center justify-between gap-3 rounded border border-hairline/60 bg-canvas px-3 py-2 text-left font-sans text-xs transition-colors hover:border-muted hover:bg-hairline/50"
