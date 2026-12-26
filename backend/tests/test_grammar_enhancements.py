@@ -12,6 +12,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from grammar_rule_benchmark import _load_cases, _score_case  # noqa: E402
 
+import grammar_enhancements  # noqa: E402
 from grammar_enhancements import enhance_matches  # noqa: E402
 
 
@@ -976,3 +977,128 @@ def test_space_before_punctuation_handles_tabs_boundaries_and_adjacent_marks():
         (" ]", "]"),
         (" ,", ","),
     ]
+
+
+# One sentence for each group of rules. The text around each error has BMP and
+# astral characters, so an offset in code points gives the wrong result.
+MIXED_CASES = [
+    ("Their going to there house.", [("Their", "They're"), ("there", "their")]),
+    ("Café 😀 Please advice me.", [("advice", "advise")]),
+    ("I went too the store 🎉🎉.", [("too", "to")]),
+    ("日本 Hello , world.", [(" ,", ",")]),
+    ("See 😀 ( this.", [("( ", "(")]),
+    ("What 👩‍🚀 now??", [("??", "?")]),
+    ("However we left 😀.", [("However", "However,")]),
+    ("I went home, it was late 𝒳.", [(",", ";")]),
+    ("😀 I bought a apple.", [("a", "an")]),
+    ("𝒳𝒴 I don't have no money.", [("no", "any")]),
+    ("She gave me an advice 😀.", [("an advice", "advice")]),
+    ("She gave me many informations.", [("informations", "information")]),
+    ("😀 I am knowing the answer.", [("am knowing", "know")]),
+    ("The team have finished 😀.", [("have", "has")]),
+    ("She receive the file yesterday.", [("receive", "received")]),
+    ("The dogs in the yard barks 😀.", [("barks", "bark")]),
+    ("The device from the labs have errors.", [("have", "has")]),
+    ("Files on the server needs review.", [("needs", "need")]),
+]
+
+
+def test_mixed_text_offsets_stay_exact_for_every_rule_group():
+    separator = "\n\n😀𝒳é\n\n"
+    text = separator.join(sentence for sentence, _expected in MIXED_CASES)
+
+    matches = enhance_matches(text, [])
+
+    expected = []
+    sentence_start = 0
+    for sentence, corrections in MIXED_CASES:
+        cursor = 0
+        for original, replacement in corrections:
+            cursor = sentence.index(original, cursor)
+            expected.append(
+                (
+                    _utf16_offset(text, sentence_start + cursor),
+                    len(original.encode("utf-16-le")) // 2,
+                    replacement,
+                )
+            )
+            cursor += len(original)
+        sentence_start += len(sentence) + len(separator)
+    assert [
+        (match["offset"], match["length"], match["replacements"][0]) for match in matches
+    ] == expected
+
+
+def _engine_match(offset, length):
+    return {
+        "offset": offset,
+        "length": length,
+        "message": "Engine match",
+        "replacements": [],
+        "rule": {"id": "ENGINE", "description": ""},
+    }
+
+
+@pytest.mark.parametrize(
+    ("offset", "length", "kept"),
+    [
+        (0, 8, True),  # Ends where the added match starts.
+        (0, 9, False),
+        (8, 0, True),  # Empty, at the start of the added match.
+        (9, 0, False),  # Empty, inside the added match.
+        (10, 0, True),  # Empty, at the end of the added match.
+        (9, 1, False),
+        (10, 5, True),  # Starts where the added match ends.
+        (0, 20, False),
+    ],
+)
+def test_engine_match_is_dropped_only_when_it_overlaps(offset, length, kept):
+    # The added match covers UTF-16 units 8 to 10.
+    text = "😀 Hello , wonderful world ."
+    engine_match = _engine_match(offset, length)
+
+    assert (engine_match in enhance_matches(text, [engine_match])) is kept
+
+
+def test_text_over_the_limit_keeps_engine_matches_only(monkeypatch):
+    text = "Hello , world."
+    engine_matches = [_engine_match(6, 1)]
+
+    monkeypatch.setattr(grammar_enhancements, "MAX_ENHANCED_CHARS", len(text) - 1)
+    assert enhance_matches(text, engine_matches) == engine_matches
+
+    monkeypatch.setattr(grammar_enhancements, "MAX_ENHANCED_CHARS", len(text))
+    assert _corrections(text, enhance_matches(text, engine_matches)) == [(" ,", ",")]
+
+
+def test_added_match_limit_keeps_the_first_matches_in_the_text(monkeypatch):
+    monkeypatch.setattr(grammar_enhancements, "MAX_ADDED_MATCHES", 3)
+    # The article rule runs after the punctuation rule but matches first here.
+    text = "She ate a apple , pear , plum , fig , and lime ."
+    engine_matches = [_engine_match(offset, 1) for offset in range(len(text))]
+
+    matches = enhance_matches(text, engine_matches)
+
+    added = [match for match in matches if match["rule"]["id"] != "ENGINE"]
+    assert _corrections(text, added) == [("a", "an"), (" ,", ","), (" ,", ",")]
+    covered = sum(match["length"] for match in added)
+    assert len(matches) == len(engine_matches) - covered + len(added)
+
+
+def test_default_limits():
+    assert grammar_enhancements.MAX_ENHANCED_CHARS == 500_000
+    assert grammar_enhancements.MAX_ADDED_MATCHES == 5_000
+
+
+@pytest.mark.parametrize("unit", ["word , ", "never ", "😀 word , ", "a apple "])
+def test_dense_matches_do_not_take_quadratic_time(unit):
+    text = (unit * (200_000 // len(unit) + 1))[:200_000]
+    engine_matches = [_engine_match(offset, 4) for offset in range(0, 200_000, 50)]
+
+    start = time.monotonic()
+    matches = enhance_matches(text, engine_matches)
+    elapsed = time.monotonic() - start
+
+    added = [match for match in matches if match["rule"]["id"] != "ENGINE"]
+    assert len(added) == 5_000
+    assert elapsed < 5
