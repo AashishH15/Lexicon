@@ -30,147 +30,151 @@ async function openRealToolbarPopup(
     return extChrome.chrome.action.openPopup();
   });
   const cdp: CDPSession = await context.newCDPSession(page);
-  const popupUrl = `chrome-extension://${extensionId}/popup.html`;
-  let targetId = "";
-  for (let i = 0; i < 40; i++) {
-    const { targetInfos } = (await cdp.send("Target.getTargets")) as {
-      targetInfos: Array<{ targetId: string; url: string }>;
-    };
-    const match = targetInfos.find((t) => t.url === popupUrl);
-    if (match) {
-      targetId = match.targetId;
-      break;
-    }
-    await page.waitForTimeout(100);
-  }
-  if (!targetId) {
-    await cdp.detach().catch(() => {});
-    throw new Error("Toolbar popup target did not open.");
-  }
-
-  const { sessionId } = (await cdp.send("Target.attachToTarget", {
-    targetId,
-    flatten: false,
-  })) as { sessionId: string };
-
-  let nextId = 1;
-  const pending = new Map<
-    number,
-    { resolve: (value: unknown) => void; reject: (err: Error) => void }
-  >();
-  cdp.on("Target.receivedMessageFromTarget", (event) => {
-    if (event.sessionId !== sessionId) return;
-    const msg = JSON.parse(event.message) as {
-      id?: number;
-      result?: unknown;
-      error?: { message?: string };
-    };
-    if (!msg.id || !pending.has(msg.id)) return;
-    const entry = pending.get(msg.id)!;
-    pending.delete(msg.id);
-    if (msg.error) {
-      entry.reject(new Error(msg.error.message || "CDP target error"));
-    } else {
-      entry.resolve(msg.result);
-    }
-  });
-
-  const send = async (method: string, params: Record<string, unknown> = {}) => {
-    const id = nextId++;
-    const resultPromise = new Promise<unknown>((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-    });
-    await cdp.send("Target.sendMessageToTarget", {
-      sessionId,
-      message: JSON.stringify({ id, method, params }),
-    });
-    return resultPromise;
-  };
-
-  // Playwright context.route does not attach to CDP-only toolbar popup bubbles.
-  // Answer popup.js's discovery probe here; background.js calls still hit extensionBackend.
-  cdp.on("Target.receivedMessageFromTarget", (event) => {
-    if (event.sessionId !== sessionId) return;
-    const msg = JSON.parse(event.message) as {
-      method?: string;
-      params?: {
-        requestId?: string;
-        request?: { url?: string; method?: string; headers?: Record<string, string> };
+  try {
+    const popupUrl = `chrome-extension://${extensionId}/popup.html`;
+    let targetId = "";
+    for (let i = 0; i < 40; i++) {
+      const { targetInfos } = (await cdp.send("Target.getTargets")) as {
+        targetInfos: Array<{ targetId: string; url: string }>;
       };
-    };
-    if (msg.method !== "Fetch.requestPaused" || !msg.params?.requestId) return;
-    const requestId = msg.params.requestId;
-    const reqUrl = msg.params.request?.url || "";
-    const reqMethod = msg.params.request?.method || "GET";
-    const parsed = new URL(reqUrl);
-    if (parsed.port === "8000") {
-      void send("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }).catch(() => {});
-      return;
-    }
-    const origin = msg.params.request?.headers?.Origin || msg.params.request?.headers?.origin || "*";
-    const responseHeaders = [
-      { name: "access-control-allow-origin", value: origin },
-      { name: "access-control-allow-methods", value: "GET, POST, OPTIONS" },
-      { name: "access-control-allow-headers", value: "Authorization, Content-Type" },
-      { name: "content-type", value: "application/json" },
-    ];
-    if (reqMethod === "OPTIONS") {
-      void send("Fetch.fulfillRequest", {
-        requestId,
-        responseCode: 204,
-        responseHeaders,
-      }).catch(() => {});
-      return;
-    }
-    if (parsed.pathname === "/extension/ping") {
-      void send("Fetch.fulfillRequest", {
-        requestId,
-        responseCode: 200,
-        responseHeaders,
-        body: Buffer.from(JSON.stringify({ ok: true, app: "lexicon" })).toString("base64"),
-      }).catch(() => {});
-      return;
-    }
-    if (parsed.pathname === "/auth/handshake") {
-      void send("Fetch.fulfillRequest", {
-        requestId,
-        responseCode: 200,
-        responseHeaders,
-        body: Buffer.from(JSON.stringify({ ok: true, token: "e2e-ext-token" })).toString("base64"),
-      }).catch(() => {});
-      return;
-    }
-    void send("Fetch.continueRequest", { requestId }).catch(() => {});
-  });
-
-  await send("Fetch.enable", {
-    patterns: [
-      { urlPattern: "http://127.0.0.1:18000/*" },
-      { urlPattern: "http://127.0.0.1:8000/*" },
-    ],
-  });
-  await send("Runtime.enable");
-
-  return {
-    async evalJson<T>(expression: string): Promise<T> {
-      const response = (await send("Runtime.evaluate", {
-        expression,
-        awaitPromise: true,
-        returnByValue: true,
-      })) as {
-        result?: { value: T };
-        exceptionDetails?: { text?: string };
-      };
-      if (response.exceptionDetails) {
-        throw new Error(response.exceptionDetails.text || "Popup evaluation failed");
+      const match = targetInfos.find((t) => t.url === popupUrl);
+      if (match) {
+        targetId = match.targetId;
+        break;
       }
-      return response.result!.value;
-    },
-    async close() {
-      await send("Page.close").catch(() => {});
-      await cdp.detach().catch(() => {});
-    },
-  };
+      await page.waitForTimeout(100);
+    }
+    if (!targetId) {
+      throw new Error("Toolbar popup target did not open.");
+    }
+
+    const { sessionId } = (await cdp.send("Target.attachToTarget", {
+      targetId,
+      flatten: false,
+    })) as { sessionId: string };
+
+    let nextId = 1;
+    const pending = new Map<
+      number,
+      { resolve: (value: unknown) => void; reject: (err: Error) => void }
+    >();
+    cdp.on("Target.receivedMessageFromTarget", (event) => {
+      if (event.sessionId !== sessionId) return;
+      const msg = JSON.parse(event.message) as {
+        id?: number;
+        result?: unknown;
+        error?: { message?: string };
+      };
+      if (!msg.id || !pending.has(msg.id)) return;
+      const entry = pending.get(msg.id)!;
+      pending.delete(msg.id);
+      if (msg.error) {
+        entry.reject(new Error(msg.error.message || "CDP target error"));
+      } else {
+        entry.resolve(msg.result);
+      }
+    });
+
+    const send = async (method: string, params: Record<string, unknown> = {}) => {
+      const id = nextId++;
+      const resultPromise = new Promise<unknown>((resolve, reject) => {
+        pending.set(id, { resolve, reject });
+      });
+      await cdp.send("Target.sendMessageToTarget", {
+        sessionId,
+        message: JSON.stringify({ id, method, params }),
+      });
+      return resultPromise;
+    };
+
+    // Playwright context.route does not attach to CDP-only toolbar popup bubbles.
+    // Answer popup.js's discovery probe here; background.js calls still hit extensionBackend.
+    cdp.on("Target.receivedMessageFromTarget", (event) => {
+      if (event.sessionId !== sessionId) return;
+      const msg = JSON.parse(event.message) as {
+        method?: string;
+        params?: {
+          requestId?: string;
+          request?: { url?: string; method?: string; headers?: Record<string, string> };
+        };
+      };
+      if (msg.method !== "Fetch.requestPaused" || !msg.params?.requestId) return;
+      const requestId = msg.params.requestId;
+      const reqUrl = msg.params.request?.url || "";
+      const reqMethod = msg.params.request?.method || "GET";
+      const parsed = new URL(reqUrl);
+      if (parsed.port === "8000") {
+        void send("Fetch.failRequest", { requestId, errorReason: "ConnectionRefused" }).catch(() => {});
+        return;
+      }
+      const origin = msg.params.request?.headers?.Origin || msg.params.request?.headers?.origin || "*";
+      const responseHeaders = [
+        { name: "access-control-allow-origin", value: origin },
+        { name: "access-control-allow-methods", value: "GET, POST, OPTIONS" },
+        { name: "access-control-allow-headers", value: "Authorization, Content-Type" },
+        { name: "content-type", value: "application/json" },
+      ];
+      if (reqMethod === "OPTIONS") {
+        void send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 204,
+          responseHeaders,
+        }).catch(() => {});
+        return;
+      }
+      if (parsed.pathname === "/extension/ping") {
+        void send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 200,
+          responseHeaders,
+          body: Buffer.from(JSON.stringify({ ok: true, app: "lexicon" })).toString("base64"),
+        }).catch(() => {});
+        return;
+      }
+      if (parsed.pathname === "/auth/handshake") {
+        void send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: 200,
+          responseHeaders,
+          body: Buffer.from(JSON.stringify({ ok: true, token: "e2e-ext-token" })).toString("base64"),
+        }).catch(() => {});
+        return;
+      }
+      void send("Fetch.continueRequest", { requestId }).catch(() => {});
+    });
+
+    await send("Fetch.enable", {
+      patterns: [
+        { urlPattern: "http://127.0.0.1:18000/*" },
+        { urlPattern: "http://127.0.0.1:8000/*" },
+      ],
+    });
+    await send("Runtime.enable");
+
+    return {
+      async evalJson<T>(expression: string): Promise<T> {
+        const response = (await send("Runtime.evaluate", {
+          expression,
+          awaitPromise: true,
+          returnByValue: true,
+        })) as {
+          result?: { value: T };
+          exceptionDetails?: { text?: string };
+        };
+        if (response.exceptionDetails) {
+          throw new Error(response.exceptionDetails.text || "Popup evaluation failed");
+        }
+        return response.result!.value;
+      },
+      async close() {
+        await send("Page.close").catch(() => {});
+        await cdp.detach().catch(() => {});
+      },
+    };
+  } catch (error) {
+    await cdp.detach().catch(() => {});
+    throw error;
+  }
 }
 
 test.describe("Extension Popup Status & Site Controls", () => {
@@ -278,7 +282,6 @@ test.describe("Extension Popup Status & Site Controls", () => {
     fixtureServer,
     openPopupForUrl,
   }) => {
-    void extensionId;
     extensionBackend.setAiStatus({
       preference: {
         backend: "auto",

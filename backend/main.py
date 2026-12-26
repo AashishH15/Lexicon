@@ -697,8 +697,8 @@ def extension_open_ai_settings():
     Accepts no parameters and runs no system commands.
     Returns desktop_available=False when no desktop poll occurred recently.
     """
-    now = _desktop_ui_now()
     with _desktop_ui_lock:
+        now = _desktop_ui_now()
         last_poll = float(getattr(app.state, "desktop_ui_last_poll_at", 0.0) or 0.0)
         if last_poll <= 0.0 or now - last_poll > DESKTOP_UI_HEARTBEAT_TTL_SECONDS:
             return {"ok": True, "queued": False, "desktop_available": False}
@@ -721,8 +721,8 @@ def extension_open_ai_settings():
 @app.post("/desktop/ui-action/claim")
 def desktop_ui_action_claim():
     """Return and clear a pending desktop UI action. Desktop token only."""
-    now = _desktop_ui_now()
     with _desktop_ui_lock:
+        now = _desktop_ui_now()
         app.state.desktop_ui_last_poll_at = now
         request_id = int(getattr(app.state, "ai_settings_request_id", 0) or 0)
         if request_id <= 0:

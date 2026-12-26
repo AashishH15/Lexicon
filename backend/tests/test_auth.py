@@ -1495,21 +1495,26 @@ def test_open_ai_settings_expires_after_ttl(client, extension_headers, monkeypat
     app.state.ai_settings_requested_at = 0.0
     app.state.ai_settings_last_triggered_at = 0.0
     app.state.desktop_ui_last_poll_at = 0.0
+    try:
+        assert (
+            client.post("/desktop/ui-action/claim", headers=desktop_headers()).status_code
+            == 200
+        )
+        queued = client.post("/extension/open-ai-settings", headers=extension_headers)
+        assert queued.status_code == 200
+        assert queued.json()["queued"] is True
 
-    assert (
-        client.post("/desktop/ui-action/claim", headers=desktop_headers()).status_code
-        == 200
-    )
-    queued = client.post("/extension/open-ai-settings", headers=extension_headers)
-    assert queued.status_code == 200
-    assert queued.json()["queued"] is True
+        clock["now"] += main.AI_SETTINGS_REQUEST_TTL_SECONDS + 1.0
+        expired = client.post("/desktop/ui-action/claim", headers=desktop_headers())
+        assert expired.status_code == 200
+        assert expired.json() == {"ok": True, "action": None}
 
-    clock["now"] += main.AI_SETTINGS_REQUEST_TTL_SECONDS + 1.0
-    expired = client.post("/desktop/ui-action/claim", headers=desktop_headers())
-    assert expired.status_code == 200
-    assert expired.json() == {"ok": True, "action": None}
-
-    # After cooldown passes and desktop heartbeat is fresh again, queuing works.
-    again = client.post("/extension/open-ai-settings", headers=extension_headers)
-    assert again.status_code == 200
-    assert again.json() == {"ok": True, "queued": True, "desktop_available": True}
+        # After cooldown passes and desktop heartbeat is fresh again, queuing works.
+        again = client.post("/extension/open-ai-settings", headers=extension_headers)
+        assert again.status_code == 200
+        assert again.json() == {"ok": True, "queued": True, "desktop_available": True}
+    finally:
+        app.state.ai_settings_request_id = 0
+        app.state.ai_settings_requested_at = 0.0
+        app.state.ai_settings_last_triggered_at = 0.0
+        app.state.desktop_ui_last_poll_at = 0.0
