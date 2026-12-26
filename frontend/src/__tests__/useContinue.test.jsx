@@ -88,6 +88,7 @@ describe("useContinue request", () => {
       });
     });
     expect(out.text).toBe(" And then more.");
+    expect(out.context).toBe("Once upon a time");
     const args = runMock.mock.calls[0][0];
     expect(args.prompt).toContain("Do not repeat");
     expect(args.prompt).toContain("Spanish");
@@ -169,6 +170,7 @@ describe("continue temperature presets", () => {
     });
     expect(out.text).toBe(" Bold words.");
     expect(runMock.mock.calls[0][0].temperature).toBe(0.6);
+    expect(out.context).toBe("Start here");
     await act(async () => {
       root.unmount();
     });

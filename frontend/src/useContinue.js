@@ -289,7 +289,7 @@ export default function useContinue() {
       anchorRef.current = { snapshotText, pos: at };
       setAnchor(anchorRef.current);
       setSuggestion(capped);
-      return { text: capped, snapshotText, pos: at };
+      return { text: capped, snapshotText, context, pos: at };
     },
     [transform],
   );

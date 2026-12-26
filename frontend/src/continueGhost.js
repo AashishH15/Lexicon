@@ -1,5 +1,5 @@
 import { Extension } from "@tiptap/core";
-import { Plugin, PluginKey } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export const continueGhostKey = new PluginKey("continueGhost");
@@ -28,14 +28,64 @@ export function acceptContinueSuggestion(view) {
   view.dispatch(
     view.state.tr
       .insertText(ghost.text, ghost.pos)
-      .setMeta(continueGhostKey, { clear: true })
+      .setMeta(continueGhostKey, { clear: true, reason: "accept" })
       .scrollIntoView(),
   );
   return true;
 }
 
-export function clearContinueSuggestion(view) {
-  view.dispatch(view.state.tr.setMeta(continueGhostKey, { clear: true }));
+export function clearContinueSuggestion(view, reason = "manual") {
+  view.dispatch(
+    view.state.tr.setMeta(continueGhostKey, { clear: true, reason }),
+  );
+}
+
+export function resolveTextblockPos(doc, pos) {
+  const docSize = doc.content.size;
+  const clamped = Math.max(0, Math.min(pos, docSize));
+  const $pos = doc.resolve(clamped);
+  if ($pos.parent.isTextblock) {
+    return clamped;
+  }
+  let found = null;
+  doc.nodesBetween(0, clamped, (node, nodePos) => {
+    if (node.isTextblock) {
+      found = nodePos + 1 + node.content.size;
+      return false;
+    }
+    return true;
+  });
+  if (found != null) {
+    return found;
+  }
+  doc.nodesBetween(clamped, docSize, (node, nodePos) => {
+    if (found == null && node.isTextblock) {
+      found = nodePos + 1;
+      return false;
+    }
+    return found == null;
+  });
+  return found ?? clamped;
+}
+
+export function restoreContinueSuggestion(view, { pos, text } = {}) {
+  if (!view || !view.state || typeof text !== "string" || !text) {
+    return false;
+  }
+  const rawPos = Number.isInteger(pos) ? pos : view.state.selection.to;
+  const targetPos = resolveTextblockPos(view.state.doc, rawPos);
+  const $target = view.state.doc.resolve(targetPos);
+  const selection = $target.parent.isTextblock
+    ? TextSelection.create(view.state.doc, targetPos)
+    : TextSelection.near($target, -1);
+  const ghostPos = selection.from;
+  view.dispatch(
+    view.state.tr
+      .setSelection(selection)
+      .setMeta(continueGhostKey, { set: { pos: ghostPos, text } })
+      .scrollIntoView(),
+  );
+  return true;
 }
 
 // True for a bare Tab press while a ghost is shown. The editor-level
@@ -65,11 +115,14 @@ export const ContinueGhost = Extension.create({
           return true;
         },
       clearContinueSuggestion:
-        () =>
+        (reason = "manual") =>
         ({ view }) => {
-          clearContinueSuggestion(view);
+          clearContinueSuggestion(view, reason);
           return true;
         },
+      restoreContinueSuggestion:
+        ({ pos, text }) =>
+        ({ view }) => restoreContinueSuggestion(view, { pos, text }),
       acceptContinueSuggestion:
         () =>
         ({ view }) => acceptContinueSuggestion(view),
@@ -124,7 +177,8 @@ export const ContinueGhost = Extension.create({
               return acceptContinueSuggestion(view);
             }
             if (activeGhost(view.state) && event.key === "Escape") {
-              clearContinueSuggestion(view);
+              clearContinueSuggestion(view, "escape");
+              return true;
             }
             return false;
           },

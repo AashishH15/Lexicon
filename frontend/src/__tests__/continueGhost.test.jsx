@@ -5,7 +5,15 @@ import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { ContinueGhost, shouldAcceptGhostTab } from "../continueGhost.js";
+import { closeHistory } from "@tiptap/pm/history";
+import {
+  ContinueGhost,
+  acceptContinueSuggestion,
+  clearContinueSuggestion,
+  continueGhostKey,
+  restoreContinueSuggestion,
+  shouldAcceptGhostTab,
+} from "../continueGhost.js";
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -129,6 +137,169 @@ describe("ContinueGhost suggestion", () => {
       editor.commands.clearContinueSuggestion();
     });
     expect(ghostEl(editor)).toBe(null);
+  });
+
+  it("tags clear, escape, and accept transactions with their reason", async () => {
+    const editor = await mountEditor("<p>Hello</p>");
+    const metas = [];
+    const record = ({ transaction }) => {
+      const meta = transaction.getMeta(continueGhostKey);
+      if (meta) metas.push(meta);
+    };
+    editor.on("transaction", record);
+
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos: endPos(editor), text: " world" });
+      clearContinueSuggestion(editor.view);
+    });
+    expect(metas.at(-1)).toEqual({ clear: true, reason: "manual" });
+
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos: endPos(editor), text: " world" });
+      pressKey(editor, "Escape");
+    });
+    expect(metas.at(-1)).toEqual({ clear: true, reason: "escape" });
+
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos: endPos(editor), text: " world" });
+      acceptContinueSuggestion(editor.view);
+    });
+    expect(metas.at(-1)).toEqual({ clear: true, reason: "accept" });
+    expect(editor.getText()).toBe("Hello world");
+
+    editor.off("transaction", record);
+  });
+
+  it("restores a dismissed ghost and caret atomically without polluting undo history", async () => {
+    const editor = await mountEditor("<p>Hello</p>");
+    await act(async () => {
+      editor.commands.insertContentAt(endPos(editor), "!");
+      editor.view.dispatch(closeHistory(editor.state.tr));
+    });
+    const originalPos = endPos(editor);
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos: originalPos, text: " world" });
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(1);
+    });
+    expect(ghostEl(editor)).toBe(null);
+    expect(editor.state.selection.from).toBe(1);
+
+    await act(async () => {
+      const restored = restoreContinueSuggestion(editor.view, {
+        pos: originalPos,
+        text: " world",
+      });
+      expect(restored).toBe(true);
+    });
+    expect(editor.state.selection.from).toBe(originalPos);
+    expect(ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent).toBe(
+      " world",
+    );
+
+    await act(async () => {
+      pressKey(editor, "Tab");
+    });
+    expect(editor.getText()).toBe("Hello! world");
+    expect(ghostEl(editor)).toBe(null);
+
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect(editor.getText()).toBe("Hello!");
+    expect(ghostEl(editor)).toBe(null);
+  });
+
+  it("clamps restored positions safely inside the document", async () => {
+    const editor = await mountEditor("<p>Hi</p>");
+    await act(async () => {
+      expect(
+        restoreContinueSuggestion(editor.view, { pos: 999, text: " there" }),
+      ).toBe(true);
+    });
+    expect(editor.state.selection.from).toBe(endPos(editor));
+    expect(ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent).toBe(
+      " there",
+    );
+    await act(async () => {
+      expect(
+        restoreContinueSuggestion(editor.view, { pos: 0, text: "!" }),
+      ).toBe(true);
+    });
+    expect(editor.state.selection.from).toBe(1);
+  });
+
+  it("does not record a click dismissal in ProseMirror undo history", async () => {
+    const editor = await mountEditor("<p></p>");
+    await act(async () => {
+      editor.commands.insertContent("Draft");
+    });
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos: endPos(editor), text: " more" });
+    });
+    await act(async () => {
+      editor.commands.setTextSelection(1);
+    });
+    expect(ghostEl(editor)).toBe(null);
+
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect(editor.getText()).toBe("");
+    expect(ghostEl(editor)).toBe(null);
+  });
+
+  it("restores into the preceding textblock when pos is next to an atom block (hr)", async () => {
+    const editor = await mountEditor("<p>Before</p><hr><p>After</p>");
+    const beforeEndPos = 7; // end of "Before" inside the first <p>
+    const hrEndPos = 9; // doc boundary right after <hr>
+    expect(editor.state.doc.resolve(hrEndPos).parent.isTextblock).toBe(false);
+
+    await act(async () => {
+      expect(
+        restoreContinueSuggestion(editor.view, {
+          pos: hrEndPos,
+          text: " inline",
+        }),
+      ).toBe(true);
+    });
+    expect(editor.state.selection.constructor.name).toBe("TextSelection");
+    expect(editor.state.selection.from).toBe(beforeEndPos);
+
+    await act(async () => {
+      pressKey(editor, "Tab");
+    });
+    expect(editor.getHTML()).toBe("<p>Before inline</p><hr><p>After</p>");
+  });
+
+  it("handles Escape by returning true when a ghost is active and false otherwise", async () => {
+    const editor = await mountEditor("<p>Hello</p>");
+    const plugin = editor.state.plugins.find(
+      (p) => p.spec.key === continueGhostKey,
+    );
+    const makeEscEvent = () =>
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+
+    expect(plugin.props.handleKeyDown(editor.view, makeEscEvent())).toBe(false);
+
+    await act(async () => {
+      editor.commands.setContinueSuggestion({
+        pos: endPos(editor),
+        text: " world",
+      });
+    });
+    let handled;
+    await act(async () => {
+      handled = plugin.props.handleKeyDown(editor.view, makeEscEvent());
+    });
+    expect(handled).toBe(true);
+    expect(ghostEl(editor)).toBe(null);
+    expect(plugin.props.handleKeyDown(editor.view, makeEscEvent())).toBe(false);
   });
 });
 
