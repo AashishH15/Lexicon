@@ -15,6 +15,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import ai_prefs  # noqa: E402
 import main  # noqa: E402
 from inference import InferenceUnavailable  # noqa: E402
 from main import app  # noqa: E402
@@ -267,9 +268,14 @@ def send_raw(
 
 
 @pytest.fixture
-def handler_calls(monkeypatch):
-    """Record each call that gets past the body limit to a stateful handler."""
+def handler_calls(monkeypatch, tmp_path):
+    """Record each call that gets past the request checks to a stateful handler.
+
+    The preference file moves to a temporary directory. A request that passes
+    the checks by mistake must not change the real user settings.
+    """
     calls = []
+    monkeypatch.setattr(ai_prefs, "PREFS_PATH", str(tmp_path / "ai_prefs.json"))
 
     def record(name, result):
         def recorder(*_args, **_kwargs):
@@ -289,6 +295,8 @@ def handler_calls(monkeypatch):
     monkeypatch.setattr(main, "add_dictionary_word", record("add", snapshot))
     monkeypatch.setattr(main, "remove_dictionary_word", record("remove", snapshot))
     monkeypatch.setattr(main, "save_prefs", record("preference", {}))
+    monkeypatch.setattr(main, "load_bundled_model", record("load", {}))
+    monkeypatch.setattr(main, "download_model", record("download", {}))
     return calls
 
 
@@ -466,3 +474,130 @@ def test_overflow_does_not_replace_a_started_response():
     assert response.starts == 1
     assert response.status_code == 200
     assert response.body == b"partial"
+
+
+INVALID_REQUEST_BODY = {
+    "error": "invalid_request",
+    "detail": "Request validation failed.",
+}
+SHORT_LIMIT = 256
+PREFERENCE = {"backend": "auto"}
+
+# Each entry has the route, its model, the field, the limit, and other fields.
+STRING_LIMITS = [
+    ("/auth/pair", main.ExtensionPairRequest, "code", 64, {}),
+    ("/grammar/check", main.GrammarRequest, "text", 500_000, {}),
+    ("/grammar/check", main.GrammarRequest, "language", SHORT_LIMIT, {"text": "a"}),
+    ("/dictionary/add", main.DictionaryWordRequest, "word", 1024, {}),
+    ("/dictionary/remove", main.DictionaryWordRequest, "word", 1024, {}),
+    ("/transform", main.TransformRequest, "prompt", 20_000, {"text": "a"}),
+    ("/transform", main.TransformRequest, "text", 100_000, {"prompt": "a"}),
+    *(
+        ("/transform", main.TransformRequest, field, SHORT_LIMIT, {"prompt": "a", "text": "a"})
+        for field in ("model_key", "backend", "request_id")
+    ),
+    ("/transform/cancel", main.TransformCancelRequest, "request_id", SHORT_LIMIT, {}),
+    ("/model/download", main.ModelDownloadRequest, "model_key", SHORT_LIMIT, {}),
+    ("/model/load", main.ModelLoadRequest, "model_key", SHORT_LIMIT, {}),
+    ("/ai/gpu/packages/install", main.GpuPackageActionRequest, "package", SHORT_LIMIT, {}),
+    ("/ai/hardware/settings", main.HardwareSettingsRequest, "device", SHORT_LIMIT, {}),
+    ("/proofreading/language", main.ProofreadingLanguageRequest, "language", SHORT_LIMIT, {}),
+    ("/ai/preference", main.AiPreferenceRequest, "backend", SHORT_LIMIT, {}),
+    *(
+        ("/ai/preference", main.AiPreferenceRequest, field, SHORT_LIMIT, PREFERENCE)
+        for field in (
+            "model_key",
+            "ollama_model",
+            "lmstudio_model",
+            "device",
+            "proofreading_language",
+        )
+    ),
+    ("/ai/preference", main.AiPreferenceRequest, "lmstudio_url", 2048, PREFERENCE),
+    ("/ai/preference", main.AiPreferenceRequest, "lmstudio_api_key", 4096, PREFERENCE),
+]
+STRING_LIMIT_IDS = [f"{path}-{field}" for path, _model, field, _limit, _rest in STRING_LIMITS]
+
+
+def _assert_fixed_validation_error(response):
+    assert response.status_code == 422
+    assert response.json() == INVALID_REQUEST_BODY
+    assert SECRET_MARKER not in response.text
+
+
+@pytest.mark.parametrize(
+    ("path", "model", "field", "limit", "rest"), STRING_LIMITS, ids=STRING_LIMIT_IDS
+)
+def test_string_field_limit_rejects_without_echo(
+    client, handler_calls, path, model, field, limit, rest
+):
+    at_limit = SECRET_MARKER.ljust(limit, "x")
+    assert getattr(model.model_validate({**rest, field: at_limit}), field) == at_limit
+
+    response = client.post(path, json={**rest, field: at_limit + "x"})
+
+    _assert_fixed_validation_error(response)
+    assert handler_calls == []
+
+
+def test_every_request_model_string_field_has_a_limit():
+    """A new unbounded string field must not enter the API without a limit."""
+    unbounded = []
+    for name, model in vars(main).items():
+        if not isinstance(model, type) or model is main.BaseModel:
+            continue
+        if not issubclass(model, main.BaseModel):
+            continue
+        for field, schema in model.model_json_schema().get("properties", {}).items():
+            for option in schema.get("anyOf", [schema]):
+                if option.get("type") == "string" and "maxLength" not in option:
+                    unbounded.append(f"{name}.{field}")
+                if option.get("type") == "array" and "maxItems" not in option:
+                    unbounded.append(f"{name}.{field}")
+
+    assert unbounded == []
+
+
+def test_grammar_ignore_list_limit_rejects_without_echo(client, handler_calls):
+    words = [SECRET_MARKER] * 20_000
+    assert len(main.GrammarRequest(text="a", ignore=words).ignore) == 20_000
+
+    response = client.post(
+        "/grammar/check", json={"text": "a", "ignore": [*words, SECRET_MARKER]}
+    )
+
+    _assert_fixed_validation_error(response)
+    assert handler_calls == []
+
+
+def test_grammar_ignore_accepts_one_long_word(client, handler_calls):
+    response = client.post("/grammar/check", json={"text": "a", "ignore": ["x" * 5000]})
+
+    assert response.status_code == 200
+    assert handler_calls == ["grammar"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        json.dumps({"text": {"nested": SECRET_PATH}}),
+        json.dumps({"text": "a", "ignore": [{"nested": SECRET_PATH}]}),
+        json.dumps({SECRET_MARKER: SECRET_PATH}),
+        json.dumps(SECRET_PATH),
+        '{"text": "' + SECRET_MARKER,
+    ],
+)
+def test_malformed_request_does_not_echo_input(client, handler_calls, content):
+    response = client.post(
+        "/grammar/check", content=content, headers={"Content-Type": "application/json"}
+    )
+
+    _assert_fixed_validation_error(response)
+    assert handler_calls == []
+
+
+def test_validation_error_keeps_cors_headers(client):
+    response = client.post("/grammar/check", json={}, headers={"Origin": CHROME_ORIGIN})
+
+    _assert_fixed_validation_error(response)
+    assert response.headers["access-control-allow-origin"] == CHROME_ORIGIN

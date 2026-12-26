@@ -21,11 +21,13 @@ if os.name == "nt":
     subprocess.Popen = _NoWindowPopen
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -43,6 +45,8 @@ from dictionary import (
 )
 from inference import (
     LM_STUDIO_SERVER,
+    MAX_PROMPT_CHARS,
+    MAX_TEXT_CHARS,
     BundledBackend,
     InferenceCancelled,
     InferenceUnavailable,
@@ -403,6 +407,26 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_failed(_request: Request, _exc: RequestValidationError):
+    """Return a fixed body for an invalid request.
+
+    The default FastAPI body includes the rejected input, so it can return
+    document text or an API key.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "invalid_request",
+            "detail": "Request validation failed.",
+        },
+    )
+
+
+# Names, tags, and identifiers.
+ShortText = Annotated[str, Field(max_length=256)]
+
+
 @app.post("/auth/handshake")
 def auth_handshake(request: Request):
     """Return the active bearer token to pinned Chrome or dev origins.
@@ -469,7 +493,8 @@ def _consume_pairing_code_unlocked(code: object) -> bool:
 
 
 class ExtensionPairRequest(BaseModel):
-    code: str
+    # The limit allows the separators that normalize_pairing_code removes.
+    code: str = Field(max_length=64)
 
 
 @app.post("/extension/pairing-code")
@@ -549,31 +574,34 @@ def auth_pair(request: Request, body: ExtensionPairRequest):
 
 
 class GrammarRequest(BaseModel):
-    text: str
-    language: str = "en-US"
-    ignore: list[str] = []
+    # A full desktop proofread sends the complete document in one request.
+    text: str = Field(max_length=500_000)
+    language: ShortText = "en-US"
+    # The words have no length limit. Clients send the complete dictionary, so
+    # one long saved word would make every check fail.
+    ignore: list[str] = Field(default=[], max_length=20_000)
 
 
 class DictionaryWordRequest(BaseModel):
-    word: str
+    word: str = Field(max_length=1024)
 
 
 class ModelDownloadRequest(BaseModel):
-    model_key: str = "2b"
+    model_key: ShortText = "2b"
 
 
 class TransformRequest(BaseModel):
-    prompt: str
-    text: str
-    model_key: str | None = None
-    backend: str | None = None  # Backend name, or None for automatic selection.
-    request_id: str | None = None
+    prompt: str = Field(max_length=MAX_PROMPT_CHARS)
+    text: str = Field(max_length=MAX_TEXT_CHARS)
+    model_key: ShortText | None = None
+    backend: ShortText | None = None  # Backend name, or None for automatic selection.
+    request_id: ShortText | None = None
     temperature: float | None = None
     max_tokens: int | None = None
 
 
 class TransformCancelRequest(BaseModel):
-    request_id: str
+    request_id: ShortText
 
 
 class _TransformJob:
@@ -704,7 +732,7 @@ def ai_restart():
 
 
 class ModelLoadRequest(BaseModel):
-    model_key: str | None = None
+    model_key: ShortText | None = None
 
 
 @app.post("/ai/load")
@@ -847,7 +875,7 @@ def ai_hardware_get():
 
 
 class GpuPackageActionRequest(BaseModel):
-    package: str  # e.g. "cuda" or "vulkan"
+    package: ShortText  # e.g. "cuda" or "vulkan"
 
 
 @app.get("/ai/gpu/packages")
@@ -943,7 +971,7 @@ def ai_gpu_packages_activate(request: GpuPackageActionRequest):
 
 
 class HardwareSettingsRequest(BaseModel):
-    device: str  # "gpu" or "cpu"
+    device: ShortText  # "gpu" or "cpu"
     limit_vram_offload: bool | None = None
 
 
@@ -982,15 +1010,17 @@ def ai_preference_get():
 
 
 class AiPreferenceRequest(BaseModel):
-    backend: str  # Backend name: auto, ollama, lmstudio, or bundled.
-    model_key: str = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
-    ollama_model: str = ""  # Selected Ollama model name.
-    lmstudio_model: str = ""  # Selected LM Studio model name.
-    lmstudio_url: str | None = None  # LM Studio server URL; omit to keep the saved URL.
-    lmstudio_api_key: str | None = None  # Optional LM Studio API token.
-    device: str | None = None  # "gpu" or "cpu"
+    backend: ShortText  # Backend name: auto, ollama, lmstudio, or bundled.
+    model_key: ShortText = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
+    ollama_model: ShortText = ""  # Selected Ollama model name.
+    lmstudio_model: ShortText = ""  # Selected LM Studio model name.
+    # LM Studio server URL; omit to keep the saved URL.
+    lmstudio_url: str | None = Field(default=None, max_length=2048)
+    # Optional LM Studio API token.
+    lmstudio_api_key: str | None = Field(default=None, max_length=4096)
+    device: ShortText | None = None  # "gpu" or "cpu"
     limit_vram_offload: bool | None = None
-    proofreading_language: str | None = None  # BCP 47 tag shared with the extension.
+    proofreading_language: ShortText | None = None  # BCP 47 tag shared with the extension.
 
 
 @app.post("/ai/preference")
@@ -1092,7 +1122,7 @@ def ai_status_lite():
 
 
 class ProofreadingLanguageRequest(BaseModel):
-    language: str = "en-US"  # BCP 47 tag shared by the desktop app and the extension.
+    language: ShortText = "en-US"  # BCP 47 tag shared by the desktop app and the extension.
 
 
 @app.post("/proofreading/language")
