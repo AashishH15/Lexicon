@@ -21,7 +21,7 @@ use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 #[cfg(target_os = "windows")]
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, RunEvent, WindowEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 #[cfg(target_os = "windows")]
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
@@ -110,6 +110,10 @@ const BACKEND_PORT: u16 = 18000;
 const TIER1_LLM_IDLE_SECS: u64 = 5 * 60; // 5 minutes: unload LLM model weights
 const TIER2_LT_IDLE_SECS: u64 = 15 * 60; // 15 minutes: stop LanguageTool JVM
 const BACKEND_IDLE_POLL: Duration = Duration::from_secs(15);
+const DESKTOP_UI_POLL: Duration = Duration::from_millis(1500);
+const MAX_BACKEND_RESPONSE_BYTES: usize = 8192;
+const OPEN_AI_SETTINGS_ACTION: &str = "open_ai_settings";
+const OPEN_AI_SETTINGS_EVENT: &str = "lexicon:open-ai-settings";
 const BACKEND_SHUTDOWN_WAIT: Duration = Duration::from_secs(2);
 const PROCESS_TERMINATE_WAIT: Duration = Duration::from_secs(3);
 const PROCESS_POLL: Duration = Duration::from_millis(50);
@@ -254,6 +258,50 @@ fn post_backend_endpoint(endpoint: &str, token: Option<&str>) -> bool {
     let mut response = Vec::new();
     let _ = stream.read_to_end(&mut response);
     true
+}
+
+fn post_backend_endpoint_with_body_at(
+    address: SocketAddr,
+    endpoint: &str,
+    token: Option<&str>,
+    max_bytes: usize,
+) -> Option<String> {
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+    let host = address.to_string();
+    let auth_header = match token {
+        Some(t) if !t.is_empty() => format!("Authorization: Bearer {t}\r\n"),
+        _ => String::new(),
+    };
+    let request = format!(
+        "POST {endpoint} HTTP/1.1\r\nHost: {host}\r\n{auth_header}Content-Length: 0\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return None;
+    }
+    // Read one byte past the cap so oversized responses fail closed instead of truncating JSON.
+    let mut response = Vec::new();
+    let mut limited = stream.take((max_bytes as u64).saturating_add(1));
+    limited.read_to_end(&mut response).ok()?;
+    if response.is_empty() || response.len() > max_bytes {
+        return None;
+    }
+    String::from_utf8(response).ok()
+}
+
+fn parse_desktop_ui_action(http_response: &str) -> Option<String> {
+    let (head, body) = http_response.split_once("\r\n\r\n")?;
+    let status_line = head.lines().next()?;
+    let status_code = status_line.split_whitespace().nth(1)?;
+    if status_code != "200" {
+        return None;
+    }
+    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
+    match parsed.get("action").and_then(|value| value.as_str()) {
+        Some(OPEN_AI_SETTINGS_ACTION) => Some(OPEN_AI_SETTINGS_ACTION.to_string()),
+        _ => None,
+    }
 }
 
 fn launched_from_autostart() -> bool {
@@ -1281,6 +1329,45 @@ fn start_idle_monitor(app_handle: tauri::AppHandle) {
     });
 }
 
+fn start_ui_action_monitor(app_handle: tauri::AppHandle) {
+    thread::spawn(move || loop {
+        thread::sleep(DESKTOP_UI_POLL);
+        let Some(state) = app_handle.try_state::<BackendState>() else {
+            continue;
+        };
+        // Do not touch BackendState::last_activity so idle offload timers keep firing.
+        if state.child.lock().map_or(true, |child| child.is_none()) {
+            continue;
+        }
+        let disk_path = resolve_auth_token_path();
+        let token = state.effective_auth_token_at(disk_path.as_deref());
+        if token.is_none() {
+            continue;
+        }
+        let Ok(address) = format!("127.0.0.1:{BACKEND_PORT}").parse() else {
+            continue;
+        };
+        let Some(response) = post_backend_endpoint_with_body_at(
+            address,
+            "/desktop/ui-action/claim",
+            token.as_deref(),
+            MAX_BACKEND_RESPONSE_BYTES,
+        ) else {
+            continue;
+        };
+        if parse_desktop_ui_action(&response).as_deref() == Some(OPEN_AI_SETTINGS_ACTION) {
+            if let Some(window) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+                // Target only the main window so auxiliary windows never receive it.
+                let _ = app_handle.emit_to(MAIN_WINDOW_LABEL, OPEN_AI_SETTINGS_EVENT, ());
+                let _ = window.eval("window.dispatchEvent(new Event('resize'));");
+            }
+        }
+    });
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 fn main() {
     let launched_from_autostart = launched_from_autostart();
@@ -1376,6 +1463,7 @@ fn main() {
                 }
             });
             start_idle_monitor(app.handle().clone());
+            start_ui_action_monitor(app.handle().clone());
 
             let open_item = MenuItemBuilder::with_id("open", "Open Lexicon").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "Quit Lexicon").build(app)?;
@@ -1968,5 +2056,90 @@ mod tests {
             body.contains(".title(\"PDF Preview\")"),
             "native_pdf_export must set the preview window title instead of defaulting to Tauri App"
         );
+    }
+
+    #[test]
+    fn test_parse_desktop_ui_action_accepts_only_open_ai_settings() {
+        assert_eq!(
+            parse_desktop_ui_action(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{\"ok\":true,\"action\":\"open_ai_settings\"}"
+            ),
+            Some("open_ai_settings".to_string())
+        );
+        assert_eq!(
+            parse_desktop_ui_action("HTTP/1.0 200 OK\r\n\r\n{\"ok\":true,\"action\":null}"),
+            None
+        );
+        assert_eq!(
+            parse_desktop_ui_action(
+                "HTTP/1.1 200 OK\r\n\r\n{\"ok\":true,\"action\":\"run_shell\"}"
+            ),
+            None
+        );
+        assert_eq!(
+            parse_desktop_ui_action(
+                "HTTP/1.1 401 Unauthorized\r\n\r\n{\"ok\":true,\"action\":\"open_ai_settings\"}"
+            ),
+            None
+        );
+        assert_eq!(parse_desktop_ui_action("HTTP/1.1 200 OK\r\n\r\nnot-json"), None);
+        assert_eq!(parse_desktop_ui_action("invalid"), None);
+    }
+
+    #[test]
+    fn test_post_backend_endpoint_with_body_round_trip_and_byte_cap() {
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]).to_string();
+            assert!(req.starts_with("POST /desktop/ui-action/claim HTTP/1.1\r\n"));
+            assert!(req.contains("Authorization: Bearer test-desktop-token\r\n"));
+            assert!(req.contains("Connection: close\r\n"));
+            let body = "{\"ok\":true,\"action\":\"open_ai_settings\"}";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        });
+
+        let response = post_backend_endpoint_with_body_at(
+            addr,
+            "/desktop/ui-action/claim",
+            Some("test-desktop-token"),
+            MAX_BACKEND_RESPONSE_BYTES,
+        )
+        .unwrap();
+        handle.join().unwrap();
+        assert_eq!(
+            parse_desktop_ui_action(&response).as_deref(),
+            Some("open_ai_settings")
+        );
+
+        let cap_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let cap_addr = cap_listener.local_addr().unwrap();
+        let cap_handle = thread::spawn(move || {
+            let (mut stream, _) = cap_listener.accept().unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let big = "a".repeat(MAX_BACKEND_RESPONSE_BYTES + 2048);
+            let resp = format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{big}");
+            let _ = stream.write_all(resp.as_bytes());
+        });
+
+        let capped = post_backend_endpoint_with_body_at(
+            cap_addr,
+            "/desktop/ui-action/claim",
+            None,
+            MAX_BACKEND_RESPONSE_BYTES,
+        );
+        cap_handle.join().unwrap();
+        assert!(capped.is_none());
     }
 }

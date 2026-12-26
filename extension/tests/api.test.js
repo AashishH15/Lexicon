@@ -19,6 +19,7 @@ import {
   PAIRED_TOKEN_STORAGE_KEY,
   pairExtension,
   removeDictionaryWord,
+  requestOpenAiSettings,
   setAuthToken,
 } from "../shared/api.js";
 
@@ -414,4 +415,66 @@ test("formatMatches preserves offsets and defaults missing fields", () => {
   );
   assert.deepEqual(formatMatches(null), []);
   assert.deepEqual(formatMatches(undefined), []);
+});
+
+test("requestOpenAiSettings posts with bearer auth and preserves HTTP status on error", async () => {
+  const previousFetch = globalThis.fetch;
+  const calls = [];
+  let nextStatus = 200;
+  let nextBody = { ok: true, queued: true, desktop_available: true };
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url, options });
+    if (url.endsWith("/extension/ping")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, app: "lexicon" };
+        },
+      };
+    }
+    if (url.endsWith("/auth/handshake")) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { ok: true, token: "ext-token-open-ai" };
+        },
+      };
+    }
+    return {
+      ok: nextStatus >= 200 && nextStatus < 300,
+      status: nextStatus,
+      async json() {
+        return nextBody;
+      },
+    };
+  };
+  try {
+    await discoverBackend();
+    const ok = await requestOpenAiSettings();
+    assert.deepEqual(ok, { ok: true, queued: true, desktop_available: true });
+    const postCall = calls.at(-1);
+    assert.equal(new URL(postCall.url).pathname, "/extension/open-ai-settings");
+    assert.equal(postCall.options.method, "POST");
+    assert.equal(postCall.options.headers?.Authorization, "Bearer ext-token-open-ai");
+    assert.equal(postCall.options.body, undefined);
+
+    nextStatus = 404;
+    nextBody = { detail: "Not Found" };
+    await assert.rejects(requestOpenAiSettings(), (error) => {
+      assert.equal(error.status, 404);
+      return true;
+    });
+
+    nextStatus = 429;
+    nextBody = { ok: false, error: "rate_limited" };
+    await assert.rejects(requestOpenAiSettings(), (error) => {
+      assert.equal(error.status, 429);
+      return true;
+    });
+  } finally {
+    setAuthToken(null);
+    globalThis.fetch = previousFetch;
+  }
 });

@@ -12,6 +12,7 @@ import {
   hasPairedExtensionToken,
   pairExtension,
   removeDictionaryWord,
+  requestOpenAiSettings,
   transformText,
 } from "./api.js";
 import {
@@ -150,6 +151,7 @@ function siteForFrame(tab, frameId) {
 const EXTENSION_PAGE_MESSAGES = new Set([
   "lexicon:content-command",
   "lexicon:get-ai-status",
+  "lexicon:open-ai-settings",
   "lexicon:remove-from-dictionary",
   "lexicon:set-deep-auto-run",
   "lexicon:set-paused",
@@ -709,6 +711,37 @@ browser.runtime.onMessage.addListener((msg, sender) => {
         ok: false,
         error: error?.message || "pairing-status-failed",
       }));
+  }
+
+  if (msg?.type === "lexicon:open-ai-settings") {
+    if (sender?.tab || !fromExtensionPage) {
+      return Promise.resolve({ ok: false, error: "forbidden" });
+    }
+    return (async () => {
+      await discoverBackend();
+      if (!getBackendBaseUrl()) {
+        return { ok: false, error: "backend_unreachable" };
+      }
+      try {
+        const response = await requestOpenAiSettings();
+        return {
+          ok: true,
+          queued: Boolean(response?.queued),
+          desktopAvailable: Boolean(response?.desktop_available),
+        };
+      } catch (error) {
+        if (error?.status === 404 || error?.status === 405) {
+          return { ok: false, error: "unsupported" };
+        }
+        if (error?.status === 429) {
+          return { ok: false, error: "rate_limited" };
+        }
+        return {
+          ok: false,
+          error: error?.message || "open-settings-failed",
+        };
+      }
+    })();
   }
 
   if (msg?.type === "lexicon:get-ai-status") {

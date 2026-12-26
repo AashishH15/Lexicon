@@ -2012,3 +2012,102 @@ test("a sender without a tab can still check text", async () => {
   );
   assert.deepEqual(result, CHECKED);
 });
+
+test("open-ai-settings rejects untrusted senders and extension pages in tabs", async () => {
+  const previousFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    throw new Error("must not call backend for disallowed sender");
+  };
+  const disallowedSenders = [
+    ...Object.values(UNTRUSTED_SENDERS),
+    {
+      id: "test-extension",
+      tab: { id: 9, url: POPUP_URL },
+      frameId: 0,
+      url: POPUP_URL,
+    },
+  ];
+  try {
+    for (const sender of disallowedSenders) {
+      const response = await messageHandler(
+        { type: "lexicon:open-ai-settings" },
+        sender,
+      );
+      assert.deepEqual(response, { ok: false, error: "forbidden" });
+    }
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("open-ai-settings maps daemon availability and error statuses", async () => {
+  const previousFetch = globalThis.fetch;
+  const makeResponse = (body, ok = true, status = 200) => ({
+    ok,
+    status,
+    async json() {
+      return body;
+    },
+  });
+  let handler;
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    if (path === "/extension/ping") {
+      return makeResponse({ ok: true, app: "lexicon" });
+    }
+    if (path === "/auth/handshake") {
+      return makeResponse({ ok: true, token: "ext-token" });
+    }
+    return handler(path, options);
+  };
+  try {
+    handler = (path, options) => {
+      assert.equal(path, "/extension/open-ai-settings");
+      assert.equal(options.method, "POST");
+      return makeResponse({ ok: true, queued: true, desktop_available: true });
+    };
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: true, queued: true, desktopAvailable: true },
+    );
+
+    handler = () =>
+      makeResponse({ ok: true, queued: false, desktop_available: false });
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: true, queued: false, desktopAvailable: false },
+    );
+
+    handler = () => makeResponse({ detail: "Not Found" }, false, 404);
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: false, error: "unsupported" },
+    );
+
+    handler = () => makeResponse({ detail: "Method Not Allowed" }, false, 405);
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: false, error: "unsupported" },
+    );
+
+    handler = () =>
+      makeResponse({ ok: false, error: "rate_limited" }, false, 429);
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: false, error: "rate_limited" },
+    );
+
+    globalThis.fetch = async () => {
+      throw new Error("offline");
+    };
+    assert.deepEqual(
+      await messageHandler({ type: "lexicon:open-ai-settings" }, POPUP_SENDER),
+      { ok: false, error: "backend_unreachable" },
+    );
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});

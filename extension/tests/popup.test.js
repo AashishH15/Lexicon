@@ -39,6 +39,25 @@ test("Firefox popup shows a pairing code form", () => {
   assert.ok(source.includes("lexicon:pair"));
 });
 
+test("unconfigured AI notice exposes actionable controls and in-flight guards", () => {
+  const html = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "shared", "popup.html"),
+    "utf-8",
+  );
+  assert.ok(html.includes('id="ai-setup-notice"'));
+  assert.ok(html.includes('id="ai-setup-open"'));
+  assert.ok(html.includes('id="ai-setup-recheck"'));
+  assert.ok(html.includes('id="ai-setup-feedback"'));
+  assert.ok(html.includes("AI tools are not configured. Proofreading still works."));
+  assert.ok(html.includes("Open Lexicon Settings"));
+  assert.ok(html.includes("Check again"));
+  assert.ok(source.includes("lexicon:open-ai-settings"));
+  assert.ok(source.includes("aiSetupOpenBtn.disabled = true"));
+  assert.ok(source.includes("aiSetupRecheckBtn.disabled = true"));
+  assert.ok(source.includes("aiSetupFeedbackEl.textContent ="));
+  assert.ok(!/aiSetup\w*El\.innerHTML/.test(source));
+});
+
 test("popup.js imported modules provide all requested named exports", async () => {
   const sharedDir = join(dirname(fileURLToPath(import.meta.url)), "..", "shared");
   const importRegex = /import\s*\{([^}]+)\}\s*from\s*["'](\.[^"']+)["']/g;

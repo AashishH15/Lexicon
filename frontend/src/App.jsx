@@ -9,6 +9,7 @@ import {
 } from "react";
 import { useEditor } from "@tiptap/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { version as PACKAGE_VERSION } from "../package.json";
 import StarterKit from "@tiptap/starter-kit";
@@ -880,6 +881,40 @@ export default function App() {
     setSettingsOpen(true);
     setSettingsActiveTab("ai");
     setSettingsFocusKey("lex-engine-section");
+  }, []);
+
+  const openAiSettingsRef = useRef(() => {});
+  openAiSettingsRef.current = () => {
+    // Dismiss the first-run modal without recording completion so Settings stays visible.
+    setAiSetupOpen(false);
+    handleOpenSettingsToEngine();
+  };
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return undefined;
+    }
+    let disposed = false;
+    let unlisten;
+    listen("lexicon:open-ai-settings", () => {
+      openAiSettingsRef.current();
+    })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // Ignore listener setup errors outside a Tauri event-capable window.
+      });
+    return () => {
+      disposed = true;
+      if (typeof unlisten === "function") {
+        unlisten();
+      }
+    };
   }, []);
 
   const handleOpenSettingsToHardware = useCallback(() => {
