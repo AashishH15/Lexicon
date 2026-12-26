@@ -10,6 +10,7 @@ import {
 import { useEditor } from "@tiptap/react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { version as PACKAGE_VERSION } from "../package.json";
 import StarterKit from "@tiptap/starter-kit";
 import Underline from "@tiptap/extension-underline";
 import Strike from "@tiptap/extension-strike";
@@ -299,7 +300,7 @@ const proseScanKey = "lexicon:proseScanEnabled";
 const documentHistoryKey = DOCUMENT_HISTORY_STORAGE_KEY;
 const transformHistoryKey = TRANSFORM_HISTORY_STORAGE_KEY;
 const docxAuthorKey = "lexicon:docxAuthor";
-const APP_VERSION = import.meta.env.VITE_APP_VERSION || "v0.7.0";
+const APP_VERSION = import.meta.env.VITE_APP_VERSION || `v${PACKAGE_VERSION}`;
 
 const PLACEHOLDER_PROMPTS = [
   "Write a rough first draft. Lex will help clean it up later.",
