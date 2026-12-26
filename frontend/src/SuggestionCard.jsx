@@ -215,21 +215,20 @@ export default function SuggestionCard({
         >
           Dismiss
         </button>
-        {!match.noDictionary && !match.category?.toLowerCase().includes("prose") && (
-          <button
-            type="button"
-            aria-label="Add to dictionary"
-            title="Add to Dictionary"
-            onClick={(event) => {
-              event.stopPropagation();
-              onAddToDictionary(match);
-            }}
-            className="shrink-0 p-2 rounded-md text-muted transition-colors hover:text-ink focus-visible:ring-1 focus-visible:ring-ink active:scale-95"
-          >
-            <BookBookmark size={18} weight="bold" />
-          </button>
-        )}
       </div>
+      {!match.noDictionary && !match.category?.toLowerCase().includes("prose") && (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onAddToDictionary(match);
+          }}
+          className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded border border-hairline bg-transparent px-3 py-1.5 font-sans text-xs font-medium text-muted transition-colors hover:bg-hairline/40 hover:text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink active:scale-[0.98]"
+        >
+          <BookBookmark size={14} weight="bold" aria-hidden="true" />
+          <span>Add to Dictionary</span>
+        </button>
+      )}
     </li>
   );
 }
