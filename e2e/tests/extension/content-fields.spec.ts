@@ -541,4 +541,243 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
     expect(consoleErrors).toEqual([]);
     expect(failedRequests).toEqual([]);
   });
+
+  test("clamps corner badge inside overflow:auto, overflow:hidden, and nested scroll containers, keeps it clickable, and hides when scrolled to a sliver or out of view", async ({
+    extensionContext,
+    extensionBackend,
+    fixtureServer,
+  }) => {
+    extensionBackend.setMatches([
+      {
+        token: "errror",
+        message: "Possible spelling mistake found.",
+        replacements: ["error"],
+        category: "TYPOS",
+      },
+    ]);
+
+    const page = await extensionContext.newPage();
+    await page.setViewportSize({ width: 900, height: 680 });
+    const pageErrors: string[] = [];
+    const consoleErrors: string[] = [];
+    page.on("pageerror", (err) => pageErrors.push(err.message));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const url = `${fixtureServer.url}/badge-clipping.html`;
+    await extensionContext.route(url, (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; padding: 20px; font: 14px/24px system-ui, sans-serif; }
+  .wrap {
+    width: 460px; height: 150px; overflow: auto;
+    border: 2px solid #2563eb; margin-bottom: 18px;
+  }
+  .outer-hidden {
+    width: 400px; height: 140px; overflow: hidden;
+    border: 2px solid #7c3aed;
+  }
+  .inner-auto {
+    width: 520px; height: 220px; overflow: auto;
+    border: 2px solid #059669;
+  }
+  #ce-auto {
+    width: 600px; min-height: 360px; padding: 12px;
+  }
+  #ta-auto {
+    display: block; width: 520px; height: 280px; padding: 12px;
+    box-sizing: border-box; resize: both;
+  }
+  #ce-nested {
+    width: 560px; min-height: 340px; padding: 12px;
+  }
+  .spacer { height: 260px; }
+</style>
+</head>
+<body>
+  <div id="wrap-ce" class="wrap">
+    <div id="ce-auto" contenteditable="true">Opening errror line inside tall and wide contenteditable.<div class="spacer"></div>Bottom line.</div>
+    <div class="spacer"></div>
+  </div>
+  <div id="wrap-ta" class="wrap">
+    <textarea id="ta-auto">Textarea errror line inside overflow container.</textarea>
+  </div>
+  <div id="outer-hidden" class="outer-hidden">
+    <div id="inner-auto" class="inner-auto">
+      <div id="ce-nested" contenteditable="true">Nested errror line inside overflow:auto within overflow:hidden.<div class="spacer"></div>Bottom nested line.</div>
+    </div>
+  </div>
+</body>
+</html>`,
+      }),
+    );
+
+    const innerBox = async (selector: string) =>
+      page.evaluate((sel) => {
+        const el = document.querySelector(sel)!;
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        const bl = parseFloat(cs.borderLeftWidth) || 0;
+        const bt = parseFloat(cs.borderTopWidth) || 0;
+        return {
+          left: r.left + bl,
+          top: r.top + bt,
+          right: r.left + bl + el.clientWidth,
+          bottom: r.top + bt + el.clientHeight,
+        };
+      }, selector);
+
+    const badgeForRect = async (rect: {
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    }): Promise<CdpBoxRect | null> => {
+      const badges = await findClosedShadowRects(page, "badge");
+      return (
+        badges.find(
+          (b) =>
+            b.x >= rect.left &&
+            b.x <= rect.right &&
+            b.y >= rect.top &&
+            b.y <= rect.bottom,
+        ) || null
+      );
+    };
+
+    const assertInside = (
+      badge: CdpBoxRect,
+      container: { left: number; top: number; right: number; bottom: number },
+      clippedRight: boolean,
+      clippedBottom: boolean,
+    ) => {
+      const padRight = clippedRight ? 4 : 0;
+      const padBottom = clippedBottom ? 4 : 0;
+      expect(badge.left).toBeGreaterThanOrEqual(container.left - 0.5);
+      expect(badge.top).toBeGreaterThanOrEqual(container.top - 0.5);
+      expect(badge.right).toBeLessThanOrEqual(container.right - padRight + 0.5);
+      expect(badge.bottom).toBeLessThanOrEqual(container.bottom - padBottom + 0.5);
+    };
+
+    await page.goto(url);
+    await page.locator("#ce-auto").click();
+    await page.locator("#ta-auto").click();
+    await page.locator("#ce-nested").click();
+    // Playwright click() auto-scrolls each wrapper to the clicked corner; reset
+    // to top-left so every field overflows its container on both axes.
+    await page.evaluate(() => {
+      for (const sel of ["#wrap-ce", "#wrap-ta", "#inner-auto"]) {
+        const el = document.querySelector(sel)!;
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+      }
+    });
+    await expect
+      .poll(async () => (await findClosedShadowRects(page, "badge")).length)
+      .toBe(3);
+
+    // 1. contenteditable in overflow:auto at scrollTop=0, mid, horizontal scroll, near bottom, and sliver/hidden.
+    const ceWrapInner = await innerBox("#wrap-ce");
+    await expect
+      .poll(async () => {
+        const badge = await badgeForRect(ceWrapInner);
+        return Boolean(
+          badge &&
+            badge.right <= ceWrapInner.right - 3.5 &&
+            badge.bottom <= ceWrapInner.bottom - 3.5,
+        );
+      })
+      .toBe(true);
+    const ceBadge0 = (await badgeForRect(ceWrapInner))!;
+    assertInside(ceBadge0, ceWrapInner, true, true);
+
+    // Badge opens panel cleanly inside viewport and applies fix.
+    await page.mouse.click(ceBadge0.x, ceBadge0.y);
+    await expect
+      .poll(async () => (await findClosedShadowRects(page, "panel")).length)
+      .toBeGreaterThan(0);
+    const [openPanel] = await findClosedShadowRects(page, "panel");
+    expect(openPanel.top).toBeGreaterThanOrEqual(0);
+    expect(openPanel.bottom).toBeLessThanOrEqual(680);
+    expect(openPanel.left).toBeGreaterThanOrEqual(0);
+    expect(openPanel.right).toBeLessThanOrEqual(900);
+    // Close panel before scrolling.
+    const closeBtns = await findClosedShadowRects(page, "close");
+    await page.mouse.click(closeBtns[0].x, closeBtns[0].y);
+
+    // Scroll mid-way + right.
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#wrap-ce")!;
+      wrap.scrollTop = 140;
+      wrap.scrollLeft = 80;
+    });
+    await expect
+      .poll(async () => {
+        const badge = await badgeForRect(ceWrapInner);
+        return Boolean(badge && badge.bottom <= ceWrapInner.bottom - 3.5);
+      })
+      .toBe(true);
+    assertInside((await badgeForRect(ceWrapInner))!, ceWrapInner, true, true);
+
+    // Scroll so only a 14px sliver of #ce-auto remains visible -> badge hides cleanly.
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#wrap-ce")!;
+      const ce = document.querySelector("#ce-auto") as HTMLElement;
+      wrap.scrollLeft = 0;
+      wrap.scrollTop = ce.offsetHeight - 14;
+    });
+    await expect
+      .poll(async () => (await badgeForRect(ceWrapInner)) === null)
+      .toBe(true);
+
+    // Scroll back to top so #ce-auto is visible again -> badge reappears inside bounds.
+    await page.evaluate(() => {
+      document.querySelector("#wrap-ce")!.scrollTop = 0;
+    });
+    await expect
+      .poll(async () => Boolean(await badgeForRect(ceWrapInner)))
+      .toBe(true);
+
+    // 2. textarea in overflow:auto stays clamped and clickable.
+    const taWrapInner = await innerBox("#wrap-ta");
+    const taBadge = (await badgeForRect(taWrapInner))!;
+    expect(taBadge).toBeTruthy();
+    assertInside(taBadge, taWrapInner, true, true);
+
+    // Scroll textarea wrapper to bottom so its corner is visible -> badge stays inside.
+    await page.evaluate(() => {
+      const wrap = document.querySelector("#wrap-ta")!;
+      wrap.scrollTop = wrap.scrollHeight;
+      wrap.scrollLeft = wrap.scrollWidth;
+    });
+    await expect
+      .poll(async () => {
+        const badge = await badgeForRect(taWrapInner);
+        return Boolean(badge && badge.bottom <= taWrapInner.bottom + 0.5);
+      })
+      .toBe(true);
+    assertInside((await badgeForRect(taWrapInner))!, taWrapInner, false, false);
+
+    // 3. Nested overflow:auto inside overflow:hidden intersects both containers.
+    const outerInner = await innerBox("#outer-hidden");
+    const innerAuto = await innerBox("#inner-auto");
+    const intersection = {
+      left: Math.max(outerInner.left, innerAuto.left),
+      top: Math.max(outerInner.top, innerAuto.top),
+      right: Math.min(outerInner.right, innerAuto.right),
+      bottom: Math.min(outerInner.bottom, innerAuto.bottom),
+    };
+    const nestedBadge = (await badgeForRect(intersection))!;
+    expect(nestedBadge).toBeTruthy();
+    assertInside(nestedBadge, intersection, true, true);
+
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
 });

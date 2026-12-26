@@ -43,7 +43,9 @@
     };
 
   const BADGE_SIZE = 26;
+  const BADGE_COUNT_OVERHANG = 4; // Matches .issue-count right/bottom overhang.
   const RESIZE_CLEARANCE = 20; // Free corner kept for the native resize grip.
+  const CLIP_OVERFLOW_VALUES = new Set(["auto", "scroll", "hidden", "clip"]);
   const PANEL_WIDTH = 320;
   const PANEL_MAX_HEIGHT = 360;
   const PANEL_GAP = 8;
@@ -349,14 +351,196 @@
     return { host, root };
   }
 
-  function fieldInViewport(field) {
-    const rect = field.getBoundingClientRect();
-    return (
-      rect.bottom > 0 &&
-      rect.top < window.innerHeight &&
-      rect.right > 0 &&
-      rect.left < window.innerWidth
+  function parseOverflowAxes(style) {
+    const shorthand = String(style?.overflow || "visible").trim().split(/\s+/);
+    const ox = String(style?.overflowX || shorthand[0] || "visible").toLowerCase();
+    const oy = String(
+      style?.overflowY || shorthand[1] || shorthand[0] || "visible",
+    ).toLowerCase();
+    return { ox, oy };
+  }
+
+  function hasBoxContainment(style) {
+    return /\b(layout|paint|strict|content)\b/.test(
+      String(style?.contain || ""),
     );
+  }
+
+  function createsFixedContainingBlock(style) {
+    if (!style) return false;
+    const isSet = (value) => Boolean(value && value !== "none");
+    return (
+      isSet(style.transform) ||
+      isSet(style.filter) ||
+      isSet(style.backdropFilter) ||
+      isSet(style.perspective) ||
+      hasBoxContainment(style) ||
+      /\b(transform|filter|backdrop-filter|perspective|contain)\b/.test(
+        String(style.willChange || ""),
+      )
+    );
+  }
+
+  function parentAcrossShadow(node) {
+    if (!node) return null;
+    if (node.assignedSlot) return node.assignedSlot;
+    if (node.parentElement) return node.parentElement;
+    const root =
+      typeof node.getRootNode === "function"
+        ? node.getRootNode()
+        : node.parentNode;
+    return root && root.host ? root.host : null;
+  }
+
+  // Per CSS Overflow Level 3, body overflow propagates to the viewport when
+  // html leaves both axes visible without box containment.
+  function bodyPropagatesOverflow(doc) {
+    const root = doc && doc.documentElement;
+    if (!root || typeof window.getComputedStyle !== "function") return false;
+    const rootStyle = window.getComputedStyle(root);
+    if (!rootStyle) return false;
+    const { ox, oy } = parseOverflowAxes(rootStyle);
+    return ox === "visible" && oy === "visible" && !hasBoxContainment(rootStyle);
+  }
+
+  function clipRectForAncestor(el, style) {
+    const { ox, oy } = parseOverflowAxes(style);
+    const clipX = CLIP_OVERFLOW_VALUES.has(ox);
+    const clipY = CLIP_OVERFLOW_VALUES.has(oy);
+    if (!clipX && !clipY) return null;
+    if (typeof el.getBoundingClientRect !== "function") return null;
+
+    const rect = el.getBoundingClientRect();
+    const bl = parseFloat(style.borderLeftWidth) || 0;
+    const br = parseFloat(style.borderRightWidth) || 0;
+    const bt = parseFloat(style.borderTopWidth) || 0;
+    const bb = parseFloat(style.borderBottomWidth) || 0;
+    const scaleX = el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
+    const scaleY = el.offsetHeight > 0 && rect.height > 0 ? rect.height / el.offsetHeight : 1;
+
+    let left = rect.left + bl * scaleX;
+    let right = rect.right - br * scaleX;
+    if (typeof el.clientWidth === "number") {
+      if (style.direction === "rtl") {
+        const outerWidth =
+          typeof el.offsetWidth === "number"
+            ? el.offsetWidth
+            : el.clientWidth + bl + br;
+        const scrollbarW = Math.max(0, outerWidth - bl - br - el.clientWidth);
+        left = rect.left + (bl + scrollbarW) * scaleX;
+        right = rect.right - br * scaleX;
+      } else {
+        right = rect.left + (bl + el.clientWidth) * scaleX;
+      }
+    }
+
+    const top = rect.top + bt * scaleY;
+    const bottom =
+      typeof el.clientHeight === "number"
+        ? rect.top + (bt + el.clientHeight) * scaleY
+        : rect.bottom - bb * scaleY;
+
+    return { clipX, clipY, left, top, right, bottom };
+  }
+
+  function viewportRect(doc) {
+    const root =
+      (doc && doc.documentElement) ||
+      (typeof document !== "undefined" ? document.documentElement : null);
+    const vw =
+      Number.isFinite(root?.clientWidth) && root.clientWidth > 0
+        ? Math.min(window.innerWidth, root.clientWidth)
+        : window.innerWidth;
+    const vh =
+      Number.isFinite(root?.clientHeight) && root.clientHeight > 0
+        ? Math.min(window.innerHeight, root.clientHeight)
+        : window.innerHeight;
+    return { left: 0, top: 0, right: vw, bottom: vh };
+  }
+
+  function visibleFieldInfo(field) {
+    if (!field || typeof field.getBoundingClientRect !== "function") return null;
+    const doc =
+      field.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const fieldRect = field.getBoundingClientRect();
+    const vp = viewportRect(doc);
+    let left = Math.max(fieldRect.left, vp.left);
+    let top = Math.max(fieldRect.top, vp.top);
+    let right = Math.min(fieldRect.right, vp.right);
+    let bottom = Math.min(fieldRect.bottom, vp.bottom);
+    let clippedRight = false;
+    let clippedBottom = false;
+    const clipTargets = [field];
+    const shadowScrollers = [];
+
+    if (
+      typeof window !== "undefined" &&
+      typeof window.getComputedStyle === "function"
+    ) {
+      let currentPos = window.getComputedStyle(field)?.position || "static";
+      let el = parentAcrossShadow(field);
+      const seen = new Set();
+      while (el && !seen.has(el) && el !== doc?.documentElement) {
+        seen.add(el);
+        const style = window.getComputedStyle(el);
+        if (style) {
+          if (currentPos === "fixed" && !createsFixedContainingBlock(style)) {
+            el = parentAcrossShadow(el);
+            continue;
+          }
+          const skipBodyClip =
+            el === doc?.body &&
+            bodyPropagatesOverflow(doc) &&
+            !hasBoxContainment(style);
+          const clip = skipBodyClip ? null : clipRectForAncestor(el, style);
+          if (clip) {
+            clipTargets.push(el);
+            if (clip.clipX) {
+              left = Math.max(left, clip.left);
+              if (clip.right < fieldRect.right) clippedRight = true;
+              right = Math.min(right, clip.right);
+            }
+            if (clip.clipY) {
+              top = Math.max(top, clip.top);
+              if (clip.bottom < fieldRect.bottom) clippedBottom = true;
+              bottom = Math.min(bottom, clip.bottom);
+            }
+            const root = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+            // Scroll events are non-composed and do not cross Shadow DOM roots.
+            if (root && root !== doc && root.host) {
+              shadowScrollers.push(el);
+            }
+          }
+          if (currentPos === "fixed") {
+            currentPos = style.position || "static";
+          } else if (style.position === "fixed") {
+            currentPos = "fixed";
+          }
+        }
+        el = parentAcrossShadow(el);
+      }
+    }
+
+    if (right <= left || bottom <= top) return null;
+    return {
+      fieldRect,
+      visibleRect: {
+        left,
+        top,
+        right,
+        bottom,
+        width: right - left,
+        height: bottom - top,
+      },
+      clippedRight,
+      clippedBottom,
+      clipTargets,
+      shadowScrollers,
+    };
+  }
+
+  function fieldInViewport(field) {
+    return Boolean(visibleFieldInfo(field));
   }
 
   // True when the field shows a native resize grip in its corner.
@@ -384,15 +568,44 @@
     }
   }
 
-  function badgePosition(field) {
-    const rect = field.getBoundingClientRect();
-    const visibleRight = Math.min(rect.right, window.innerWidth - 8);
-    const visibleBottom = Math.min(rect.bottom, window.innerHeight - 8);
-    const visibleTop = Math.max(rect.top, 8);
+  function badgePosition(field, precomputedInfo) {
+    const info =
+      precomputedInfo === undefined ? visibleFieldInfo(field) : precomputedInfo;
+    if (!info) return null;
+    const { fieldRect, visibleRect, clippedRight, clippedBottom } = info;
+    const fieldWidth = Number.isFinite(fieldRect.width)
+      ? fieldRect.width
+      : fieldRect.right - fieldRect.left;
+    const fieldHeight = Number.isFinite(fieldRect.height)
+      ? fieldRect.height
+      : fieldRect.bottom - fieldRect.top;
+    // Hide when clipping shrinks the visible slice below badge size while
+    // keeping naturally compact unclipped fields visible.
+    if (
+      (visibleRect.width < BADGE_SIZE && visibleRect.width < fieldWidth) ||
+      (visibleRect.height < BADGE_SIZE && visibleRect.height < fieldHeight)
+    ) {
+      return null;
+    }
+    const vp = viewportRect(field?.ownerDocument);
+    const maxRight = Math.min(
+      visibleRect.right - (clippedRight ? BADGE_COUNT_OVERHANG : 0),
+      vp.right - 8,
+    );
+    const maxBottom = Math.min(
+      visibleRect.bottom - (clippedBottom ? BADGE_COUNT_OVERHANG : 0),
+      vp.bottom - 8,
+    );
     const clearance = fieldAllowsResize(field) ? RESIZE_CLEARANCE : 0;
     return {
-      left: Math.max(8, visibleRight - BADGE_SIZE - clearance),
-      top: Math.max(visibleTop, visibleBottom - BADGE_SIZE),
+      left: Math.max(
+        visibleRect.left,
+        Math.min(fieldRect.right - BADGE_SIZE - clearance, maxRight - BADGE_SIZE),
+      ),
+      top: Math.max(
+        visibleRect.top,
+        Math.min(fieldRect.bottom - BADGE_SIZE, maxBottom - BADGE_SIZE),
+      ),
     };
   }
 
@@ -522,16 +735,82 @@
     tip.style.overflowY = pos.maxHeight != null ? "auto" : "";
   }
 
+  function syncObservedTargets(observer, observedSet, nextTargets) {
+    if (!observer) return;
+    const nextSet = new Set(nextTargets);
+    for (const el of [...observedSet]) {
+      if (!nextSet.has(el)) {
+        observer.unobserve(el);
+        observedSet.delete(el);
+      }
+    }
+    for (const el of nextSet) {
+      if (!observedSet.has(el)) {
+        observer.observe(el);
+        observedSet.add(el);
+      }
+    }
+  }
+
+  function syncShadowScrollListeners(activeSet, nextTargets, handler) {
+    const nextSet = new Set(nextTargets);
+    for (const el of [...activeSet]) {
+      if (!nextSet.has(el)) {
+        if (typeof el.removeEventListener === "function") {
+          el.removeEventListener("scroll", handler);
+        }
+        activeSet.delete(el);
+      }
+    }
+    for (const el of nextSet) {
+      if (!activeSet.has(el)) {
+        if (typeof el.addEventListener === "function") {
+          el.addEventListener("scroll", handler, { passive: true });
+        }
+        activeSet.add(el);
+      }
+    }
+  }
+
+  let legacyResizeObserver = null;
+  const legacyObservedElements = new Set();
+  const legacyShadowScrollers = new Set();
+  let legacyRafPending = false;
+
+  function schedulePosition() {
+    if (typeof requestAnimationFrame !== "function") {
+      position();
+      return;
+    }
+    if (legacyRafPending) return;
+    legacyRafPending = true;
+    requestAnimationFrame(() => {
+      legacyRafPending = false;
+      position();
+    });
+  }
+
   function position() {
     if (!state) return;
-    if (!fieldInViewport(state.field)) {
+    const info = visibleFieldInfo(state.field);
+    syncObservedTargets(
+      legacyResizeObserver,
+      legacyObservedElements,
+      info ? info.clipTargets : [state.field],
+    );
+    syncShadowScrollListeners(
+      legacyShadowScrollers,
+      info ? info.shadowScrollers : [],
+      schedulePosition,
+    );
+    const badge = badgePosition(state.field, info);
+    if (!info || !badge) {
       state.badgeEl.style.display = "none";
       state.panelEl.hidden = true;
       hideMatchTooltip();
       return;
     }
     state.badgeEl.style.display = "flex";
-    const badge = badgePosition(state.field);
     state.badgeEl.style.left = `${badge.left}px`;
     state.badgeEl.style.top = `${badge.top}px`;
     if (state.panelOpen) {
@@ -543,7 +822,7 @@
       const panel = panelPosition(
         badge,
         state.panelEl.offsetHeight,
-        state.field.getBoundingClientRect(),
+        info.visibleRect,
       );
       state.panelEl.style.left = `${panel.left}px`;
       if (Number.isFinite(panel.bottom)) {
@@ -557,13 +836,26 @@
   }
 
   function bindReposition() {
-    window.addEventListener("scroll", position, { capture: true, passive: true });
-    window.addEventListener("resize", position, { passive: true });
+    window.addEventListener("scroll", schedulePosition, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("resize", schedulePosition, { passive: true });
+    if (!legacyResizeObserver && typeof ResizeObserver === "function") {
+      legacyResizeObserver = new ResizeObserver(schedulePosition);
+    }
   }
 
   function unbindReposition() {
-    window.removeEventListener("scroll", position, { capture: true });
-    window.removeEventListener("resize", position);
+    window.removeEventListener("scroll", schedulePosition, { capture: true });
+    window.removeEventListener("resize", schedulePosition);
+    legacyRafPending = false;
+    syncShadowScrollListeners(legacyShadowScrollers, [], schedulePosition);
+    if (legacyResizeObserver) {
+      legacyResizeObserver.disconnect();
+      legacyResizeObserver = null;
+      legacyObservedElements.clear();
+    }
   }
 
   function statusForState(current) {
@@ -1094,6 +1386,10 @@
   let fieldRepositionBound = false;
   let fieldTooltipState = null;
   let fieldTooltipOutsideBound = false;
+  let fieldResizeObserver = null;
+  const fieldObservedElements = new Set();
+  const fieldShadowScrollers = new Set();
+  let fieldRafPending = false;
 
   function ensureFieldHost() {
     if (fieldHost) return;
@@ -1110,9 +1406,33 @@
     document.documentElement.appendChild(fieldHost);
   }
 
-  function fieldPosition(state) {
+  function syncFieldObservers() {
+    const targets = [];
+    const scrollers = [];
+    for (const current of fieldStates.values()) {
+      for (const el of current.clipTargets || [current.field]) {
+        targets.push(el);
+      }
+      for (const el of current.shadowScrollers || []) {
+        scrollers.push(el);
+      }
+    }
+    syncObservedTargets(fieldResizeObserver, fieldObservedElements, targets);
+    syncShadowScrollListeners(
+      fieldShadowScrollers,
+      scrollers,
+      schedulePositionFields,
+    );
+  }
+
+  function fieldPosition(state, skipObserverSync = false) {
     if (!state) return;
-    if (!fieldInViewport(state.field)) {
+    const info = visibleFieldInfo(state.field);
+    state.clipTargets = info ? info.clipTargets : [state.field];
+    state.shadowScrollers = info ? info.shadowScrollers : [];
+    if (!skipObserverSync) syncFieldObservers();
+    const badge = badgePosition(state.field, info);
+    if (!info || !badge) {
       state.badgeGroupEl.style.display = "none";
       state.badgeEl.style.display = "none";
       state.panelEl.hidden = true;
@@ -1122,7 +1442,6 @@
     }
     state.badgeGroupEl.style.display = "block";
     state.badgeEl.style.display = "flex";
-    const badge = badgePosition(state.field);
     state.badgeGroupEl.style.left = `${badge.left}px`;
     state.badgeGroupEl.style.top = `${badge.top}px`;
     state.badgeEl.style.left = `${badge.left}px`;
@@ -1133,14 +1452,23 @@
       ? `-${AI_TRIGGER_WIDTH + AI_TRIGGER_GAP}px`
       : `${BADGE_SIZE + AI_TRIGGER_GAP}px`;
     state.aiTriggerEl.style.right = "auto";
-    const fieldRect = state.field.getBoundingClientRect();
     if (state.panelOpen) {
-      fieldPositionPanel(state.panelEl, badge, fieldRect, state.dragOffset);
+      fieldPositionPanel(
+        state.panelEl,
+        badge,
+        info.visibleRect,
+        state.dragOffset,
+      );
     } else {
       state.panelEl.hidden = true;
     }
     if (state.aiPanelOpen) {
-      fieldPositionPanel(state.aiPanelEl, badge, fieldRect, state.dragOffset);
+      fieldPositionPanel(
+        state.aiPanelEl,
+        badge,
+        info.visibleRect,
+        state.dragOffset,
+      );
     } else {
       state.aiPanelEl.hidden = true;
     }
@@ -1229,20 +1557,40 @@
   }
 
   function positionFields() {
-    for (const state of fieldStates.values()) fieldPosition(state);
+    if (fieldStates.size === 0) return;
+    for (const state of fieldStates.values()) fieldPosition(state, true);
+    syncFieldObservers();
+  }
+
+  function schedulePositionFields() {
+    if (typeof requestAnimationFrame !== "function") {
+      positionFields();
+      return;
+    }
+    if (fieldRafPending) return;
+    fieldRafPending = true;
+    requestAnimationFrame(() => {
+      fieldRafPending = false;
+      positionFields();
+    });
   }
 
   function bindFieldReposition(state) {
     if (!fieldRepositionBound) {
-      window.addEventListener("scroll", positionFields, {
+      window.addEventListener("scroll", schedulePositionFields, {
         capture: true,
         passive: true,
       });
-      window.addEventListener("resize", positionFields);
+      window.addEventListener("resize", schedulePositionFields, {
+        passive: true,
+      });
+      if (!fieldResizeObserver && typeof ResizeObserver === "function") {
+        fieldResizeObserver = new ResizeObserver(schedulePositionFields);
+      }
       fieldRepositionBound = true;
     }
     if (state.field.tagName === "TEXTAREA" && !state.scrollHandler) {
-      state.scrollHandler = positionFields;
+      state.scrollHandler = schedulePositionFields;
       state.field.addEventListener("scroll", state.scrollHandler, {
         passive: true,
       });
@@ -1255,8 +1603,21 @@
       state.scrollHandler = null;
     }
     if (fieldStates.size > 0 || !fieldRepositionBound) return;
-    window.removeEventListener("scroll", positionFields, { capture: true });
-    window.removeEventListener("resize", positionFields);
+    window.removeEventListener("scroll", schedulePositionFields, {
+      capture: true,
+    });
+    window.removeEventListener("resize", schedulePositionFields);
+    fieldRafPending = false;
+    syncShadowScrollListeners(
+      fieldShadowScrollers,
+      [],
+      schedulePositionFields,
+    );
+    if (fieldResizeObserver) {
+      fieldResizeObserver.disconnect();
+      fieldResizeObserver = null;
+      fieldObservedElements.clear();
+    }
     fieldRepositionBound = false;
   }
 
@@ -2106,7 +2467,9 @@
     state.tooltipEl.remove();
     fieldStates.delete(field);
     unbindFieldReposition(state);
-    if (fieldStates.size === 0) {
+    if (fieldStates.size > 0) {
+      syncFieldObservers();
+    } else {
       fieldUnbindTooltipOutside();
       if (fieldHost) fieldHost.remove();
       fieldHost = null;

@@ -1997,3 +1997,684 @@ test("overlay hosts disable pointer events while interactive elements opt back i
   }
 });
 
+function loadClippingHarness({
+  innerWidth = 1000,
+  innerHeight = 800,
+  docClientWidth = innerWidth,
+  docClientHeight = innerHeight,
+  rootStyle = { overflowX: "visible", overflowY: "visible", contain: "none" },
+  bodyStyle = { overflowX: "visible", overflowY: "visible", contain: "none" },
+  withRaf = false,
+  withResizeObserver = false,
+} = {}) {
+  const styles = new WeakMap();
+  const windowListeners = new Map();
+  const resizeObservers = [];
+  let rafQueue = [];
+
+  const documentElement = {
+    tagName: "HTML",
+    clientWidth: docClientWidth,
+    clientHeight: docClientHeight,
+    parentElement: null,
+    appendChild() {},
+  };
+  styles.set(documentElement, rootStyle);
+
+  const body = {
+    tagName: "BODY",
+    parentElement: documentElement,
+    clientWidth: docClientWidth,
+    clientHeight: docClientHeight,
+    offsetWidth: docClientWidth,
+    offsetHeight: docClientHeight,
+    getBoundingClientRect: () => ({
+      left: 0,
+      top: 0,
+      right: docClientWidth,
+      bottom: docClientHeight,
+      width: docClientWidth,
+      height: docClientHeight,
+    }),
+  };
+  styles.set(body, bodyStyle);
+
+  const makeEl = (tag) => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      className: "",
+      classList: {
+        classes: new Set(),
+        add(...classes) {
+          classes.forEach((name) => this.classes.add(name));
+        },
+        remove(...classes) {
+          classes.forEach((name) => this.classes.delete(name));
+        },
+        toggle(name, value) {
+          if (value) this.classes.add(name);
+          else this.classes.delete(name);
+        },
+        contains(name) {
+          return this.classes.has(name);
+        },
+      },
+      style: {},
+      children: [],
+      hidden: false,
+      textContent: "",
+      title: "",
+      value: "",
+      disabled: false,
+      listeners: {},
+      offsetHeight: 120,
+      appendChild(child) {
+        this.children.push(child);
+        return child;
+      },
+      replaceChildren(...nodes) {
+        this.children = nodes;
+      },
+      addEventListener(type, handler, options) {
+        if (!this.listeners[type]) this.listeners[type] = [];
+        this.listeners[type].push({ handler, options });
+      },
+      removeEventListener(type, handler) {
+        if (!this.listeners[type]) return;
+        this.listeners[type] = this.listeners[type].filter(
+          (entry) => entry.handler !== handler,
+        );
+      },
+      setAttribute() {},
+      remove() {},
+      attachShadow() {
+        return {
+          children: [],
+          appendChild(child) {
+            this.children.push(child);
+            return child;
+          },
+        };
+      },
+    };
+    return el;
+  };
+
+  class FakeResizeObserver {
+    constructor(callback) {
+      this.callback = callback;
+      this.observed = new Set();
+      this.disconnected = false;
+      resizeObservers.push(this);
+    }
+    observe(target) {
+      this.observed.add(target);
+    }
+    unobserve(target) {
+      this.observed.delete(target);
+    }
+    disconnect() {
+      this.disconnected = true;
+      this.observed.clear();
+    }
+    trigger() {
+      this.callback([]);
+    }
+  }
+
+  const documentObj = {
+    documentElement,
+    body,
+    createElement: makeEl,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const windowObj = {
+    innerWidth,
+    innerHeight,
+    getComputedStyle(el) {
+      return (
+        styles.get(el) || {
+          overflow: "visible",
+          overflowX: "visible",
+          overflowY: "visible",
+          borderLeftWidth: "0px",
+          borderRightWidth: "0px",
+          borderTopWidth: "0px",
+          borderBottomWidth: "0px",
+          direction: "ltr",
+          position: "static",
+          transform: "none",
+          filter: "none",
+          backdropFilter: "none",
+          perspective: "none",
+          contain: "none",
+          resize: "none",
+        }
+      );
+    },
+    addEventListener(type, handler, options) {
+      if (!windowListeners.has(type)) windowListeners.set(type, []);
+      windowListeners.get(type).push({ handler, options });
+    },
+    removeEventListener(type, handler) {
+      const list = windowListeners.get(type);
+      if (!list) return;
+      windowListeners.set(
+        type,
+        list.filter((entry) => entry.handler !== handler),
+      );
+    },
+  };
+
+  const sandbox = {
+    document: documentObj,
+    window: windowObj,
+    globalThis: {},
+  };
+  if (withRaf) {
+    sandbox.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+  }
+  if (withResizeObserver) {
+    sandbox.ResizeObserver = FakeResizeObserver;
+  }
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(statusSource, sandbox);
+  vm.runInContext(source, sandbox);
+
+  function makeNode({
+    tagName = "DIV",
+    rect,
+    style = {},
+    parentElement = body,
+    clientWidth,
+    clientHeight,
+    offsetWidth,
+    offsetHeight,
+    getRootNode,
+    assignedSlot = null,
+    isShadowHost = false,
+  }) {
+    let currentRect = rect;
+    const nodeListeners = new Map();
+    const node = {
+      tagName,
+      parentElement,
+      ownerDocument: documentObj,
+      assignedSlot,
+      clientWidth:
+        clientWidth !== undefined
+          ? clientWidth
+          : rect.right - rect.left,
+      clientHeight:
+        clientHeight !== undefined
+          ? clientHeight
+          : rect.bottom - rect.top,
+      offsetWidth:
+        offsetWidth !== undefined
+          ? offsetWidth
+          : rect.right - rect.left,
+      offsetHeight:
+        offsetHeight !== undefined
+          ? offsetHeight
+          : rect.bottom - rect.top,
+      getBoundingClientRect: () => ({ ...currentRect }),
+      setRect(nextRect) {
+        currentRect = nextRect;
+      },
+      addEventListener(type, handler, options) {
+        if (!nodeListeners.has(type)) nodeListeners.set(type, []);
+        nodeListeners.get(type).push({ handler, options });
+      },
+      removeEventListener(type, handler) {
+        const list = nodeListeners.get(type);
+        if (!list) return;
+        nodeListeners.set(
+          type,
+          list.filter((entry) => entry.handler !== handler),
+        );
+      },
+      listenerCount(type) {
+        return (nodeListeners.get(type) || []).length;
+      },
+      dispatch(type) {
+        for (const entry of [...(nodeListeners.get(type) || [])]) {
+          entry.handler({ type, target: node });
+        }
+      },
+    };
+    if (getRootNode) {
+      node.getRootNode = getRootNode;
+    } else if (!isShadowHost) {
+      node.getRootNode = () => documentObj;
+    }
+    styles.set(node, {
+      overflow: "visible",
+      overflowX: "visible",
+      overflowY: "visible",
+      borderLeftWidth: "0px",
+      borderRightWidth: "0px",
+      borderTopWidth: "0px",
+      borderBottomWidth: "0px",
+      direction: "ltr",
+      position: "static",
+      transform: "none",
+      filter: "none",
+      backdropFilter: "none",
+      perspective: "none",
+      contain: "none",
+      resize: "none",
+      ...style,
+    });
+    return node;
+  }
+
+  return {
+    api: sandbox.__lexiconSuggestions,
+    documentObj,
+    body,
+    windowObj,
+    makeNode,
+    windowListeners,
+    resizeObservers,
+    fireWindowEvent(type) {
+      for (const entry of [...(windowListeners.get(type) || [])]) {
+        entry.handler({ type });
+      }
+    },
+    flushRaf() {
+      const batch = rafQueue;
+      rafQueue = [];
+      for (const cb of batch) cb();
+    },
+    rafCount: () => rafQueue.length,
+  };
+}
+
+const plainPos = (pos) => (pos == null ? pos : { left: pos.left, top: pos.top });
+
+test("badgePosition clamps inside overflow:auto ancestor excluding borders and scrollbars and reserves count overhang on clipped edges", () => {
+  const h = loadClippingHarness();
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 520, bottom: 250, width: 500, height: 170 },
+    offsetWidth: 500,
+    offsetHeight: 170,
+    clientWidth: 481, // 500 - 2px borderL - 2px borderR - 15px vertical scrollbar
+    clientHeight: 152, // 170 - 2px borderT - 2px borderB - 14px horizontal scrollbar
+    style: {
+      overflowX: "auto",
+      overflowY: "auto",
+      borderLeftWidth: "2px",
+      borderRightWidth: "2px",
+      borderTopWidth: "2px",
+      borderBottomWidth: "2px",
+    },
+  });
+  // Field extends past both right and bottom of container inner rect (22, 82 -> 503, 234).
+  const field = h.makeNode({
+    rect: { left: 22, top: 82, right: 622, bottom: 420, width: 600, height: 338 },
+    parentElement: container,
+  });
+
+  assert.equal(h.api.fieldInViewport(field), true);
+  const pos = h.api.badgePosition(field);
+  // Both edges clipped: 4px count-pill overhang reserved inside inner rect (503, 234).
+  assert.deepEqual(plainPos(pos), { left: 503 - 4 - 26, top: 234 - 4 - 26 });
+});
+
+test("badgePosition reserves 4px overhang only on clipped edges and stays flush on unclipped edges", () => {
+  const h = loadClippingHarness();
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 520, bottom: 250, width: 500, height: 170 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  // Only bottom is clipped (field.right === 420 < container.right === 520).
+  const field = h.makeNode({
+    rect: { left: 20, top: 80, right: 420, bottom: 420, width: 400, height: 340 },
+    parentElement: container,
+  });
+
+  assert.deepEqual(plainPos(h.api.badgePosition(field)), {
+    left: 420 - 26,
+    top: 250 - 4 - 26,
+  });
+});
+
+test("badgePosition clips independently per axis for overflow-x:clip and overflow-y:visible", () => {
+  const h = loadClippingHarness();
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 300, bottom: 200, width: 280, height: 120 },
+    style: { overflowX: "clip", overflowY: "visible" },
+  });
+  const field = h.makeNode({
+    rect: { left: 20, top: 80, right: 450, bottom: 380, width: 430, height: 300 },
+    parentElement: container,
+  });
+
+  assert.deepEqual(plainPos(h.api.badgePosition(field)), {
+    left: 300 - 4 - 26,
+    top: 380 - 26,
+  });
+});
+
+test("badgePosition intersects nested overflow:auto and overflow:hidden clipping ancestors", () => {
+  const h = loadClippingHarness();
+  const outer = h.makeNode({
+    rect: { left: 10, top: 50, right: 400, bottom: 220, width: 390, height: 170 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+  });
+  const inner = h.makeNode({
+    rect: { left: 30, top: 70, right: 500, bottom: 300, width: 470, height: 230 },
+    style: { overflowX: "auto", overflowY: "auto" },
+    parentElement: outer,
+  });
+  const field = h.makeNode({
+    rect: { left: 30, top: 70, right: 500, bottom: 450, width: 470, height: 380 },
+    parentElement: inner,
+  });
+
+  assert.deepEqual(plainPos(h.api.badgePosition(field)), {
+    left: 400 - 4 - 26,
+    top: 220 - 4 - 26,
+  });
+});
+
+test("badgePosition handles RTL left-side vertical scrollbar and transformed container scale", () => {
+  const h = loadClippingHarness();
+  // Unscaled 200x100 scaled to 400x200 (scale=2); 10px scrollbar + 2px border on left.
+  const container = h.makeNode({
+    rect: { left: 100, top: 50, right: 500, bottom: 250, width: 400, height: 200 },
+    offsetWidth: 200,
+    offsetHeight: 100,
+    clientWidth: 186, // 200 - 2 borderL - 2 borderR - 10 scrollbar
+    clientHeight: 96, // 100 - 2 borderT - 2 borderB
+    style: {
+      overflowX: "auto",
+      overflowY: "auto",
+      direction: "rtl",
+      transform: "scale(2)",
+      borderLeftWidth: "2px",
+      borderRightWidth: "2px",
+      borderTopWidth: "2px",
+      borderBottomWidth: "2px",
+    },
+  });
+  // innerLeft = 100 + (2 + 10) * 2 = 124; innerRight = 500 - 2 * 2 = 496.
+  // Field sliver on left is narrower than BADGE_SIZE once RTL scrollbar is excluded.
+  const sliverField = h.makeNode({
+    rect: { left: 100, top: 80, right: 145, bottom: 200, width: 45, height: 120 },
+    parentElement: container,
+  });
+  assert.equal(h.api.fieldInViewport(sliverField), true);
+  assert.equal(h.api.badgePosition(sliverField), null);
+
+  // Field wide enough from innerLeft=124 fits inside [124..496].
+  const wideField = h.makeNode({
+    rect: { left: 100, top: 80, right: 600, bottom: 300, width: 500, height: 220 },
+    parentElement: container,
+  });
+  // innerRight=496, innerBottom=250 - 4 = 246.
+  assert.deepEqual(plainPos(h.api.badgePosition(wideField)), {
+    left: 496 - 4 - 26,
+    top: 246 - 4 - 26,
+  });
+});
+
+test("badgePosition crosses Shadow DOM host and assignedSlot boundaries", () => {
+  const h = loadClippingHarness();
+  const hostClip = h.makeNode({
+    rect: { left: 10, top: 40, right: 320, bottom: 180, width: 310, height: 140 },
+    style: { overflowX: "hidden", overflowY: "hidden" },
+    isShadowHost: true,
+  });
+  const shadowRoot = { host: hostClip };
+  const slotClip = h.makeNode({
+    rect: { left: 10, top: 40, right: 400, bottom: 150, width: 390, height: 110 },
+    style: { overflowX: "auto", overflowY: "auto" },
+    parentElement: null,
+    getRootNode: () => shadowRoot,
+  });
+  const slotEl = h.makeNode({
+    tagName: "SLOT",
+    rect: { left: 10, top: 40, right: 400, bottom: 150, width: 390, height: 110 },
+    parentElement: slotClip,
+    getRootNode: () => shadowRoot,
+  });
+  const slottedField = h.makeNode({
+    rect: { left: 10, top: 40, right: 400, bottom: 320, width: 390, height: 280 },
+    parentElement: hostClip,
+    assignedSlot: slotEl,
+  });
+
+  // Clipped horizontally by hostClip (320) and vertically by slotClip (150).
+  assert.deepEqual(plainPos(h.api.badgePosition(slottedField)), {
+    left: 320 - 4 - 26,
+    top: 150 - 4 - 26,
+  });
+});
+
+test("badgePosition respects position:fixed and fixed containing blocks", () => {
+  const h = loadClippingHarness();
+  const overflowMain = h.makeNode({
+    rect: { left: 0, top: 0, right: 300, bottom: 200, width: 300, height: 200 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  const fixedField = h.makeNode({
+    rect: { left: 50, top: 50, right: 500, bottom: 400, width: 450, height: 350 },
+    parentElement: overflowMain,
+    style: { position: "fixed" },
+  });
+  // Fixed field escapes non-containing overflowMain.
+  assert.deepEqual(plainPos(h.api.badgePosition(fixedField)), {
+    left: 500 - 26,
+    top: 400 - 26,
+  });
+
+  // Fixed field inside transform containing block IS clipped by that block.
+  const transformedClip = h.makeNode({
+    rect: { left: 0, top: 0, right: 300, bottom: 200, width: 300, height: 200 },
+    style: { overflowX: "hidden", overflowY: "hidden", transform: "translateZ(0)" },
+  });
+  const trappedFixed = h.makeNode({
+    rect: { left: 50, top: 50, right: 500, bottom: 400, width: 450, height: 350 },
+    parentElement: transformedClip,
+    style: { position: "fixed" },
+  });
+  assert.deepEqual(plainPos(h.api.badgePosition(trappedFixed)), {
+    left: 300 - 4 - 26,
+    top: 200 - 4 - 26,
+  });
+});
+
+test("does not treat document.body as clipping when html overflow is visible in both axes", () => {
+  const h = loadClippingHarness({
+    innerWidth: 1000,
+    innerHeight: 800,
+    rootStyle: { overflowX: "visible", overflowY: "visible", contain: "none" },
+    bodyStyle: { overflowX: "hidden", overflowY: "hidden", contain: "none" },
+  });
+  // Body box stops at 500px tall, while field is scrolled into [550..700] inside the 800px viewport.
+  h.body.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 1000,
+    bottom: 500,
+    width: 1000,
+    height: 500,
+  });
+  h.body.clientHeight = 500;
+  h.body.offsetHeight = 500;
+  const field = h.makeNode({
+    rect: { left: 50, top: 550, right: 450, bottom: 700, width: 400, height: 150 },
+    parentElement: h.body,
+  });
+
+  assert.equal(h.api.fieldInViewport(field), true);
+  assert.deepEqual(plainPos(h.api.badgePosition(field)), {
+    left: 450 - 26,
+    top: 700 - 26,
+  });
+
+  // When body has containment, overflow does NOT propagate and body clips normally.
+  const contained = loadClippingHarness({
+    innerWidth: 1000,
+    innerHeight: 800,
+    rootStyle: { overflowX: "visible", overflowY: "visible", contain: "none" },
+    bodyStyle: { overflowX: "hidden", overflowY: "hidden", contain: "paint" },
+  });
+  contained.body.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 1000,
+    bottom: 500,
+    width: 1000,
+    height: 500,
+  });
+  contained.body.clientHeight = 500;
+  contained.body.offsetHeight = 500;
+  const containedField = contained.makeNode({
+    rect: { left: 50, top: 550, right: 450, bottom: 700, width: 400, height: 150 },
+    parentElement: contained.body,
+  });
+  assert.equal(contained.api.fieldInViewport(containedField), false);
+  assert.equal(contained.api.badgePosition(containedField), null);
+});
+
+test("hides badge, panels, and tooltip when field is clipped out of container or shrunk to a sliver, while keeping unclipped compact fields visible", () => {
+  const h = loadClippingHarness();
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 520, bottom: 220, width: 500, height: 140 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  // Completely below container yet inside 800px window viewport.
+  const obscured = h.makeNode({
+    rect: { left: 20, top: 260, right: 420, bottom: 460, width: 400, height: 200 },
+    parentElement: container,
+  });
+  assert.equal(h.api.fieldInViewport(obscured), false);
+  assert.equal(h.api.badgePosition(obscured), null);
+
+  // Multi-field path hides badgeGroup, badge, panel, aiPanel.
+  const match = { offset: 0, length: 3, message: "Typo", replacements: ["the"] };
+  h.api.showField(obscured, [match]);
+  const fs = h.api.fieldState(obscured);
+  assert.equal(fs.badgeGroupEl.style.display, "none");
+  assert.equal(fs.badgeEl.style.display, "none");
+  assert.equal(fs.panelEl.hidden, true);
+  assert.equal(fs.aiPanelEl.hidden, true);
+
+  // Legacy path hides badge and panel too.
+  h.api.show(obscured, [match]);
+  assert.equal(h.api.state().badgeEl.style.display, "none");
+  assert.equal(h.api.state().panelEl.hidden, true);
+
+  // Sliver (14px visible height < 26px) hides the badge cleanly.
+  const sliver = h.makeNode({
+    rect: { left: 20, top: 206, right: 420, bottom: 406, width: 400, height: 200 },
+    parentElement: container,
+  });
+  assert.equal(h.api.fieldInViewport(sliver), true);
+  assert.equal(h.api.badgePosition(sliver), null);
+  h.api.showField(sliver, [match]);
+  assert.equal(h.api.fieldState(sliver).badgeEl.style.display, "none");
+
+  // Compact unclipped field (24px < 26px, matching full height) still shows its badge.
+  const compact = h.makeNode({
+    rect: { left: 20, top: 100, right: 200, bottom: 124, width: 180, height: 24 },
+  });
+  assert.equal(h.api.fieldInViewport(compact), true);
+  assert.deepEqual(plainPos(h.api.badgePosition(compact)), { left: 200 - 26, top: 100 });
+});
+
+test("resizable field drops unused resize clearance when its right edge is clipped", () => {
+  const h = loadClippingHarness();
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 520, bottom: 250, width: 500, height: 170 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  const field = h.makeNode({
+    tagName: "TEXTAREA",
+    rect: { left: 20, top: 80, right: 680, bottom: 320, width: 660, height: 240 },
+    parentElement: container,
+    style: { resize: "both" },
+  });
+  // Right edge clipped off by 160px: native grip is off-screen, badge sits at 520 - 4 - 26.
+  assert.deepEqual(plainPos(h.api.badgePosition(field)), {
+    left: 520 - 4 - 26,
+    top: 250 - 4 - 26,
+  });
+});
+
+test("positions anchored panel relative to clamped visible rect and updates via rAF, ResizeObserver, and shadow scroll without recreating observers", () => {
+  const h = loadClippingHarness({
+    innerWidth: 900,
+    innerHeight: 600,
+    withRaf: true,
+    withResizeObserver: true,
+  });
+  const hostClip = h.makeNode({
+    rect: { left: 0, top: 0, right: 900, bottom: 600, width: 900, height: 600 },
+    isShadowHost: true,
+  });
+  const shadowRoot = { host: hostClip };
+  const shadowScroller = h.makeNode({
+    rect: { left: 40, top: 380, right: 440, bottom: 540, width: 400, height: 160 },
+    style: { overflowX: "auto", overflowY: "auto" },
+    parentElement: null,
+    getRootNode: () => shadowRoot,
+  });
+  const field = h.makeNode({
+    rect: { left: 40, top: 380, right: 600, bottom: 620, width: 560, height: 240 },
+    parentElement: shadowScroller,
+    getRootNode: () => shadowRoot,
+  });
+
+  const match = { offset: 0, length: 3, message: "Typo", replacements: ["the"] };
+  h.api.showField(field, [match]);
+  const state = h.api.fieldState(field);
+  state.badgeEl.listeners.click[0].handler({ preventDefault() {}, stopPropagation() {} });
+
+  // Badge clamped to (440 - 4 - 26, 540 - 4 - 26) = (410, 510).
+  assert.equal(state.badgeEl.style.left, "410px");
+  assert.equal(state.badgeEl.style.top, "510px");
+  // Panel opens inside viewport near clamped badge (not off-screen near field.bottom=620).
+  const panelLeft = Number.parseFloat(state.panelEl.style.left);
+  const panelBottom = Number.parseFloat(state.panelEl.style.bottom);
+  assert.ok(panelLeft >= 8 && panelLeft + 320 <= 900 - 8);
+  assert.ok(Number.isFinite(panelBottom) && panelBottom >= 8);
+
+  // One ResizeObserver created; shadow scroller gets a scroll listener.
+  assert.equal(h.resizeObservers.length, 1);
+  const observer = h.resizeObservers[0];
+  assert.equal(observer.observed.has(field), true);
+  assert.equal(observer.observed.has(shadowScroller), true);
+  assert.equal(shadowScroller.listenerCount("scroll"), 1);
+
+  // Multiple scroll events coalesce into 1 rAF callback and keep the same ResizeObserver instance.
+  field.setRect({ left: 40, top: 320, right: 600, bottom: 560, width: 560, height: 240 });
+  shadowScroller.dispatch("scroll");
+  shadowScroller.dispatch("scroll");
+  assert.equal(h.rafCount(), 1);
+  h.flushRaf();
+  assert.equal(h.resizeObservers.length, 1);
+  assert.equal(observer.disconnected, false);
+
+  // ResizeObserver callback repositions badge when container shrinks.
+  shadowScroller.setRect({ left: 40, top: 380, right: 360, bottom: 500, width: 320, height: 120 });
+  observer.trigger();
+  assert.equal(h.rafCount(), 1);
+  h.flushRaf();
+  assert.equal(state.badgeEl.style.left, `${360 - 4 - 26}px`);
+  assert.equal(state.badgeEl.style.top, `${500 - 4 - 26}px`);
+
+  // Removing field disconnects observer and removes shadow scroll listener.
+  h.api.hideField(field);
+  assert.equal(observer.disconnected, true);
+  assert.equal(shadowScroller.listenerCount("scroll"), 0);
+});
+
