@@ -16,6 +16,7 @@ import ExportOptionsModal from "./ExportOptionsModal.jsx";
 import EpubMetadataModal from "./EpubMetadataModal.jsx";
 import DocxExportModal from "./DocxExportModal.jsx";
 import { downloadBlob } from "./download.js";
+import { sanitizeExportHtml } from "./exportThemes.js";
 
 export const MAX_MARKDOWN_HTML_CHARS = 5_000_000;
 export const MAX_MARKDOWN_NODES = 50_000;
@@ -136,7 +137,11 @@ export default function ImportExportMenu({
     setOpen(false);
     if (!editor) return;
     if (kind === "html") {
-      downloadBlob(editor.getHTML(), "document.html", "text/html");
+      downloadBlob(
+        sanitizeExportHtml(editor.getHTML()),
+        "document.html",
+        "text/html"
+      );
     } else if (kind === "txt") {
       const text = htmlToPlainText(editor.getHTML());
       downloadBlob(text, "document.txt", "text/plain");

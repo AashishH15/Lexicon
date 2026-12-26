@@ -16,6 +16,12 @@ const REMOTE_CSS = [
   `main, body > p { background: url(https://${BLOCKED_HOST}/unclosed.png`,
 ].join("\n");
 
+const REMOTE_IMAGE_HTML = [
+  '<p>Remote image check. <a href="https://example.com/docs">Docs</a></p>',
+  `<img src="https://${BLOCKED_HOST}/pixel.png" alt="remote">`,
+  '<img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" alt="local">',
+].join("");
+
 async function readDownload(download: Download): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of await download.createReadStream()) {
@@ -197,6 +203,44 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
 
     expect(html).toContain("Styled export request check.");
     expect(html).toContain('p::after { content: "/* keep */"; color: navy; }');
+    expect(await remoteRequestsFrom(context, html)).toEqual([]);
+  });
+
+  test("quick HTML export drops a remote image from an imported document", async ({
+    page,
+    context,
+    viteServer,
+  }) => {
+    await page.route(
+      (url) => url.hostname === BLOCKED_HOST,
+      (route) => route.abort(),
+    );
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "remote-image.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(REMOTE_IMAGE_HTML),
+    });
+    await page.getByRole("button", { name: "Import File", exact: true }).click();
+    await expect(editor).toContainText("Remote image check.");
+    // The editor keeps the remote image, so only the export can remove it.
+    await expect(editor.locator(`img[src*="${BLOCKED_HOST}"]`)).toHaveCount(1);
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Export as HTML", exact: true }).click();
+    const html = (await readDownload(await downloadPromise)).toString("utf8");
+
+    expect(html).toContain("Remote image check.");
+    expect(html).toContain('href="https://example.com/docs"');
+    expect(html).toContain("data:image/png;base64,");
     expect(await remoteRequestsFrom(context, html)).toEqual([]);
   });
 

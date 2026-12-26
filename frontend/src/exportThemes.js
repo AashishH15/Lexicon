@@ -591,7 +591,7 @@ const TAG_EXPORT_ATTRS = {
   li: new Set(["data-checked", "data-type"]),
   math: new Set(["xmlns"]),
   mi: new Set(["mathvariant"]),
-  ol: new Set(["start"]),
+  ol: new Set(["start", "type"]),
   path: new Set(["d"]),
   span: new Set(["data-latex", "data-type"]),
   svg: new Set(["height", "preserveaspectratio", "viewbox", "width", "xmlns"]),
@@ -782,7 +782,7 @@ function appendSanitizedNode(source, target, outDoc) {
   target.appendChild(element);
 }
 
-function sanitizeExportHtml(html) {
+export function sanitizeExportHtml(html) {
   const source = new DOMParser().parseFromString(String(html ?? ""), "text/html");
   const container = source.createElement("div");
   appendSanitizedChildren(source.body, container, source);
