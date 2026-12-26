@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 globalThis.fetch = async () => {
   throw new Error("test backend unavailable");
@@ -1654,4 +1655,142 @@ test("the shortcut highlights the frame that supplied the text", async () => {
     }),
     { read: [2, 0], highlighted: [0], checkedTexts: ["Text from frame 0."] },
   );
+});
+
+const MAX_TEXT_CHARS = 50_000;
+const SECRET_TEXT = "secret-draft-marker";
+const oversizedText = () => SECRET_TEXT.padEnd(MAX_TEXT_CHARS + 1, "x");
+
+// Answers every sidecar route and records the requests.
+async function withSidecar(run) {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  storedSettings = { ...guardSettings(), userDictionary: [], dictionaryMigrated: true };
+  await resetLanguageCache();
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    requests.push({ path, body: options.body ? JSON.parse(options.body) : null });
+    const body = {
+      "/extension/ping": { ok: true, app: "lexicon" },
+      "/dictionary": { ok: true, words: [], revision: 1 },
+      "/ai/status": languageStatusPayload("en-US"),
+      "/ai/status/lite": languageStatusPayload("en-US"),
+      "/grammar/check": { matches: [] },
+      "/transform": { text: "[]" },
+    }[path];
+    if (!body) throw new Error(`unexpected request: ${url}`);
+    return { ok: true, async json() { return body; } };
+  };
+  try {
+    return { result: await run(requests), requests };
+  } finally {
+    globalThis.fetch = previousFetch;
+    await resetLanguageCache();
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
+  }
+}
+
+const TEXT_LIMIT_REQUESTS = [
+  [
+    { type: "lexicon:check-text" },
+    { ok: false, error: "text-too-long", matches: [] },
+    "/grammar/check",
+  ],
+  [
+    { type: "lexicon:transform-text", tool: "Professional" },
+    { ok: false, error: "Please select a shorter passage." },
+    "/transform",
+  ],
+  [
+    // The sidecar gets no request, so the handler stops before it splits the text.
+    { type: "lexicon:deep-proofread" },
+    { ok: false, error: "text-too-long", matches: [] },
+    "/transform",
+  ],
+];
+
+for (const [message, rejection, path] of TEXT_LIMIT_REQUESTS) {
+  test(`${message.type} rejects text over the limit before any sidecar call`, async () => {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler(
+        { ...message, text: oversizedText() },
+        frameSender(120, 0, "https://top.test/"),
+      ),
+    );
+    assert.deepEqual(result, rejection);
+    assert.deepEqual(requests, []);
+  });
+
+  test(`${message.type} accepts text at the limit`, async () => {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler(
+        { ...message, text: "a".repeat(MAX_TEXT_CHARS) },
+        frameSender(120, 0, "https://top.test/"),
+      ),
+    );
+    assert.equal(result.ok, true);
+    assert.ok(requests.some((request) => request.path === path));
+  });
+}
+
+test("the shortcut stops at text over the limit before any sidecar call", async () => {
+  const { requests } = await withSidecar(() =>
+    withTab(
+      { id: 121, url: "https://top.test/" },
+      (message) =>
+        message.type === "lexicon:get-text"
+          ? { ok: true, text: oversizedText() }
+          : { ok: true },
+      () => commandHandler("lexicon-proofread"),
+    ),
+  );
+  assert.deepEqual(requests, []);
+  assert.deepEqual(
+    sentMessages.map(({ message }) => message.type),
+    ["lexicon:get-text"],
+  );
+});
+
+test("the shortcut still stops when proofreading is paused", async () => {
+  const { requests } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, paused: true };
+    return withTab(
+      { id: 122, url: "https://top.test/" },
+      () => ({ ok: true, text: "Hello." }),
+      () => commandHandler("lexicon-proofread"),
+    );
+  });
+  assert.ok(!requests.some((request) => request.path === "/grammar/check"));
+  assert.ok(!sentMessages.some(({ message }) => message.type === "lexicon:get-text"));
+});
+
+test("dictionary words over the sidecar limit are never queued", async () => {
+  for (const type of ["lexicon:add-to-dictionary", "lexicon:remove-from-dictionary"]) {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler({ type, word: "x".repeat(1025) }, POPUP_SENDER),
+    );
+    assert.deepEqual(result, { ok: false, error: "invalid-dictionary-word" });
+    assert.deepEqual(requests, []);
+    assert.deepEqual(storedSettings.pendingDictionaryOps ?? [], []);
+  }
+});
+
+test("a dictionary word at the sidecar limit is accepted", async () => {
+  storedSettings = {};
+  const word = "x".repeat(1024);
+  const result = await messageHandler(
+    { type: "lexicon:add-to-dictionary", word },
+    POPUP_SENDER,
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(storedSettings.userDictionary, [word]);
+  storedSettings = {};
+});
+
+test("the content script and the background use the same text limit", () => {
+  const limits = ["content.js", "background.js"].map((name) => {
+    const source = readFileSync(new URL(`../shared/${name}`, import.meta.url), "utf-8");
+    return source.match(/^\s*const MAX_TEXT_CHARS = ([\d_]+);/m)?.[1];
+  });
+  assert.deepEqual(limits, ["50_000", "50_000"]);
 });

@@ -12,6 +12,9 @@
   const REPROOFREAD_MS = 700;
   const FIELD_SCAN_MS = 120;
   const MAX_CONCURRENT_CHECKS = 3;
+  // Longest text for one request. Keep it equal to MAX_TEXT_CHARS in
+  // background.js. This classic script cannot import that module.
+  const MAX_TEXT_CHARS = 50_000;
   const fieldStates = new Map();
   const observedFields = new Set();
   const checkQueue = [];
@@ -477,6 +480,10 @@
     if (!text.trim()) {
       return;
     }
+    if (text.length > MAX_TEXT_CHARS) {
+      showDeepError(state, "text-too-long");
+      return;
+    }
     const token = (state.deepToken || 0) + 1;
     state.deepToken = token;
     state.deepRunning = true;
@@ -576,6 +583,9 @@
     }
     if (code === "deep-proofread-unusable") {
       return "The model returned no usable clarity edits. Try again.";
+    }
+    if (code === "text-too-long") {
+      return "This field is too long for a deep proofread. Shorten it, then try again.";
     }
     return "Deep proofread failed. Try again.";
   }
@@ -751,6 +761,9 @@
       selectionRange(null, current.text);
     if (!selection.text.trim()) {
       return { ok: false, error: "The field is empty." };
+    }
+    if (selection.text.length > MAX_TEXT_CHARS) {
+      return { ok: false, error: "Please select a shorter passage." };
     }
     const response = await browser.runtime.sendMessage({
       type: "lexicon:transform-text",
@@ -1105,6 +1118,10 @@
       hideStateVisuals(state);
       return;
     }
+    if (text.length > MAX_TEXT_CHARS) {
+      showError(state, "text-too-long");
+      return;
+    }
 
     let response;
     try {
@@ -1266,6 +1283,11 @@
       state.checking = false;
       state.offline = false;
       hideStateVisuals(state);
+      return state;
+    }
+    if (state.text.length > MAX_TEXT_CHARS) {
+      // An empty match list draws as "all clear", which is wrong here.
+      showError(state, "text-too-long");
       return state;
     }
     const needsCheck =

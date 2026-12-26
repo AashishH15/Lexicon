@@ -23,7 +23,7 @@ function createHarness(options = {}) {
   const field = {
     tagName: "TEXTAREA",
     isConnected: true,
-    value: "teh teh",
+    value: options.value ?? "teh teh",
     listeners: new Map(),
     getBoundingClientRect: () => ({
       top: 100,
@@ -54,6 +54,7 @@ function createHarness(options = {}) {
   let replacedOnce = false;
   let deepRequest = null;
   let deepRequestCount = 0;
+  const checkRequests = [];
   const sandbox = {
     document: {
       documentElement: {},
@@ -69,7 +70,7 @@ function createHarness(options = {}) {
     location: { hostname: "example.test" },
     setTimeout(callback, delay) {
       const id = ++timerId;
-      if (delay === 0) callback();
+      if (delay === 0 || options.fireTimers) callback();
       return id;
     },
     clearTimeout() {},
@@ -110,6 +111,10 @@ function createHarness(options = {}) {
               ok: true,
               text: options.transformResult || "THE",
             };
+          }
+          if (message.type === "lexicon:check-text") {
+            checkRequests.push(message);
+            return { ok: true, matches: [] };
           }
           if (message.type === "lexicon:deep-proofread") {
             deepRequest = message;
@@ -171,6 +176,7 @@ function createHarness(options = {}) {
   return {
     field,
     addedWords,
+    checkRequests,
     get renderedMatches() {
       return renderedMatches;
     },
@@ -578,4 +584,80 @@ test("Summary replaces selected text in field", async () => {
   );
   assert.deepEqual(plain(applied), { ok: true });
   assert.equal(harness.field.value, "Brief summary.");
+});
+
+const MAX_TEXT_CHARS = 50_000;
+const SECRET_TEXT = "secret-draft-marker";
+const oversizedText = () => SECRET_TEXT.padEnd(MAX_TEXT_CHARS + 1, "x");
+
+test("a field over the text limit shows an error and sends no check", async () => {
+  const harness = createHarness({ value: oversizedText(), fireTimers: true });
+  await flushDeep();
+
+  assert.deepEqual(harness.checkRequests, []);
+  assert.equal(harness.renderedOptions.error, "text-too-long");
+  assert.ok(!JSON.stringify(harness.renderedOptions).includes(SECRET_TEXT));
+});
+
+test("typing past the text limit shows an error and sends no further check", async () => {
+  const harness = createHarness({ fireTimers: true });
+  await flushDeep();
+  assert.equal(harness.checkRequests.length, 1);
+
+  harness.field.value = oversizedText();
+  harness.field.listeners.get("input")();
+  await flushDeep();
+
+  assert.equal(harness.checkRequests.length, 1);
+  assert.equal(harness.renderedOptions.error, "text-too-long");
+});
+
+test("a field at the text limit is checked", async () => {
+  const value = "a".repeat(MAX_TEXT_CHARS);
+  const harness = createHarness({ value, fireTimers: true });
+  await flushDeep();
+
+  assert.equal(harness.checkRequests.length, 1);
+  assert.equal(harness.checkRequests[0].text, value);
+  assert.equal(harness.renderedOptions.error, "");
+});
+
+test("a deep proofread over the text limit names the cause and sends nothing", async () => {
+  const harness = createHarness({ value: oversizedText() });
+  await flushDeep();
+  await harness.messageHandler({ type: "lexicon:highlight", matches: [] });
+
+  await harness.renderedOptions.onDeepProofread();
+
+  assert.equal(harness.deepRequest, null);
+  assert.match(harness.renderedOptions.deepError, /too long/);
+  assert.ok(!harness.renderedOptions.deepError.includes(SECRET_TEXT));
+});
+
+test("an AI tool rejects a selection over the text limit without a request", async () => {
+  const harness = createHarness({ value: oversizedText() });
+  await flushDeep();
+  await harness.messageHandler({ type: "lexicon:highlight", matches: [] });
+
+  const result = await harness.renderedOptions.onTransform("Friendly");
+
+  assert.deepEqual(plain(result), {
+    ok: false,
+    error: "Please select a shorter passage.",
+  });
+  assert.equal(harness.transformRequest, null);
+});
+
+test("an AI tool accepts a short selection in a field over the text limit", async () => {
+  const harness = createHarness({
+    value: oversizedText(),
+    selection: { start: 0, end: 6, text: "secret" },
+  });
+  await flushDeep();
+  await harness.messageHandler({ type: "lexicon:highlight", matches: [] });
+
+  const result = await harness.renderedOptions.onTransform("Friendly");
+
+  assert.equal(result.ok, true);
+  assert.equal(harness.transformRequest.text, "secret");
 });

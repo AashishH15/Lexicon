@@ -47,6 +47,13 @@ import {
   queueDictionaryOperation,
 } from "./settings.js";
 
+// Longest text for one request. Keep it equal to MAX_TEXT_CHARS in content.js,
+// a classic script that cannot import this module.
+const MAX_TEXT_CHARS = 50_000;
+// The sidecar rejects a longer word. A rejected word stays first in the queue
+// and blocks every later dictionary change.
+const MAX_DICTIONARY_WORD_CHARS = 1024;
+
 browser.runtime.onInstalled.addListener(() => {
   console.log("[Lexicon] installed", browser.runtime.getManifest().version);
   synchronizeDictionary({ force: true }).catch(() => {});
@@ -334,7 +341,9 @@ function synchronizeDictionary({ force = false } = {}) {
 
 async function mutateDictionary(op, value) {
   const word = normalizeDictionaryWord(value);
-  if (!word) return { ok: false, error: "invalid-dictionary-word" };
+  if (!word || word.length > MAX_DICTIONARY_WORD_CHARS) {
+    return { ok: false, error: "invalid-dictionary-word" };
+  }
 
   return scheduleSettingsTask(async () => {
     let settings = await readSettings();
@@ -538,7 +547,7 @@ async function proofreadTab(tabId) {
   } catch {
     return;
   }
-  const settings = await synchronizeDictionary({ force: true });
+  let settings = await readSettings();
   if (settings.paused) return;
 
   // Read the top frame only when the active frame has no text to check.
@@ -555,7 +564,10 @@ async function proofreadTab(tabId) {
     }
   }
   if (!response?.ok) return;
+  if (String(response.text || "").length > MAX_TEXT_CHARS) return;
 
+  settings = await synchronizeDictionary({ force: true });
+  if (settings.paused) return;
   await discoverBackend();
   if (!getBackendBaseUrl()) return;
 
@@ -821,6 +833,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
           };
         }
       }
+      if (msg.text.length > MAX_TEXT_CHARS) {
+        return { ok: false, error: "Please select a shorter passage." };
+      }
       await discoverBackend();
       if (!getBackendBaseUrl()) {
         return { ok: false, error: "backend_unreachable" };
@@ -843,6 +858,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:deep-proofread") {
     return (async () => {
+      const text = String(msg.text || "");
+      if (text.length > MAX_TEXT_CHARS) {
+        return { ok: false, error: "text-too-long", matches: [] };
+      }
       const settings = settingsForSite(
         await synchronizeDictionary(),
         senderSite(sender),
@@ -853,7 +872,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       if (settings.paused) {
         return { ok: false, error: "proofreading-paused", matches: [] };
       }
-      const text = String(msg.text || "");
       if (!text.trim()) {
         return { ok: true, matches: [] };
       }
@@ -915,6 +933,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type !== "lexicon:check-text") return undefined;
   return (async () => {
+    if (typeof msg.text === "string" && msg.text.length > MAX_TEXT_CHARS) {
+      return { ok: false, error: "text-too-long", matches: [] };
+    }
     const settings = settingsForSite(
       await synchronizeDictionary(),
       senderSite(sender),
