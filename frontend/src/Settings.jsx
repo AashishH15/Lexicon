@@ -53,6 +53,7 @@ import {
   CONTINUE_TEMPERATURE_PRESETS,
   CONTINUE_TEMPERATURES,
 } from "./useContinue.js";
+import { CONTINUE_TOOL_NAME } from "./prompts.js";
 import { TYPOGRAPHY_PRESETS } from "./typographyPresets.js";
 import { PAPER_TEXTURES } from "./paperTextures.js";
 import { READING_MODES } from "./readingMode.js";
@@ -2376,7 +2377,11 @@ export default function Settings({
                           </p>
                         ) : (
                           <div className="flex flex-col gap-2">
-                            {filteredTransforms.map((entry) => (
+                            {filteredTransforms.map((entry) => {
+                              const isInsertOnly =
+                                entry.tool === CONTINUE_TOOL_NAME ||
+                                entry.mode === "insert";
+                              return (
                               <div
                                 key={entry.id}
                                 className="rounded-lg border border-hairline bg-canvas p-3"
@@ -2400,14 +2405,22 @@ export default function Settings({
                                       type="button"
                                       onClick={() => onReapplyTransform(entry)}
                                       className="flex items-center gap-1 rounded border border-hairline bg-white px-2 py-1 font-sans text-[11px] text-ink transition-colors hover:bg-hairline/60"
-                                      aria-label="Re-apply to editor"
-                                      title="Re-apply to editor"
+                                      aria-label={
+                                        isInsertOnly
+                                          ? "Insert at cursor"
+                                          : "Re-apply to editor"
+                                      }
+                                      title={
+                                        isInsertOnly
+                                          ? "Insert continuation at cursor"
+                                          : "Re-apply to editor"
+                                      }
                                     >
                                       <ArrowCounterClockwise
                                         size={12}
                                         weight="bold"
                                       />
-                                      Apply
+                                      {isInsertOnly ? "Insert" : "Apply"}
                                     </button>
                                     <button
                                       type="button"
@@ -2493,7 +2506,8 @@ export default function Settings({
                                   </div>
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
                           </div>
                         )}
                       </>

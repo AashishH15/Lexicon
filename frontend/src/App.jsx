@@ -648,6 +648,7 @@ export default function App() {
   const continueToastActiveRef = useRef(false);
   const hideDismissedContinueRef = useRef(() => {});
   const showDismissedContinueRef = useRef(() => {});
+  const logContinueHistoryRef = useRef(() => {});
   const aiConfiguredRef = useRef(false);
   continuerRef.current = continuer;
   aiConfiguredRef.current = aiConfigured;
@@ -699,8 +700,27 @@ export default function App() {
     [clearContinueToastTimers, scheduleContinueToastDismiss],
   );
 
+  const logContinueHistory = useCallback(({ context, text, pos }) => {
+    const now = Date.now();
+    setTransformHistory((prev) => {
+      const entry = {
+        id: now,
+        type: "transform",
+        tool: CONTINUE_TOOL_NAME,
+        mode: "insert",
+        sourceText: String(context ?? ""),
+        resultText: text,
+        from: pos,
+        to: pos,
+        timestamp: now,
+      };
+      return capHistory(prev, entry, MAX_HISTORY_ITEMS);
+    });
+  }, []);
+
   hideDismissedContinueRef.current = hideDismissedContinue;
   showDismissedContinueRef.current = showDismissedContinue;
+  logContinueHistoryRef.current = logContinueHistory;
   // Selection text waiting for a tone pick before the first Express run.
   const [expressPendingText, setExpressPendingText] = useState(null);
   const [aiModelKey, setAiModelKey] = useState("2b");
@@ -1634,6 +1654,13 @@ export default function App() {
       const active = continueGhostKey.getState(editor.state);
       if (ghostMeta?.reason === "accept") {
         continueGhostSnapshotRef.current = null;
+        if (!snapshot.logged) {
+          logContinueHistoryRef.current({
+            context: snapshot.context,
+            text: snapshot.text,
+            pos: snapshot.pos,
+          });
+        }
         continuerRef.current?.dismiss();
         hideDismissedContinueRef.current();
         return;
@@ -3879,10 +3906,20 @@ export default function App() {
     if (editor.getText() !== out.snapshotText) {
       return;
     }
+    const logged = !auto;
+    if (logged) {
+      logContinueHistory({
+        context: out.context,
+        text: out.text,
+        pos: continueDocPosRef.current,
+      });
+    }
     continueGhostSnapshotRef.current = {
       pos: continueDocPosRef.current,
       text: out.text,
       snapshotText: out.snapshotText,
+      context: out.context,
+      logged,
     };
     editor.commands.setContinueSuggestion({
       pos: continueDocPosRef.current,
@@ -3908,6 +3945,8 @@ export default function App() {
       pos: clampedPos,
       text: saved.text,
       snapshotText: saved.snapshotText,
+      context: saved.context,
+      logged: saved.logged,
     };
     hideDismissedContinue();
     restoreContinueSuggestion(editor.view, {
@@ -4483,6 +4522,16 @@ export default function App() {
 
   function handleReapplyTransform(entry) {
     if (!editor || !entry || typeof entry.resultText !== "string") return;
+    if (entry.tool === CONTINUE_TOOL_NAME || entry.mode === "insert") {
+      if (!entry.resultText) return;
+      editor.view.dispatch(
+        editor.state.tr
+          .insertText(entry.resultText, editor.state.selection.to)
+          .scrollIntoView(),
+      );
+      editor.view.focus();
+      return;
+    }
     const html = toTransformHtml(entry.resultText);
     const resolved = resolveTransformRange(editor.state.doc, {
       from: entry.from,
