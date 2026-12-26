@@ -1092,6 +1092,7 @@ def test_extension_token_succeeds_on_allowed_routes(
         ("POST", "/transform", {"prompt": "Rewrite.", "text": "Hi."}, "text"),
         ("GET", "/ai/status", None, "ollama_available"),
         ("GET", "/ai/status/lite", None, "models_ready"),
+        ("POST", "/extension/open-ai-settings", None, "desktop_available"),
     ]
     for method, path, body, expected_key in cases:
         response = client.request(
@@ -1128,6 +1129,7 @@ def test_extension_token_succeeds_on_allowed_routes(
         ("POST", "/model/cleanup-legacy"),
         ("POST", "/model/verify"),
         ("POST", "/model/download"),
+        ("POST", "/desktop/ui-action/claim"),
     ],
 )
 def test_extension_token_gets_403_on_desktop_only_routes(
@@ -1422,3 +1424,92 @@ def test_preflight_options_allows_authorization_header(client):
     )
     assert response.status_code == 200
     assert response.headers.get("access-control-allow-origin") == "http://tauri.localhost"
+
+
+def test_desktop_ui_action_endpoints_require_auth(client):
+    """Both relay endpoints must reject unauthenticated requests with 401."""
+    assert client.post("/extension/open-ai-settings").status_code == 401
+    assert client.post("/desktop/ui-action/claim").status_code == 401
+
+
+def test_open_ai_settings_reports_unavailable_without_desktop_heartbeat(
+    client, extension_headers, monkeypatch
+):
+    """A missing or stale desktop poll must return unavailable without cooldown."""
+    now = 100.0
+    monkeypatch.setattr(main, "_desktop_ui_now", lambda: now)
+    app.state.ai_settings_request_id = 0
+    app.state.ai_settings_requested_at = 0.0
+    app.state.ai_settings_last_triggered_at = 0.0
+    app.state.desktop_ui_last_poll_at = 0.0
+
+    first = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert first.status_code == 200
+    assert first.json() == {"ok": True, "queued": False, "desktop_available": False}
+
+    # Immediate repeat stays 200 because nothing was queued.
+    second = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert second.status_code == 200
+    assert second.json() == {"ok": True, "queued": False, "desktop_available": False}
+
+
+def test_open_ai_settings_queues_and_claim_consumes_once(
+    client, extension_headers, monkeypatch
+):
+    """A fresh desktop poll allows queuing once and consuming once."""
+    clock = {"now": 200.0}
+    monkeypatch.setattr(main, "_desktop_ui_now", lambda: clock["now"])
+    app.state.ai_settings_request_id = 0
+    app.state.ai_settings_requested_at = 0.0
+    app.state.ai_settings_last_triggered_at = 0.0
+    app.state.desktop_ui_last_poll_at = 0.0
+
+    poll = client.post("/desktop/ui-action/claim", headers=desktop_headers())
+    assert poll.status_code == 200
+    assert poll.json() == {"ok": True, "action": None}
+
+    clock["now"] += 1.0
+    queued = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert queued.status_code == 200
+    assert queued.json() == {"ok": True, "queued": True, "desktop_available": True}
+
+    # Cooldown rejects an immediate repeat while desktop is available.
+    repeat = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert repeat.status_code == 429
+    assert repeat.json() == {"ok": False, "error": "rate_limited"}
+
+    claimed = client.post("/desktop/ui-action/claim", headers=desktop_headers())
+    assert claimed.status_code == 200
+    assert claimed.json() == {"ok": True, "action": "open_ai_settings"}
+
+    empty = client.post("/desktop/ui-action/claim", headers=desktop_headers())
+    assert empty.status_code == 200
+    assert empty.json() == {"ok": True, "action": None}
+
+
+def test_open_ai_settings_expires_after_ttl(client, extension_headers, monkeypatch):
+    """A queued action must expire after the TTL so stale focus events never fire."""
+    clock = {"now": 300.0}
+    monkeypatch.setattr(main, "_desktop_ui_now", lambda: clock["now"])
+    app.state.ai_settings_request_id = 0
+    app.state.ai_settings_requested_at = 0.0
+    app.state.ai_settings_last_triggered_at = 0.0
+    app.state.desktop_ui_last_poll_at = 0.0
+
+    assert (
+        client.post("/desktop/ui-action/claim", headers=desktop_headers()).status_code
+        == 200
+    )
+    queued = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert queued.status_code == 200
+    assert queued.json()["queued"] is True
+
+    clock["now"] += main.AI_SETTINGS_REQUEST_TTL_SECONDS + 1.0
+    expired = client.post("/desktop/ui-action/claim", headers=desktop_headers())
+    assert expired.status_code == 200
+    assert expired.json() == {"ok": True, "action": None}
+
+    # After cooldown passes and desktop heartbeat is fresh again, queuing works.
+    again = client.post("/extension/open-ai-settings", headers=extension_headers)
+    assert again.status_code == 200
+    assert again.json() == {"ok": True, "queued": True, "desktop_available": True}

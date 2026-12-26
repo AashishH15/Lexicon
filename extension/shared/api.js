@@ -11,6 +11,7 @@ const DICTIONARY_ADD_PATH = "/dictionary/add";
 const DICTIONARY_REMOVE_PATH = "/dictionary/remove";
 const TRANSFORM_PATH = "/transform";
 const AI_STATUS_PATH = "/ai/status";
+const OPEN_AI_SETTINGS_PATH = "/extension/open-ai-settings";
 const PROBE_TIMEOUT_MS = 2000;
 const REQUEST_TIMEOUT_MS = 30000;
 
@@ -204,7 +205,11 @@ async function jsonRequest(path, options = {}) {
   }
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
-    throw new Error(data.detail || data.error || `Request failed: ${response.status}`);
+    const error = new Error(
+      data.detail || data.error || `Request failed: ${response.status}`,
+    );
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
@@ -323,4 +328,9 @@ export async function getAiStatus() {
 export async function getAiStatusLite() {
   if (!baseUrl) throw new Error("backend_unreachable");
   return jsonRequest(`${AI_STATUS_PATH}/lite`, { cache: "no-store" });
+}
+
+export async function requestOpenAiSettings() {
+  if (!baseUrl) throw new Error("backend_unreachable");
+  return jsonRequest(OPEN_AI_SETTINGS_PATH, { method: "POST" });
 }

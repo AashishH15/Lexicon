@@ -39,6 +39,20 @@
         <span>Disable Lexicon on <strong id="site-name">this site</strong></span>
       </label>
       <p id="settings-status" class="settings-status" role="status"></p>
+      <div id="ai-setup-notice" class="ai-setup-notice" role="status" hidden>
+        <p id="ai-setup-message" class="ai-setup-message">
+          AI tools are not configured. Proofreading still works.
+        </p>
+        <div class="ai-setup-actions">
+          <button id="ai-setup-open" type="button" class="ai-setup-button">
+            Open Lexicon Settings
+          </button>
+          <button id="ai-setup-recheck" type="button" class="ai-setup-link">
+            Check again
+          </button>
+        </div>
+        <p id="ai-setup-feedback" class="ai-setup-feedback" role="status" hidden></p>
+      </div>
       <p id="proofread-language" class="proofread-language" role="status"></p>
     </section>
 
