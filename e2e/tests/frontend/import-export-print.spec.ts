@@ -1,5 +1,53 @@
 import { expect, mockTauriIpc, test } from "../../fixtures/frontend";
+import type { BrowserContext, Download } from "@playwright/test";
 import { buildSampleDocxBuffer, readZipEntries } from "../../fixtures/zip";
+
+const BLOCKED_HOST = "evil.example";
+
+// Each rule targets a different box, so one rule cannot hide another request.
+const REMOTE_CSS = [
+  `@\\\\69mport "https://${BLOCKED_HOST}/double-escaped-import.css";`,
+  `@/**/import "https://${BLOCKED_HOST}/split-import.css";`,
+  `html { background: url/**/(https://${BLOCKED_HOST}/comment.png); }`,
+  `body { background: \\\\75 rl(https://${BLOCKED_HOST}/double-escaped.png); }`,
+  `p { content: "\n; background: image-set("https://${BLOCKED_HOST}/newline.png" 1x); }`,
+  `p::before { content: "x"; background: image-set/**/("https://${BLOCKED_HOST}/image-set.png" 1x); }`,
+  `p::after { content: "/* keep */"; color: navy; }`,
+  `main, body > p { background: url(https://${BLOCKED_HOST}/unclosed.png`,
+].join("\n");
+
+async function readDownload(download: Download): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of await download.createReadStream()) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+// Opens exported HTML in a real page and returns the blocked-host requests it makes.
+async function remoteRequestsFrom(
+  context: BrowserContext,
+  html: string,
+): Promise<string[]> {
+  const preview = await context.newPage();
+  const requested: string[] = [];
+  await preview.route(
+    (url) => url.hostname === BLOCKED_HOST,
+    async (route) => {
+      requested.push(route.request().url());
+      await route.abort();
+    },
+  );
+  await preview.setContent(html, { waitUntil: "load" });
+  await preview.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await preview.close();
+  return requested;
+}
 
 test.describe("Frontend Import, Export & Print Pipelines", () => {
   test("imports a .docx file and exports valid .docx and .epub ZIP archives", async ({
@@ -123,6 +171,35 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     );
   });
 
+  test("styled HTML export makes no remote request from commented or escaped CSS", async ({
+    page,
+    context,
+    viteServer,
+  }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+    await editor.click();
+    await page.keyboard.type("Styled export request check.");
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as Styled HTML…" }).click();
+    await page
+      .getByPlaceholder("/* e.g. .ProseMirror p { color: #333; } */")
+      .fill(REMOTE_CSS);
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download HTML" }).click();
+    const html = (await readDownload(await downloadPromise)).toString("utf8");
+
+    expect(html).toContain("Styled export request check.");
+    expect(html).toContain('p::after { content: "/* keep */"; color: navy; }');
+    expect(await remoteRequestsFrom(context, html)).toEqual([]);
+  });
+
   test("renders public/print.html via Tauri preview bridge and invokes ready/save/cancel commands", async ({
     page,
     viteServer,
@@ -203,6 +280,38 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
       const html = String((call?.args as { html?: string })?.html ?? "");
       expect(html).toContain("Print this errror exactly once.");
       expect(html).not.toContain("lex-error");
+    });
+
+    test("PDF custom CSS makes no remote request from commented or escaped CSS", async ({
+      page,
+      context,
+      viteServer,
+    }) => {
+      const tauri = await mockTauriIpc(page);
+      await page.addInitScript(() => {
+        localStorage.setItem("lexicon:aiSetupDone", "true");
+      });
+      await page.goto(viteServer.url);
+
+      const editor = page.locator(".ProseMirror");
+      await expect(editor).toBeVisible();
+      await editor.click();
+      await page.keyboard.type("PDF request check.");
+
+      await page.locator('button[aria-label="Import / Export"]').click();
+      await page.getByRole("button", { name: "Export as PDF…" }).click();
+      await page
+        .getByPlaceholder("/* e.g. .ProseMirror p { color: #333; } */")
+        .fill(REMOTE_CSS);
+      await page.getByRole("button", { name: "Print / Save as PDF" }).click();
+
+      await expect
+        .poll(() => tauri.invokes.map((i) => i.cmd))
+        .toContain("native_pdf_export");
+      const call = tauri.invokes.find((i) => i.cmd === "native_pdf_export");
+      const html = String((call?.args as { html?: string })?.html ?? "");
+      expect(html).toContain("PDF request check.");
+      expect(await remoteRequestsFrom(context, html)).toEqual([]);
     });
   });
 });

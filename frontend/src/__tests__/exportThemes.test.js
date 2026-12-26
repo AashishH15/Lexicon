@@ -12,6 +12,28 @@ vi.mock("katex/dist/katex.min.css?inline", () => ({
     '@font-face{font-family:KaTeX_Main;src:url(fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(/assets/KaTeX_Main-Regular-B22Nviop.woff2) format("woff2"),url(/node_modules/katex/dist/fonts/KaTeX_Main-Regular.woff2) format("woff2"),url(https://evil.example/katex.woff2)} .katex-test {} </style><script>alert(9)</script>',
 }));
 
+// Returns only the sanitized caller CSS, without the base and KaTeX rules.
+async function exportedCss(css) {
+  const html = await buildExportHtml("<p>x</p>", `.lex-start{}${css}`);
+  const start = html.indexOf(".lex-start{}") + ".lex-start{}".length;
+  return html.slice(start, html.indexOf("\n@font-face{font-family:KaTeX_Main"));
+}
+
+async function printedCss(customCss) {
+  const printPromise = printExportHtml(
+    "<!doctype html><html><head></head><body><p>Doc</p></body></html>",
+    { customCss }
+  );
+  const frame = document.querySelector('iframe[title="Lexicon print document"]');
+  const styles = Array.from(frame.contentDocument.querySelectorAll("style"))
+    .map((el) => el.textContent)
+    .join("\n");
+  const printWindow = frame.contentWindow;
+  printWindow.print = () => printWindow.dispatchEvent(new Event("afterprint"));
+  await printPromise;
+  return styles;
+}
+
 describe("theme catalog", () => {
   it("exports four themes with unique ids and complete metadata", () => {
     expect(EXPORT_THEMES.length).toBe(4);
@@ -207,6 +229,124 @@ describe("buildExportHtml", () => {
 
     expect(html).not.toContain("https://evil.example");
     expect(html).not.toContain("evil.example/comment-gap.png");
+  });
+
+  it.each([
+    ["url with one comment", "p{background:url/**/(https://evil.example/a)}"],
+    [
+      "url with two comments and quotes",
+      "p{background:url/*a*//*b*/('https://evil.example/a')}",
+    ],
+    [
+      "url with spaced comments",
+      "p{background:url/*a*/ /*b*/(https://evil.example/a)}",
+    ],
+    ["escaped url with a comment", "p{background:\\75 rl/**/(https://evil.example/a)}"],
+    ["split import", "@/**/import 'https://evil.example/a';"],
+    ["import with a commented url", "@import/**/url(https://evil.example/a);"],
+    ["escaped import with a comment", "@\\69 mport/**/'https://evil.example/a';"],
+    ["image-set with a comment", "p{background:image-set/**/('https://evil.example/a' 1x)}"],
+    [
+      "-webkit-image-set with a comment",
+      "p{background:-webkit-image-set/**/('https://evil.example/a' 1x)}",
+    ],
+    ["unclosed comment", "p{color:red} /* url(https://evil.example/a)"],
+    ["unclosed url", "p{background:url(https://evil.example/a"],
+    ["unclosed quoted url", 'p{background:url("https://evil.example/a"'],
+    [
+      "string that ends at a newline",
+      'p{content:"\n;background:image-set("https://evil.example/a" 1x)}',
+    ],
+    [
+      "string that ends at a form feed",
+      'p{content:"\f;background:image-set("https://evil.example/a" 1x)}',
+    ],
+    [
+      "parenthesis inside a quoted url",
+      "p{background:url(\"a)\" \";}p{background:image-set('https://evil.example/a' 1x)}\"",
+    ],
+    [
+      "quote inside an unquoted url",
+      "p{background:url(a\"b)/*x*/;background:image-set/**/('https://evil.example/a' 1x)}",
+    ],
+    [
+      "escaped comment closer inside a comment",
+      "/* \\2a\\2f */p{background:url(https://evil.example/a)}/* \\2a\\2f */",
+    ],
+    [
+      "comment that a line continuation creates",
+      "p{color:red}/\\\n* \" */p{background:image-set(\"https://evil.example/a\" 1x)}",
+    ],
+    [
+      "backslash before a comment closer",
+      "/* \\*/p{background:url(https://evil.example/a)}/* */",
+    ],
+  ])("removes the remote target: %s", async (_name, css) => {
+    expect(await exportedCss(css)).not.toContain("evil.example");
+    expect(await printedCss(css)).not.toContain("evil.example");
+  });
+
+  it("keeps an escaped backslash escaped so the browser cannot decode it again", async () => {
+    expect(
+      await exportedCss("p{background:\\\\75 rl(https://evil.example/a)}")
+    ).toBe("p{background:\\5c 75 rl(https://evil.example/a)}");
+    expect(await exportedCss("@\\\\69mport 'https://evil.example/a';")).toBe(
+      "@\\5c 69mport 'https://evil.example/a';"
+    );
+  });
+
+  it("does not join the text around a removed comment or import into a new token", async () => {
+    expect(await exportedCss("p{background:u/**/rl(x)}")).toBe(
+      "p{background:u rl(x)}"
+    );
+    expect(await exportedCss("u@import 'x';rl(x)")).toBe("u rl(x)");
+    expect(await exportedCss("p{color:red}//**/* tail")).toBe(
+      "p{color:red}/ * tail"
+    );
+    expect(await exportedCss("</st/**/yle><script>1</script>")).toBe(
+      "\\3c /st yle>\\3c script>1\\3c /script>"
+    );
+  });
+
+  it("keeps CSS that follows a comment with an escaped or backslashed closer", async () => {
+    expect(await exportedCss("/* \\2a\\2f */p{color:navy}")).toBe("p{color:navy}");
+    expect(await exportedCss("/* \\*/p{color:navy}/* */")).toBe("p{color:navy}");
+    expect(await exportedCss("p{color:navy}/* tail")).toBe("p{color:navy}");
+  });
+
+  it("ends an import at its own semicolon, not at one inside its URL", async () => {
+    expect(
+      await exportedCss(
+        "@import url('https://evil.example/css?wght@400;700');p{color:navy}"
+      )
+    ).toBe(" p{color:navy}");
+    expect(
+      await exportedCss("@import url(https://evil.example/a;b);p{color:navy}")
+    ).toBe(" p{color:navy}");
+  });
+
+  it.each([
+    ["comment markers in a string", 'p::before{content:"/* keep */"}'],
+    ["url and import text in a string", 'p::before{content:"url(x) @import y";color:red}'],
+    ["quote and newline escapes", 'p::before{content:"\\22 hi\\27 \\a \\5c "}'],
+    ["all shipped themes", EXPORT_THEMES.map((theme) => theme.css).join("\n")],
+  ])("leaves valid CSS unchanged: %s", async (_name, css) => {
+    expect(await exportedCss(css)).toBe(css);
+  });
+
+  it("writes a delimiter after every escape it keeps", async () => {
+    expect(await exportedCss('p::before{content:"\\"a\\\'b\\\\c\\A d\\000022e"}')).toBe(
+      'p::before{content:"\\22 a\\27 b\\5c c\\a d\\22 e"}'
+    );
+  });
+
+  it("removes comments without changing selectors, values, or media queries", async () => {
+    expect(await exportedCss(".a/**/.b{margin:1px/**/2px}")).toBe(
+      ".a.b{margin:1px 2px}"
+    );
+    expect(await exportedCss("@media screen and/**/(min-width:1px){}")).toBe(
+      "@media screen and (min-width:1px){}"
+    );
   });
 
   it("neutralizes active HTML and unsafe URLs in exported body content", async () => {

@@ -226,15 +226,20 @@ function escapeHtmlText(value) {
 }
 
 function decodeCssEscapes(css) {
-  return String(css ?? "").replace(
-    /\\(?:\r\n|[\n\f\r]|([0-9a-fA-F]{1,6})[ \t\r\n\f]?|(.))/g,
-    (_, hex, ch) => {
-      if (hex) {
-        const code = Number.parseInt(hex, 16);
-        if (code === 0 || code > 0x10ffff) return "\uFFFD";
-        return String.fromCodePoint(code);
+  // Only letters, "-", and "_" can spell a name that the filter must match.
+  // Every other character stays escaped, because a decoded quote, backslash, or
+  // newline changes how the browser splits the CSS. The trailing space ends the
+  // escape, so the next character cannot extend it.
+  return css.replace(
+    /\\(?:\n|([0-9a-f]{1,6})[ \t\n]?|([^\n])|$)/giu,
+    (_, hex, literal) => {
+      if (!hex && !literal) return "";
+      const code = hex ? Number.parseInt(hex, 16) : literal.codePointAt(0);
+      if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+        return "\\fffd ";
       }
-      return ch ?? "";
+      const ch = String.fromCodePoint(code);
+      return /[A-Za-z_-]/.test(ch) ? ch : `\\${code.toString(16)} `;
     }
   );
 }
@@ -249,38 +254,31 @@ function isKatexFontUrl(target) {
   );
 }
 
-function neutralizeCssUrls(css, allowKatexFonts) {
-  return css.replace(
-    /url\s*\(\s*(?:(['"])(.*?)\1|([^)]*?))\s*\)/gi,
-    (match, quote, quoted, unquoted) => {
-      const target = (quoted ?? unquoted ?? "").trim();
-      if (allowKatexFonts && isKatexFontUrl(target)) {
-        return quote ? `url(${quote}${target}${quote})` : `url(${target})`;
-      }
-      return "url()";
-    }
-  );
-}
-
 function isCssIdentChar(ch) {
   return /[A-Za-z0-9_-]/.test(ch);
+}
+
+function skipCssComments(css, index) {
+  let i = index;
+  while (css[i] === "/" && css[i + 1] === "*") {
+    const end = css.indexOf("*/", i + 2);
+    // The browser also treats an unclosed comment as open until the end.
+    if (end === -1) return css.length;
+    i = end + 2;
+  }
+  return i;
 }
 
 function skipCssTrivia(css, index) {
   let i = index;
   while (i < css.length) {
-    const ch = css[i];
-    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r") {
+    if (/\s/.test(css[i])) {
       i += 1;
       continue;
     }
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2);
-      if (end === -1) return css.length;
-      i = end + 2;
-      continue;
-    }
-    break;
+    const afterComments = skipCssComments(css, i);
+    if (afterComments === i) break;
+    i = afterComments;
   }
   return i;
 }
@@ -289,6 +287,8 @@ function skipCssString(css, index) {
   const quote = css[index];
   let i = index + 1;
   while (i < css.length) {
+    // The browser ends a string at an unescaped newline.
+    if (css[i] === "\n") return i;
     if (css[i] === "\\") {
       i += 2;
       continue;
@@ -299,14 +299,44 @@ function skipCssString(css, index) {
   return css.length;
 }
 
+// Returns a space when removal of css[start, end) would join its neighbors into
+// a new token, such as "u" and "rl(" or "/" and "*".
+function cssCommentGap(css, start, end) {
+  const before = css.charAt(start - 1);
+  const after = css.charAt(end);
+  const joinsComment = before === "/" && after === "*";
+  const joinsName =
+    /[\w@#\\\u0080-\uffff-]/.test(before) && /[\w(\\\u0080-\uffff-]/.test(after);
+  return joinsComment || joinsName ? " " : "";
+}
+
+function stripCssComments(css) {
+  let out = "";
+  let i = 0;
+  while (i < css.length) {
+    const afterComments = skipCssComments(css, i);
+    if (afterComments > i) {
+      out += cssCommentGap(css, i, afterComments);
+      i = afterComments;
+      continue;
+    }
+    let stop = i + 1;
+    if (css[i] === "\\") stop = i + 2;
+    else if (css[i] === '"' || css[i] === "'") stop = skipCssString(css, i);
+    out += css.slice(i, stop);
+    i = stop;
+  }
+  return out;
+}
+
 function findBalancedCssClose(css, openIndex) {
   let depth = 0;
   let i = openIndex;
   while (i < css.length) {
     const ch = css[i];
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2);
-      i = end === -1 ? css.length : end + 2;
+    const afterComments = skipCssComments(css, i);
+    if (afterComments > i) {
+      i = afterComments;
       continue;
     }
     if (ch === '"' || ch === "'") {
@@ -323,6 +353,29 @@ function findBalancedCssClose(css, openIndex) {
   return -1;
 }
 
+// Each matcher returns the end of the construct and its safe replacement. An
+// unclosed construct runs to the end of the CSS, as it does in the browser.
+function matchCssUrl(css, index, allowKatexFonts) {
+  if (css.slice(index, index + 3).toLowerCase() !== "url") return null;
+  const openIndex = skipCssTrivia(css, index + 3);
+  if (css[openIndex] !== "(") return null;
+  const first = css[skipCssTrivia(css, openIndex + 1)];
+  // Without a quote, the browser ends url() at the first ")".
+  const closeIndex =
+    first === '"' || first === "'"
+      ? findBalancedCssClose(css, openIndex)
+      : css.indexOf(")", openIndex);
+  if (closeIndex === -1) return { end: css.length, replacement: "url()" };
+
+  const body = css.slice(openIndex + 1, closeIndex).trim();
+  const target = body.match(/^(["'])(.*)\1$/)?.[2] ?? body;
+  const keep = allowKatexFonts && isKatexFontUrl(target);
+  return {
+    end: closeIndex + 1,
+    replacement: keep ? `url(${body})` : "url()",
+  };
+}
+
 function matchCssImageFunction(css, index) {
   if (index > 0 && isCssIdentChar(css[index - 1])) return null;
   const names = ["-webkit-image-set", "image-set", "image"];
@@ -334,52 +387,83 @@ function matchCssImageFunction(css, index) {
     if (afterName < css.length && isCssIdentChar(css[afterName])) continue;
     const openIndex = skipCssTrivia(css, afterName);
     if (css[openIndex] !== "(") continue;
-    return { name, openIndex };
+    // Chromium fetches a quoted string inside image-set(). Nested functions such
+    // as linear-gradient() require a depth count to find the close.
+    const closeIndex = findBalancedCssClose(css, openIndex);
+    return {
+      end: closeIndex === -1 ? css.length : closeIndex + 1,
+      replacement: `${name}()`,
+    };
   }
   return null;
 }
 
-function neutralizeCssImageFunctions(css) {
-  // Chromium fetches a quoted string inside image-set(). Nested functions such as
-  // linear-gradient() defeat a one-level parenthesis regex, so this walks depth.
+function matchCssImport(css, index) {
+  if (css[index] !== "@") return null;
+  const nameIndex = skipCssTrivia(css, index + 1);
+  if (css.slice(nameIndex, nameIndex + 6).toLowerCase() !== "import") return null;
+  let i = nameIndex + 6;
+  if (i < css.length && isCssIdentChar(css[i])) return null;
+
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === ";") {
+      i += 1;
+      break;
+    }
+    if (ch === "{" || ch === "}") break;
+    if (ch === '"' || ch === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    i = matchCssUrl(css, i, false)?.end ?? i + 1;
+  }
+  // The space keeps the text on both sides from joining into a new token.
+  return { end: i, replacement: " " };
+}
+
+// One pass handles every construct. A separate pass for each one can rewrite
+// text that an earlier pass read as a string, and expose a live URL.
+function neutralizeCssRequests(css, allowKatexFonts) {
   let out = "";
   let i = 0;
   while (i < css.length) {
-    const ch = css[i];
-    if (ch === "/" && css[i + 1] === "*") {
-      const end = css.indexOf("*/", i + 2);
-      const stop = end === -1 ? css.length : end + 2;
-      out += css.slice(i, stop);
-      i = stop;
+    // A removed line continuation can create a comment after the first strip.
+    const afterComments = skipCssComments(css, i);
+    if (afterComments > i) {
+      out += cssCommentGap(css, i, afterComments);
+      i = afterComments;
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if (css[i] === '"' || css[i] === "'") {
       const stop = skipCssString(css, i);
       out += css.slice(i, stop);
       i = stop;
       continue;
     }
-    const match = matchCssImageFunction(css, i);
+    const match =
+      matchCssImport(css, i) ||
+      matchCssUrl(css, i, allowKatexFonts) ||
+      matchCssImageFunction(css, i);
     if (match) {
-      const closeIndex = findBalancedCssClose(css, match.openIndex);
-      out += `${match.name}()`;
-      i = closeIndex === -1 ? css.length : closeIndex + 1;
+      out += match.replacement;
+      i = match.end;
       continue;
     }
-    out += ch;
+    out += css[i];
     i += 1;
   }
   return out;
 }
 
 function sanitizeCssText(css, { allowKatexFonts = false } = {}) {
-  // Decode escapes first so `@\69mport` and `u\72l(` cannot bypass the filter.
-  // Escape `<` last so a decoded `</style>` still cannot close the style block.
-  const decoded = decodeCssEscapes(css).replace(/@import\b[^;]*;?/gi, "");
-  return neutralizeCssUrls(neutralizeCssImageFunctions(decoded), allowKatexFonts).replace(
-    /</g,
-    "\\3c "
-  );
+  // The browser reads every CSS line break as "\n".
+  const source = String(css ?? "").replace(/\r\n?|\f/g, "\n");
+  // Strip comments before the decode step. A comment ends at the first "*/", even
+  // after a backslash, and the decode step would change that closer.
+  const decoded = decodeCssEscapes(stripCssComments(source));
+  // Escape "<" last so that "</style>" cannot close the style block.
+  return neutralizeCssRequests(decoded, allowKatexFonts).replace(/</g, "\\3c ");
 }
 
 const ALLOWED_EXPORT_TAGS = new Set([
