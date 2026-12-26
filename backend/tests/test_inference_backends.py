@@ -3,6 +3,7 @@
 import sys
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -46,7 +47,7 @@ class FakeResponse:
 def test_lmstudio_uses_native_models_endpoint(monkeypatch):
     requests_seen = []
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, allow_redirects):
         requests_seen.append((url, timeout))
         return FakeResponse(
             {
@@ -86,7 +87,7 @@ def test_lmstudio_uses_native_models_endpoint(monkeypatch):
 def test_lmstudio_falls_back_to_openai_models_endpoint(monkeypatch):
     requests_seen = []
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, allow_redirects):
         requests_seen.append(url)
         if url.endswith("/api/v1/models"):
             return FakeResponse(status_code=404)
@@ -106,7 +107,7 @@ def test_lmstudio_falls_back_to_openai_models_endpoint(monkeypatch):
 def test_lmstudio_allows_jit_model_without_loaded_instance(monkeypatch):
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse(
+        lambda url, timeout, allow_redirects: FakeResponse(
             {
                 "models": [
                     {
@@ -129,7 +130,7 @@ def test_lmstudio_allows_jit_model_without_loaded_instance(monkeypatch):
 def test_lmstudio_reports_authentication_required(monkeypatch):
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse(status_code=401),
+        lambda url, timeout, allow_redirects: FakeResponse(status_code=401),
     )
 
     backend = LMStudioBackend()
@@ -142,12 +143,12 @@ def test_lmstudio_reports_authentication_required(monkeypatch):
 def test_lmstudio_sends_openai_chat_completion(monkeypatch):
     requests_seen = []
 
-    def fake_get(url, timeout):
+    def fake_get(url, timeout, allow_redirects):
         if url.endswith("/api/v1/models"):
             return FakeResponse(status_code=404)
         return FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]})
 
-    def fake_post(url, json, stream, timeout):
+    def fake_post(url, json, stream, timeout, allow_redirects):
         requests_seen.append((url, json, timeout))
         return FakeResponse(
             lines=[
@@ -177,7 +178,7 @@ def test_lmstudio_sends_openai_chat_completion(monkeypatch):
 def test_lmstudio_sends_api_token_to_probe_and_completion(monkeypatch):
     requests_seen = []
 
-    def fake_get(url, timeout, headers):
+    def fake_get(url, timeout, headers, allow_redirects):
         requests_seen.append(("get", url, headers))
         return FakeResponse(
             {
@@ -190,7 +191,7 @@ def test_lmstudio_sends_api_token_to_probe_and_completion(monkeypatch):
             }
         )
 
-    def fake_post(url, json, stream, timeout, headers):
+    def fake_post(url, json, stream, timeout, headers, allow_redirects):
         requests_seen.append(("post", url, headers))
         return FakeResponse(lines=['data: {"choices":[{"delta":{"content":"Done"}}]}'])
 
@@ -207,7 +208,7 @@ def test_lmstudio_sends_api_token_to_probe_and_completion(monkeypatch):
 def test_lmstudio_uses_manual_preferred_model_name(monkeypatch):
     requests_seen = []
 
-    def fake_post(url, json, stream, timeout):
+    def fake_post(url, json, stream, timeout, allow_redirects):
         requests_seen.append(json)
         return FakeResponse(lines=['data: {"choices":[{"delta":{"content":"Done"}}]}'])
 
@@ -224,11 +225,11 @@ def test_lmstudio_uses_manual_preferred_model_name(monkeypatch):
 def test_lmstudio_rejects_reasoning_only_output(monkeypatch):
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
+        lambda url, timeout, allow_redirects: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
     )
     monkeypatch.setattr(
         "inference.requests.post",
-        lambda url, json, stream, timeout: FakeResponse(
+        lambda url, json, stream, timeout, allow_redirects: FakeResponse(
             lines=[
                 'data: {"choices":[{"delta":{"reasoning":"still thinking"}}]}',
                 "data: [DONE]",
@@ -243,7 +244,7 @@ def test_lmstudio_rejects_reasoning_only_output(monkeypatch):
 def test_ollama_disables_thinking_and_returns_streamed_text(monkeypatch):
     requests_seen = []
 
-    def fake_post(url, json, stream, timeout):
+    def fake_post(url, json, stream, timeout, allow_redirects):
         requests_seen.append((url, json, stream, timeout))
         return FakeResponse(
             lines=[
@@ -278,7 +279,7 @@ def test_ollama_stream_stops_after_cancellation(monkeypatch):
     response.iter_lines = iter_lines
     monkeypatch.setattr(
         "inference.requests.post",
-        lambda url, json, stream, timeout: response,
+        lambda url, json, stream, timeout, allow_redirects: response,
     )
     errors = []
 
@@ -304,7 +305,7 @@ def test_ollama_stream_stops_after_cancellation(monkeypatch):
 def test_lmstudio_requires_an_available_model(monkeypatch):
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse({"data": []}),
+        lambda url, timeout, allow_redirects: FakeResponse({"data": []}),
     )
 
     with pytest.raises(InferenceUnavailable, match="no available LLM"):
@@ -314,13 +315,176 @@ def test_lmstudio_requires_an_available_model(monkeypatch):
 def test_lmstudio_reports_a_reachable_server_without_a_loaded_model(monkeypatch):
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse({"data": []}),
+        lambda url, timeout, allow_redirects: FakeResponse({"data": []}),
     )
 
     backend = LMStudioBackend()
 
     assert not backend.available()
     assert backend.server_reachable()
+
+
+REDIRECT_STATUSES = (301, 302, 307, 308)
+REDIRECT_LOCATION = "http://redirect-target.invalid/private-path"
+# One line that both the Ollama and the LM Studio stream parsers accept.
+VALID_STREAM_LINE = (
+    '{"response":"leaked","done":true,"choices":[{"delta":{"content":"leaked"}}]}'
+)
+COMPLETION_BACKENDS = [
+    pytest.param(inference.OllamaBackend, id="ollama"),
+    pytest.param(LMStudioBackend, id="lmstudio"),
+]
+
+
+def _redirect_response(status_code, payload=None, lines=None):
+    """Return a redirect whose body passes for a normal reply.
+
+    The valid body makes a test fail when the client ignores the 3xx status.
+    """
+    response = FakeResponse(payload, lines=lines, status_code=status_code)
+    response.headers = {"Location": REDIRECT_LOCATION}
+    return response
+
+
+@pytest.mark.parametrize("status_code", REDIRECT_STATUSES)
+def test_ollama_model_probe_refuses_redirects(monkeypatch, status_code):
+    requests_seen = []
+
+    def fake_get(url, **kwargs):
+        requests_seen.append((url, kwargs.get("allow_redirects")))
+        return _redirect_response(status_code, {"models": [{"name": "qwen3.5"}]})
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+
+    backend = inference.OllamaBackend("http://localhost:11434")
+
+    assert backend._tags() == []
+    assert requests_seen == [("http://localhost:11434/api/tags", False)]
+    assert not backend.available()
+
+
+@pytest.mark.parametrize("status_code", REDIRECT_STATUSES)
+def test_lmstudio_native_model_probe_refuses_redirects(monkeypatch, status_code):
+    requests_seen = []
+
+    def fake_get(url, **kwargs):
+        requests_seen.append((url, kwargs.get("allow_redirects")))
+        return _redirect_response(
+            status_code,
+            {"models": [{"type": "llm", "key": "qwen/qwen3-4b"}]},
+        )
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+
+    backend = LMStudioBackend("http://localhost:1234")
+
+    assert backend._models() == []
+    # A redirect must not start the /v1/models fallback.
+    assert requests_seen == [("http://localhost:1234/api/v1/models", False)]
+    assert not backend.server_reachable()
+    assert not backend.authentication_required()
+
+
+@pytest.mark.parametrize("status_code", REDIRECT_STATUSES)
+def test_lmstudio_openai_model_probe_refuses_redirects(monkeypatch, status_code):
+    requests_seen = []
+
+    def fake_get(url, **kwargs):
+        requests_seen.append((url, kwargs.get("allow_redirects")))
+        if url.endswith("/api/v1/models"):
+            return FakeResponse(status_code=404)
+        return _redirect_response(status_code, {"data": [{"id": "qwen/qwen3-4b"}]})
+
+    monkeypatch.setattr("inference.requests.get", fake_get)
+
+    backend = LMStudioBackend("http://localhost:1234")
+
+    assert backend._models() == []
+    assert requests_seen == [
+        ("http://localhost:1234/api/v1/models", False),
+        ("http://localhost:1234/v1/models", False),
+    ]
+    assert not backend.server_reachable()
+    assert not backend.authentication_required()
+
+
+@pytest.mark.parametrize("status_code", REDIRECT_STATUSES)
+@pytest.mark.parametrize("backend_class", COMPLETION_BACKENDS)
+def test_completion_refuses_redirects(monkeypatch, backend_class, status_code):
+    response = _redirect_response(status_code, lines=[VALID_STREAM_LINE])
+    redirect_flags = []
+
+    def fake_post(_url, **kwargs):
+        redirect_flags.append(kwargs.get("allow_redirects"))
+        return response
+
+    monkeypatch.setattr("inference.requests.post", fake_post)
+
+    with pytest.raises(InferenceUnavailable, match=f"HTTP {status_code}") as exc_info:
+        backend_class(model="qwen3.5").complete("Rewrite.", "Text.")
+
+    assert not isinstance(exc_info.value, InferenceCancelled)
+    assert REDIRECT_LOCATION not in str(exc_info.value)
+    assert redirect_flags == [False]
+    assert response.closed
+
+
+@pytest.fixture
+def redirecting_server():
+    """Yield a loopback URL that redirects each POST and the redirect target hits."""
+    target_hits = []
+
+    class QuietHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            """Keep request lines out of the test output."""
+
+        def read_body(self):
+            return self.rfile.read(int(self.headers.get("Content-Length", 0)))
+
+    class TargetHandler(QuietHandler):
+        def do_POST(self):
+            target_hits.append(self.read_body())
+            body = f"{VALID_STREAM_LINE}\n".encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    target = ThreadingHTTPServer(("127.0.0.1", 0), TargetHandler)
+
+    class RedirectHandler(QuietHandler):
+        def do_POST(self):
+            self.read_body()
+            self.send_response(307)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/next")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    source = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    servers = (target, source)
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{source.server_port}", target_hits
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+
+@pytest.mark.parametrize("backend_class", COMPLETION_BACKENDS)
+def test_completion_never_sends_text_to_a_redirect_target(
+    redirecting_server, backend_class
+):
+    """A 307 keeps the POST body, so a followed redirect leaks document text."""
+    base_url, target_hits = redirecting_server
+
+    with pytest.raises(InferenceUnavailable, match="HTTP 307"):
+        backend_class(base_url=base_url, model="qwen3.5").complete(
+            "Rewrite.", "Private text."
+        )
+
+    assert target_hits == []
 
 
 def test_lmstudio_model_preference_round_trips(tmp_path, monkeypatch):
@@ -359,7 +523,7 @@ def test_saved_lmstudio_preference_selects_lmstudio_backend(tmp_path, monkeypatc
 
     monkeypatch.setattr(
         "inference.requests.get",
-        lambda url, timeout: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
+        lambda url, timeout, allow_redirects: FakeResponse({"data": [{"id": "qwen/qwen3-4b"}]}),
     )
 
     backend = inference.get_backend(force_refresh=True)

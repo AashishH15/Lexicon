@@ -9,7 +9,9 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1140,6 +1142,171 @@ def test_extension_token_gets_403_on_desktop_only_routes(
         "detail": "Token scope does not allow this endpoint",
     }
     assert response.headers.get("access-control-allow-origin") == CHROME_EXTENSION_ORIGIN
+
+
+class BlockingTransformBackend:
+    """Hold each transform until the test releases it or a caller cancels it."""
+
+    def __init__(self):
+        self.started = {}
+        self.release = threading.Event()
+
+    def complete(self, _prompt, text, *, cancel_event, **_opts):
+        self.started[text].set()
+        while not self.release.is_set() and not cancel_event.is_set():
+            cancel_event.wait(0.005)
+        if cancel_event.is_set():
+            raise main.InferenceCancelled("Transform cancelled.")
+        return f"Done: {text}"
+
+
+@pytest.fixture
+def transforms(client, monkeypatch):
+    """Yield a function that starts a held transform, and the release event."""
+    backend = BlockingTransformBackend()
+    monkeypatch.setattr(main, "get_backend", lambda: backend)
+
+    def start(headers, text, request_id=None):
+        started = backend.started[text] = threading.Event()
+        future = executor.submit(
+            client.post,
+            "/transform",
+            headers=headers,
+            json={"prompt": "Rewrite.", "text": text, "request_id": request_id},
+        )
+        assert started.wait(5), "The transform did not start."
+        return future
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        try:
+            yield start, backend.release
+        finally:
+            backend.release.set()
+
+
+@pytest.fixture
+def caller_headers(client, extension_headers):
+    """Return the bearer header for each kind of authenticated caller."""
+    paired = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": create_pairing_code(client)},
+    )
+    assert paired.status_code == 200, paired.text
+    return {
+        "desktop": desktop_headers(),
+        "chrome": extension_headers,
+        "firefox": {"Authorization": f"Bearer {paired.json()['token']}"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("desktop", "chrome"),
+        ("desktop", "firefox"),
+        ("chrome", "desktop"),
+        ("chrome", "firefox"),
+    ],
+)
+def test_transform_request_id_does_not_collide_across_callers(
+    transforms, caller_headers, first, second
+):
+    """A caller must not cancel or replace the job of a different caller."""
+    start, release = transforms
+    first_job = start(caller_headers[first], "first", "shared-id")
+    second_job = start(caller_headers[second], "second", "shared-id")
+    release.set()
+
+    first_response = first_job.result(timeout=5)
+    second_response = second_job.result(timeout=5)
+
+    assert first_response.status_code == 200, first_response.text
+    assert first_response.json() == {"text": "Done: first"}
+    assert second_response.status_code == 200, second_response.text
+    assert second_response.json() == {"text": "Done: second"}
+    assert main._transform_jobs == {}
+
+
+def test_transform_cancel_stops_only_the_desktop_job(
+    client, transforms, caller_headers
+):
+    """Desktop cancel must not stop an extension job that has the same ID."""
+    start, release = transforms
+    extension_job = start(caller_headers["chrome"], "extension", "shared-id")
+    desktop_job = start(caller_headers["desktop"], "desktop", "shared-id")
+
+    cancel = client.post(
+        "/transform/cancel",
+        headers=caller_headers["desktop"],
+        json={"request_id": "shared-id"},
+    )
+    assert cancel.status_code == 200
+    assert cancel.json() == {"cancelled": True, "request_id": "shared-id"}
+    desktop_response = desktop_job.result(timeout=5)
+    assert desktop_response.status_code == 499
+    assert desktop_response.json() == {"error": "cancelled"}
+
+    # Only the extension job remains, so desktop cancel finds no job.
+    repeat = client.post(
+        "/transform/cancel",
+        headers=caller_headers["desktop"],
+        json={"request_id": "shared-id"},
+    )
+    assert repeat.json() == {"cancelled": False, "request_id": "shared-id"}
+
+    release.set()
+    assert extension_job.result(timeout=5).status_code == 200
+    assert main._transform_jobs == {}
+
+
+def test_transform_cancel_from_extension_leaves_the_desktop_job_active(
+    client, transforms, caller_headers
+):
+    """The 403 for an extension cancel must have no effect on the desktop job."""
+    start, release = transforms
+    desktop_job = start(caller_headers["desktop"], "desktop", "shared-id")
+
+    denied = client.post(
+        "/transform/cancel",
+        headers=caller_headers["chrome"],
+        json={"request_id": "shared-id"},
+    )
+    assert denied.status_code == 403
+
+    release.set()
+    assert desktop_job.result(timeout=5).status_code == 200
+
+
+@pytest.mark.parametrize("caller", ["desktop", "chrome", "firefox"])
+def test_transform_same_caller_replaces_its_active_job(
+    transforms, caller_headers, caller
+):
+    """A caller that repeats its own request ID must replace its older job."""
+    start, release = transforms
+    older_job = start(caller_headers[caller], "older", "repeated-id")
+    newer_job = start(caller_headers[caller], "newer", "repeated-id")
+
+    assert older_job.result(timeout=5).status_code == 499
+    release.set()
+    newer_response = newer_job.result(timeout=5)
+    assert newer_response.status_code == 200
+    assert newer_response.json() == {"text": "Done: newer"}
+    assert main._transform_jobs == {}
+
+
+def test_transform_without_request_id_keeps_same_caller_jobs_separate(
+    transforms, caller_headers
+):
+    """The browser extension sends no request ID, so its jobs must not collide."""
+    start, release = transforms
+    first_job = start(caller_headers["chrome"], "first")
+    second_job = start(caller_headers["chrome"], "second")
+    release.set()
+
+    assert first_job.result(timeout=5).status_code == 200
+    assert second_job.result(timeout=5).status_code == 200
+    assert main._transform_jobs == {}
 
 
 def test_desktop_token_reaches_desktop_only_endpoint(client, monkeypatch):
