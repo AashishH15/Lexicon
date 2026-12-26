@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEEP_CHUNK_TEXT_END,
   DEEP_CHUNK_TEXT_START,
@@ -773,6 +773,70 @@ describe("executeDeepScan", () => {
       { current: 2, total: 2 },
     ]);
     expect(activity).toBe(2);
+  });
+});
+
+describe("executeDeepScan request IDs", () => {
+  const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const snapshot = { text: "One is here. Two is here. Three is here.", map: [] };
+  const chunks = [
+    { text: "One is here.", textStart: 0 },
+    { text: "Two is here.", textStart: 13 },
+    { text: "Three is here.", textStart: 26 },
+  ];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function collectRequestIds(reply) {
+    const ids = [];
+    await executeDeepScan({
+      snapshot,
+      chunks,
+      callModel: async ({ requestId }) => {
+        ids.push(requestId);
+        return reply;
+      },
+      isCancelled: () => false,
+      readCurrentText: () => snapshot.text,
+      onProgress: () => {},
+      noteActivity: async () => {},
+    });
+    return ids;
+  }
+
+  function expectUniqueUuids(ids, count) {
+    expect(ids).toHaveLength(count);
+    for (const id of ids) {
+      expect(id).toMatch(UUID_V4);
+    }
+    expect(new Set(ids).size).toBe(count);
+  }
+
+  it("sends a unique random UUID for each chunk", async () => {
+    // A fixed clock proves that the IDs do not depend on time.
+    vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+    const firstRun = await collectRequestIds("[]");
+    const secondRun = await collectRequestIds("[]");
+    expectUniqueUuids([...firstRun, ...secondRun], 6);
+  });
+
+  it("sends a new UUID when it retries a chunk", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(1700000000000);
+    expectUniqueUuids(await collectRequestIds("not json"), 6);
+  });
+
+  it("uses secure random bytes when randomUUID is unavailable", async () => {
+    const webCrypto = globalThis.crypto;
+    const getRandomValues = vi.fn((bytes) => webCrypto.getRandomValues(bytes));
+    vi.stubGlobal("crypto", { getRandomValues });
+    const mathRandom = vi.spyOn(Math, "random");
+
+    expectUniqueUuids(await collectRequestIds("[]"), 3);
+    expect(getRandomValues).toHaveBeenCalledTimes(3);
+    expect(mathRandom).not.toHaveBeenCalled();
   });
 });
 

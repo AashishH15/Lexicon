@@ -1275,6 +1275,21 @@ function mergeRejected(total, part) {
   }
 }
 
+// The backend cancels transforms by request ID, so the ID must be hard to guess.
+function newRequestId() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  // Browsers expose randomUUID only in secure contexts.
+  // getRandomValues has no such limit.
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 export async function executeDeepScan({
   snapshot,
   chunks,
@@ -1316,7 +1331,7 @@ export async function executeDeepScan({
       raw = await callModel({
         prompt: activePrompt,
         text: wrapDeepChunk(chunk.text),
-        requestId: `deep-${i}-${Date.now()}`,
+        requestId: newRequestId(),
       });
     } catch (exc) {
       if (exc && exc.name === "AbortError") {
@@ -1335,7 +1350,7 @@ export async function executeDeepScan({
         raw = await callModel({
           prompt: `${activePrompt} Return ONLY the JSON array.`,
           text: wrapDeepChunk(chunk.text),
-          requestId: `deep-${i}-retry-${Date.now()}`,
+          requestId: newRequestId(),
         });
         outcome = extractDeepJson(raw);
       } catch (exc) {
