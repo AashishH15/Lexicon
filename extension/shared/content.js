@@ -12,6 +12,9 @@
   const REPROOFREAD_MS = 700;
   const FIELD_SCAN_MS = 120;
   const MAX_CONCURRENT_CHECKS = 3;
+  // Longest text for one request. Keep it equal to MAX_TEXT_CHARS in
+  // background.js. This classic script cannot import that module.
+  const MAX_TEXT_CHARS = 50_000;
   const fieldStates = new Map();
   const observedFields = new Set();
   const checkQueue = [];
@@ -477,6 +480,10 @@
     if (!text.trim()) {
       return;
     }
+    if (text.length > MAX_TEXT_CHARS) {
+      showDeepError(state, "text-too-long");
+      return;
+    }
     const token = (state.deepToken || 0) + 1;
     state.deepToken = token;
     state.deepRunning = true;
@@ -576,6 +583,9 @@
     }
     if (code === "deep-proofread-unusable") {
       return "The model returned no usable clarity edits. Try again.";
+    }
+    if (code === "text-too-long") {
+      return "This field is too long for a deep proofread. Shorten it, then try again.";
     }
     return "Deep proofread failed. Try again.";
   }
@@ -751,6 +761,9 @@
       selectionRange(null, current.text);
     if (!selection.text.trim()) {
       return { ok: false, error: "The field is empty." };
+    }
+    if (selection.text.length > MAX_TEXT_CHARS) {
+      return { ok: false, error: "Please select a shorter passage." };
     }
     const response = await browser.runtime.sendMessage({
       type: "lexicon:transform-text",
@@ -1105,6 +1118,10 @@
       hideStateVisuals(state);
       return;
     }
+    if (text.length > MAX_TEXT_CHARS) {
+      showError(state, "text-too-long");
+      return;
+    }
 
     let response;
     try {
@@ -1256,6 +1273,7 @@
   }
 
   function registerVisibleField(field) {
+    if (!observedFields.has(field)) return null;
     if (!isProofreadingEnabled() || !fieldIsInViewport(field)) return null;
     const state = getOrCreateState(field);
     state.visible = true;
@@ -1266,6 +1284,11 @@
       state.checking = false;
       state.offline = false;
       hideStateVisuals(state);
+      return state;
+    }
+    if (state.text.length > MAX_TEXT_CHARS) {
+      // An empty match list draws as "all clear", which is wrong here.
+      showError(state, "text-too-long");
       return state;
     }
     const needsCheck =
@@ -1281,8 +1304,16 @@
     return state;
   }
 
+  // The active field does not use a place, so the user can always check it.
+  function observedFieldCount() {
+    return observedFields.size - (observedFields.has(activeField) ? 1 : 0);
+  }
+
   function observeCandidate(field) {
     if (observedFields.has(field)) return;
+    if (field !== activeField && observedFieldCount() >= editable.MAX_FIELDS) {
+      return;
+    }
     observedFields.add(field);
     if (intersectionObserver) {
       intersectionObserver.observe(field);
@@ -1326,11 +1357,19 @@
       ? editable.detectEditableFields(document, { visibleOnly: false })
       : [editable.detectEditableField(document)].filter(Boolean);
     const candidates = new Set(detected.filter(fieldIsAttached));
+    // The detector stops at the limit, so it can miss the active field.
+    if (
+      fieldIsAttached(activeField) &&
+      editable.editableFromNode(activeField) === activeField
+    ) {
+      candidates.add(activeField);
+    }
     notifyFrameFields(candidates.size > 0);
-    for (const field of candidates) observeCandidate(field);
+    // Release old fields first to free their places.
     for (const field of [...observedFields]) {
       if (!candidates.has(field)) unobserveCandidate(field);
     }
+    for (const field of candidates) observeCandidate(field);
     if (forceVisible) {
       for (const field of candidates) {
         if (fieldIsInViewport(field)) registerVisibleField(field);
@@ -1354,11 +1393,15 @@
 
   function setActiveField(field, notify = true) {
     if (!field || !fieldIsAttached(field)) return null;
+    const previousField = activeField;
+    activeField = field;
     observeCandidate(field);
+    if (observedFieldCount() > editable.MAX_FIELDS) {
+      unobserveCandidate(previousField);
+    }
     const state =
       (fieldIsInViewport(field) && registerVisibleField(field)) ||
       getOrCreateState(field);
-    activeField = field;
     if (notify) notifyActiveField();
     return state;
   }

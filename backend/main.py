@@ -21,11 +21,15 @@ if os.name == "nt":
     subprocess.Popen = _NoWindowPopen
 
 from contextlib import asynccontextmanager
+from typing import Annotated
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from starlette.requests import ClientDisconnect
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 import auth
 import gpu_manager
@@ -41,6 +45,8 @@ from dictionary import (
 )
 from inference import (
     LM_STUDIO_SERVER,
+    MAX_PROMPT_CHARS,
+    MAX_TEXT_CHARS,
     BundledBackend,
     InferenceCancelled,
     InferenceUnavailable,
@@ -253,6 +259,143 @@ async def authenticate_request(request: Request, call_next):
     )
 
 
+# Request body limits in bytes. JSON can need more bytes than the text has
+# characters, so each limit stays above the largest body that a client sends.
+DEFAULT_BODY_LIMIT = 64 * 1024
+BODY_LIMITS = {
+    "/auth/handshake": 1024,
+    "/auth/pair": 1024,
+    "/grammar/check": 4 * 1024 * 1024,
+    "/transform": 2 * 1024 * 1024,
+    "/dictionary/add": 16 * 1024,
+    "/dictionary/remove": 16 * 1024,
+}
+# These routes accept callers without a token. The middleware reads their body
+# before the app runs, because /auth/handshake does not read its body.
+UNAUTHENTICATED_BODY_ROUTES = frozenset({"/auth/handshake", "/auth/pair"})
+
+
+def _declared_body_length(scope: Scope) -> int | None:
+    """Return the Content-Length value, or None when the header is absent.
+
+    Raise ValueError when a value is not a plain number or when values conflict.
+    """
+    values = {
+        value.strip()
+        for name, value in scope["headers"]
+        if name.lower() == b"content-length"
+    }
+    if not values:
+        return None
+    # int() accepts a sign and underscores, so check for plain digits first.
+    if len(values) > 1 or not all(value.isdigit() for value in values):
+        raise ValueError("Content-Length is not valid.")
+    return int(values.pop())
+
+
+class RequestBodyLimitMiddleware:
+    """Reject a request body that is larger than the limit for its route.
+
+    This class uses the ASGI interface directly. A chunked request has no
+    Content-Length, so the class also counts the bytes that receive() returns.
+    """
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope["path"].rstrip("/")
+        limit = BODY_LIMITS.get(path, DEFAULT_BODY_LIMIT)
+        too_large = JSONResponse(
+            status_code=413,
+            content={
+                "error": "request_too_large",
+                "detail": "Request body is too large.",
+            },
+        )
+        try:
+            declared = _declared_body_length(scope)
+        except ValueError:
+            invalid_length = JSONResponse(
+                status_code=400,
+                content={
+                    "error": "invalid_content_length",
+                    "detail": "Content-Length header is invalid.",
+                },
+            )
+            await invalid_length(scope, receive, send)
+            return
+        if declared is not None and declared > limit:
+            await too_large(scope, receive, send)
+            return
+
+        if path in UNAUTHENTICATED_BODY_ROUTES:
+            body = bytearray()
+            more_body = True
+            while more_body:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    return
+                body += message.get("body", b"")
+                if len(body) > limit:
+                    await too_large(scope, receive, send)
+                    return
+                more_body = message.get("more_body", False)
+            replayed = False
+
+            async def replay_body() -> Message:
+                nonlocal replayed
+                if replayed:
+                    return await receive()
+                replayed = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            await self.app(scope, replay_body, send)
+            return
+
+        received = 0
+        overflowed = False
+        response_started = False
+
+        async def counted_receive() -> Message:
+            nonlocal received, overflowed
+            if overflowed:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    overflowed = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            nonlocal response_started
+            # FastAPI turns the disconnect into a 400 response. Drop it so that
+            # the client gets the 413 response.
+            if overflowed and not response_started:
+                return
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.app(scope, counted_receive, guarded_send)
+        except ClientDisconnect:
+            if not overflowed:
+                raise
+        if overflowed and not response_started:
+            await too_large(scope, receive, send)
+
+
+# Register the body limit after authentication and before CORS. The limit then
+# runs before the token check, and its responses carry CORS headers.
+app.add_middleware(RequestBodyLimitMiddleware)
+
 # Register CORS after authentication so FastAPI executes it outermost.
 # This ensures 401 responses carry Access-Control-Allow-Origin for trusted origins.
 app.add_middleware(
@@ -262,6 +405,26 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_failed(_request: Request, _exc: RequestValidationError):
+    """Return a fixed body for an invalid request.
+
+    The default FastAPI body includes the rejected input, so it can return
+    document text or an API key.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={
+            "error": "invalid_request",
+            "detail": "Request validation failed.",
+        },
+    )
+
+
+# Names, tags, and identifiers.
+ShortText = Annotated[str, Field(max_length=256)]
 
 
 @app.post("/auth/handshake")
@@ -330,7 +493,8 @@ def _consume_pairing_code_unlocked(code: object) -> bool:
 
 
 class ExtensionPairRequest(BaseModel):
-    code: str
+    # The limit allows the separators that normalize_pairing_code removes.
+    code: str = Field(max_length=64)
 
 
 @app.post("/extension/pairing-code")
@@ -410,31 +574,34 @@ def auth_pair(request: Request, body: ExtensionPairRequest):
 
 
 class GrammarRequest(BaseModel):
-    text: str
-    language: str = "en-US"
-    ignore: list[str] = []
+    # A full desktop proofread sends the complete document in one request.
+    text: str = Field(max_length=500_000)
+    language: ShortText = "en-US"
+    # The words have no length limit. Clients send the complete dictionary, so
+    # one long saved word would make every check fail.
+    ignore: list[str] = Field(default=[], max_length=20_000)
 
 
 class DictionaryWordRequest(BaseModel):
-    word: str
+    word: str = Field(max_length=1024)
 
 
 class ModelDownloadRequest(BaseModel):
-    model_key: str = "2b"
+    model_key: ShortText = "2b"
 
 
 class TransformRequest(BaseModel):
-    prompt: str
-    text: str
-    model_key: str | None = None
-    backend: str | None = None  # Backend name, or None for automatic selection.
-    request_id: str | None = None
+    prompt: str = Field(max_length=MAX_PROMPT_CHARS)
+    text: str = Field(max_length=MAX_TEXT_CHARS)
+    model_key: ShortText | None = None
+    backend: ShortText | None = None  # Backend name, or None for automatic selection.
+    request_id: ShortText | None = None
     temperature: float | None = None
     max_tokens: int | None = None
 
 
 class TransformCancelRequest(BaseModel):
-    request_id: str
+    request_id: ShortText
 
 
 class _TransformJob:
@@ -565,7 +732,7 @@ def ai_restart():
 
 
 class ModelLoadRequest(BaseModel):
-    model_key: str | None = None
+    model_key: ShortText | None = None
 
 
 @app.post("/ai/load")
@@ -708,7 +875,7 @@ def ai_hardware_get():
 
 
 class GpuPackageActionRequest(BaseModel):
-    package: str  # e.g. "cuda" or "vulkan"
+    package: ShortText  # e.g. "cuda" or "vulkan"
 
 
 @app.get("/ai/gpu/packages")
@@ -804,7 +971,7 @@ def ai_gpu_packages_activate(request: GpuPackageActionRequest):
 
 
 class HardwareSettingsRequest(BaseModel):
-    device: str  # "gpu" or "cpu"
+    device: ShortText  # "gpu" or "cpu"
     limit_vram_offload: bool | None = None
 
 
@@ -843,15 +1010,17 @@ def ai_preference_get():
 
 
 class AiPreferenceRequest(BaseModel):
-    backend: str  # Backend name: auto, ollama, lmstudio, or bundled.
-    model_key: str = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
-    ollama_model: str = ""  # Selected Ollama model name.
-    lmstudio_model: str = ""  # Selected LM Studio model name.
-    lmstudio_url: str | None = None  # LM Studio server URL; omit to keep the saved URL.
-    lmstudio_api_key: str | None = None  # Optional LM Studio API token.
-    device: str | None = None  # "gpu" or "cpu"
+    backend: ShortText  # Backend name: auto, ollama, lmstudio, or bundled.
+    model_key: ShortText = "2b"  # Bundled model tier: 2b, 0.8b, or quality.
+    ollama_model: ShortText = ""  # Selected Ollama model name.
+    lmstudio_model: ShortText = ""  # Selected LM Studio model name.
+    # LM Studio server URL; omit to keep the saved URL.
+    lmstudio_url: str | None = Field(default=None, max_length=2048)
+    # Optional LM Studio API token.
+    lmstudio_api_key: str | None = Field(default=None, max_length=4096)
+    device: ShortText | None = None  # "gpu" or "cpu"
     limit_vram_offload: bool | None = None
-    proofreading_language: str | None = None  # BCP 47 tag shared with the extension.
+    proofreading_language: ShortText | None = None  # BCP 47 tag shared with the extension.
 
 
 @app.post("/ai/preference")
@@ -953,7 +1122,7 @@ def ai_status_lite():
 
 
 class ProofreadingLanguageRequest(BaseModel):
-    language: str = "en-US"  # BCP 47 tag shared by the desktop app and the extension.
+    language: ShortText = "en-US"  # BCP 47 tag shared by the desktop app and the extension.
 
 
 @app.post("/proofreading/language")

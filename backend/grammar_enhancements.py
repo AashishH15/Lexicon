@@ -1,4 +1,10 @@
 import re
+from bisect import bisect_right
+
+# Limits for one enhance_matches() call. The text limit is equal to the
+# /grammar/check limit.
+MAX_ENHANCED_CHARS = 500_000
+MAX_ADDED_MATCHES = 5_000
 
 _RULE_ID = "LEXICON_CONTEXT"
 _RULE_DESCRIPTION = "Lexicon context rule"
@@ -410,10 +416,15 @@ def _make_match(
     rule_id: str = _RULE_ID,
     rule_description: str = _RULE_DESCRIPTION,
 ) -> dict:
+    """Return a candidate match with its offset and length in code points.
+
+    enhance_matches() converts the accepted candidates to UTF-16 units in one
+    pass. A conversion here would encode the text before each match again.
+    """
     original = text[start:end]
     return {
-        "offset": _utf16_units(text[:start]),
-        "length": _utf16_units(original),
+        "offset": start,
+        "length": end - start,
         "message": message,
         "replacements": [_preserve_case(original, replacement)],
         "rule": {
@@ -441,15 +452,29 @@ def _make_punctuation_match(
     )
 
 
-def _overlaps(left: dict, right: dict) -> bool:
-    left_end = left["offset"] + left["length"]
-    right_end = right["offset"] + right["length"]
-    return left["offset"] < right_end and right["offset"] < left_end
+class _CandidateList:
+    """Collect candidates and reject each one that overlaps an earlier one.
+
+    One flag for each character shows the text that a candidate covers. An
+    overlap check then reads only the span of the new candidate.
+    """
+
+    def __init__(self, text: str):
+        self.items: list[dict] = []
+        self._covered = bytearray(len(text))
+
+    def add(self, candidate: dict) -> None:
+        start = candidate["offset"]
+        end = start + candidate["length"]
+        if self._covered.find(1, start, end) != -1:
+            return
+        self._covered[start:end] = b"\x01" * (end - start)
+        self.items.append(candidate)
 
 
 def _add_group_matches(
     text: str,
-    candidates: list[dict],
+    candidates: _CandidateList,
     pattern: re.Pattern,
     replacement: str,
     message: str,
@@ -458,12 +483,11 @@ def _add_group_matches(
     for found in pattern.finditer(text):
         start, end = found.span(group)
         candidate = _make_match(text, start, end, replacement, message)
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
 
 def _context_matches(text: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     _add_group_matches(
         text,
@@ -609,11 +633,11 @@ def _context_matches(text: str) -> list[dict]:
         'Use "have" after a modal verb.',
     )
 
-    return candidates
+    return candidates.items
 
 
 def _confusion_matches(text: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     _add_group_matches(
         text,
@@ -822,11 +846,11 @@ def _confusion_matches(text: str) -> list[dict]:
         'Use "complement" when something completes or goes well with something else.',
     )
 
-    return candidates
+    return candidates.items
 
 
 def _punctuation_matches(text: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     for found in re.finditer(r"[,.!?;:\)\]]", text):
         punct_index = found.start()
@@ -835,7 +859,7 @@ def _punctuation_matches(text: str) -> list[dict]:
             start -= 1
         if start == punct_index:
             continue
-        candidates.append(
+        candidates.add(
             _make_punctuation_match(
                 text,
                 start,
@@ -855,8 +879,7 @@ def _punctuation_matches(text: str) -> list[dict]:
             original[0],
             "Remove the space after this opening bracket.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     for found in re.finditer(r"(?P<word>!{2,}|\?{2,})", text):
         original = found.group("word")
@@ -868,8 +891,7 @@ def _punctuation_matches(text: str) -> list[dict]:
             original[0],
             "Use one terminal punctuation mark instead of repeating it.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     introductory_pattern = re.compile(
         rf"(?:^|(?<=\n)[ \t]*|(?<=[.!?])[ \t]+)"
@@ -887,8 +909,7 @@ def _punctuation_matches(text: str) -> list[dict]:
             f"{original},",
             "Add a comma after this introductory transition.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     comma_splice_pattern = re.compile(
         rf"(?:^|(?<=\n)[ \t]*|(?<=[.!?])[ \t]+)"
@@ -908,14 +929,13 @@ def _punctuation_matches(text: str) -> list[dict]:
             ";",
             "Join independent clauses with a semicolon or a conjunction.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
-    return candidates
+    return candidates.items
 
 
 def _article_matches(text: str, language: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
     normalized_language = language.lower()
     silent_h_prefixes = _A_AN_SILENT_H_PREFIXES
     if normalized_language in {"en-us", "en-ca"}:
@@ -958,13 +978,12 @@ def _article_matches(text: str, language: str) -> list[dict]:
             expected,
             f'Use "{expected}" before a word with this initial sound.',
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
-    return candidates
+        candidates.add(candidate)
+    return candidates.items
 
 
 def _double_negative_matches(text: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
     for target, replacement in _DOUBLE_NEGATIVE_TARGETS:
         target_pattern = re.escape(target)
         if target == "no":
@@ -991,13 +1010,12 @@ def _double_negative_matches(text: str) -> list[dict]:
                 replacement,
                 "Avoid using two negative words in the same clause.",
             )
-            if not any(_overlaps(candidate, existing) for existing in candidates):
-                candidates.append(candidate)
-    return candidates
+            candidates.add(candidate)
+    return candidates.items
 
 
 def _to_too_two_matches(text: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     _add_group_matches(
         text,
@@ -1032,12 +1050,12 @@ def _to_too_two_matches(text: str) -> list[dict]:
         'Use "too" to mean excessively.',
     )
 
-    return candidates
+    return candidates.items
 
 
 def _add_agreement_matches(
     text: str,
-    candidates: list[dict],
+    candidates: _CandidateList,
     pattern: re.Pattern,
     replacements: dict[str, str],
     message: str,
@@ -1049,8 +1067,7 @@ def _add_agreement_matches(
             continue
         start, end = found.span("word")
         candidate = _make_match(text, start, end, replacement, message)
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
 
 def _pos_lite_subject_number(determiner: str, subject: str) -> str | None:
@@ -1104,7 +1121,7 @@ _BARE_PLURAL_PATTERN = re.compile(
 
 def _bare_plural_agreement_matches(text: str) -> list[dict]:
     """Find plural-verb errors for bare plural subjects at sentence start."""
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
     for sentence in re.finditer(r"[^.!?\r\n]+", text):
         sentence_text = sentence.group(0)
         leading = re.match(r"[^A-Za-z]*", sentence_text)
@@ -1132,14 +1149,13 @@ def _bare_plural_agreement_matches(text: str) -> list[dict]:
             replacement,
             "Use a plural verb with this plural subject.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
-    return candidates
+        candidates.add(candidate)
+    return candidates.items
 
 
 def _pos_lite_agreement_matches(text: str) -> list[dict]:
     """Find clear agreement errors across a bounded prepositional phrase."""
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
     for sentence in re.finditer(r"[^.!?\r\n]+", text):
         sentence_text = sentence.group(0)
         leading = re.match(r"[^A-Za-z]*", sentence_text)
@@ -1183,13 +1199,12 @@ def _pos_lite_agreement_matches(text: str) -> list[dict]:
                 else "Use the plural verb with this plural subject."
             ),
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
-    return candidates
+        candidates.add(candidate)
+    return candidates.items
 
 
 def _agreement_matches(text: str, language: str) -> list[dict]:
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     if language.lower() not in _COLLECTIVE_PLURAL_VARIANTS:
         for found in re.finditer(
@@ -1212,8 +1227,7 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
                 replacement,
                 "Use the singular verb with this singular subject.",
             )
-            if not any(_overlaps(candidate, existing) for existing in candidates):
-                candidates.append(candidate)
+            candidates.add(candidate)
     for found in re.finditer(
         r"\b(?:each|every|neither|either)\s+of\b[^.!?]{0,60}?"
         r"\b(?P<word>have|are|were)\b",
@@ -1232,8 +1246,7 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
             replacement,
             "Use the singular verb with this singular subject.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
     for found in re.finditer(
         r"\b(?:the|a|an)\s+"
         r"(?:list|group|series|set|collection|majority)\s+of\b[^.!?]{0,60}?"
@@ -1253,8 +1266,7 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
             replacement,
             "Use the singular verb with this singular subject.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     for found in re.finditer(
         r"\b(?P<subject>she|he|it)\b"
@@ -1274,8 +1286,7 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
             replacement,
             "Use the singular verb with this singular subject.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     for found in re.finditer(
         r"\b(?:i|you|he|she|it|we|they)\s+"
@@ -1295,8 +1306,7 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
             _PAST_FORMS[original],
             'Use the past tense with "yesterday" or another past-time phrase.',
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     _add_agreement_matches(
         text,
@@ -1330,10 +1340,11 @@ def _agreement_matches(text: str, language: str) -> list[dict]:
         _SINGULAR_VERB_REPLACEMENTS,
         "Use a singular verb with this singular subject.",
     )
-    candidates.extend(_pos_lite_agreement_matches(text))
-    candidates.extend(_bare_plural_agreement_matches(text))
-
-    return candidates
+    return [
+        *candidates.items,
+        *_pos_lite_agreement_matches(text),
+        *_bare_plural_agreement_matches(text),
+    ]
 
 
 _MASS_NOUNS = (
@@ -1397,7 +1408,7 @@ _STATIVE_PROGRESSIVE_PATTERN = re.compile(
 
 def _mass_noun_matches(text: str) -> list[dict]:
     """Flag invalid ESL mass-noun plurals and indefinite articles."""
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
 
     for found in _MASS_NOUN_ARTICLE_PATTERN.finditer(text):
         start, end = found.span("span")
@@ -1409,8 +1420,7 @@ def _mass_noun_matches(text: str) -> list[dict]:
             noun.lower(),
             f'"{noun.lower()}" is uncountable. Avoid using "a/an" before it.',
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
     for found in _MASS_NOUN_PLURAL_PATTERN.finditer(text):
         word = found.group("word")
@@ -1427,10 +1437,9 @@ def _mass_noun_matches(text: str) -> list[dict]:
             singular,
             f'"{singular}" is uncountable and does not take a plural form.',
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
+        candidates.add(candidate)
 
-    return candidates
+    return candidates.items
 
 
 def _stative_progressive_form(aux: str, verb_ing: str) -> str:
@@ -1445,7 +1454,7 @@ def _stative_progressive_form(aux: str, verb_ing: str) -> str:
 
 def _stative_progressive_matches(text: str) -> list[dict]:
     """Flag progressive forms of non-dynamic stative verbs."""
-    candidates: list[dict] = []
+    candidates = _CandidateList(text)
     for found in _STATIVE_PROGRESSIVE_PATTERN.finditer(text):
         aux = found.group("aux")
         verb = found.group("verb")
@@ -1458,9 +1467,8 @@ def _stative_progressive_matches(text: str) -> list[dict]:
             replacement,
             "Avoid the progressive form with this stative verb.",
         )
-        if not any(_overlaps(candidate, existing) for existing in candidates):
-            candidates.append(candidate)
-    return candidates
+        candidates.add(candidate)
+    return candidates.items
 
 
 def enhance_matches(
@@ -1470,33 +1478,56 @@ def enhance_matches(
 ) -> list[dict]:
     """Add high-confidence English matches and resolve conflicting matches.
 
-    All offsets use UTF-16 units. Convert to Python indexes only to slice.
+    The result offsets use UTF-16 units. Return the input matches unchanged
+    when the text is longer than MAX_ENHANCED_CHARS. Add MAX_ADDED_MATCHES
+    matches at most, and keep the first ones in the text.
     """
-    if not language.lower().startswith("en"):
+    if not language.lower().startswith("en") or len(text) > MAX_ENHANCED_CHARS:
         return matches
 
-    candidates = _context_matches(text)
-    candidates.extend(_confusion_matches(text))
-    candidates.extend(_punctuation_matches(text))
-    candidates.extend(_article_matches(text, language))
-    candidates.extend(_mass_noun_matches(text))
-    candidates.extend(_stative_progressive_matches(text))
-    candidates.extend(_double_negative_matches(text))
-    candidates.extend(_to_too_two_matches(text))
-    candidates.extend(_agreement_matches(text, language))
+    candidates = [
+        *_context_matches(text),
+        *_confusion_matches(text),
+        *_punctuation_matches(text),
+        *_article_matches(text, language),
+        *_mass_noun_matches(text),
+        *_stative_progressive_matches(text),
+        *_double_negative_matches(text),
+        *_to_too_two_matches(text),
+        *_agreement_matches(text, language),
+    ]
     candidates.sort(key=lambda item: (item["offset"], item["length"]))
 
-    unique_candidates: list[dict] = []
+    added: list[dict] = []
+    added_starts: list[int] = []
+    added_ends: list[int] = []
+    text_end = 0
+    utf16_end = 0
     for candidate in candidates:
-        if not any(_overlaps(candidate, existing) for existing in unique_candidates):
-            unique_candidates.append(candidate)
+        start = candidate["offset"]
+        # The candidates are in order, so only the last accepted one can overlap.
+        if start < text_end:
+            continue
+        end = start + candidate["length"]
+        utf16_start = utf16_end + _utf16_units(text[text_end:start])
+        utf16_length = _utf16_units(text[start:end])
+        text_end = end
+        utf16_end = utf16_start + utf16_length
+        added.append({**candidate, "offset": utf16_start, "length": utf16_length})
+        added_starts.append(utf16_start)
+        added_ends.append(utf16_end)
+        if len(added) == MAX_ADDED_MATCHES:
+            break
 
-    if not unique_candidates:
+    if not added:
         return matches
 
-    kept_matches = [
-        match
-        for match in matches
-        if not any(_overlaps(match, candidate) for candidate in unique_candidates)
-    ]
-    return sorted([*kept_matches, *unique_candidates], key=lambda item: item["offset"])
+    kept_matches = []
+    for match in matches:
+        # The first added match that ends after this one starts is the only one
+        # to check. Each later added match starts further to the right.
+        index = bisect_right(added_ends, match["offset"])
+        if index < len(added) and added_starts[index] < match["offset"] + match["length"]:
+            continue
+        kept_matches.append(match)
+    return sorted([*kept_matches, *added], key=lambda item: item["offset"])

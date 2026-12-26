@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 globalThis.fetch = async () => {
   throw new Error("test backend unavailable");
@@ -14,6 +15,7 @@ let storedSettings = {};
 let storedPairingToken = null;
 let messageHandler;
 let commandHandler;
+let tabRemovedHandler;
 const POPUP_URL = "chrome-extension://test-extension/popup.html";
 const POPUP_SENDER = { id: "test-extension", url: POPUP_URL };
 
@@ -58,7 +60,11 @@ globalThis.browser = {
     },
   },
   tabs: {
-    onRemoved: { addListener() {} },
+    onRemoved: {
+      addListener(handler) {
+        tabRemovedHandler = handler;
+      },
+    },
     async query() {
       return [{ id: 7, url: "https://forms.example.test" }];
     },
@@ -1654,4 +1660,355 @@ test("the shortcut highlights the frame that supplied the text", async () => {
     }),
     { read: [2, 0], highlighted: [0], checkedTexts: ["Text from frame 0."] },
   );
+});
+
+const MAX_TEXT_CHARS = 50_000;
+const SECRET_TEXT = "secret-draft-marker";
+const oversizedText = () => SECRET_TEXT.padEnd(MAX_TEXT_CHARS + 1, "x");
+
+// Answers every sidecar route and records the requests.
+async function withSidecar(run, { onCheck } = {}) {
+  const previousFetch = globalThis.fetch;
+  const requests = [];
+  storedSettings = { ...guardSettings(), userDictionary: [], dictionaryMigrated: true };
+  await resetLanguageCache();
+  globalThis.fetch = async (url, options = {}) => {
+    const path = new URL(url).pathname;
+    const requestBody = options.body ? JSON.parse(options.body) : null;
+    requests.push({ path, body: requestBody });
+    if (path === "/grammar/check") await onCheck?.(requestBody.text);
+    const body = {
+      "/extension/ping": { ok: true, app: "lexicon" },
+      "/dictionary": { ok: true, words: [], revision: 1 },
+      "/ai/status": languageStatusPayload("en-US"),
+      "/ai/status/lite": languageStatusPayload("en-US"),
+      "/grammar/check": { matches: [] },
+      "/transform": { text: "[]" },
+    }[path];
+    if (!body) throw new Error(`unexpected request: ${url}`);
+    return { ok: true, async json() { return body; } };
+  };
+  try {
+    return { result: await run(requests), requests };
+  } finally {
+    globalThis.fetch = previousFetch;
+    await resetLanguageCache();
+    await messageHandler({ type: "lexicon:get-ai-status" }, POPUP_SENDER);
+  }
+}
+
+const TEXT_LIMIT_REQUESTS = [
+  [
+    { type: "lexicon:check-text" },
+    { ok: false, error: "text-too-long", matches: [] },
+    "/grammar/check",
+  ],
+  [
+    { type: "lexicon:transform-text", tool: "Professional" },
+    { ok: false, error: "Please select a shorter passage." },
+    "/transform",
+  ],
+  [
+    // The sidecar gets no request, so the handler stops before it splits the text.
+    { type: "lexicon:deep-proofread" },
+    { ok: false, error: "text-too-long", matches: [] },
+    "/transform",
+  ],
+];
+
+for (const [message, rejection, path] of TEXT_LIMIT_REQUESTS) {
+  test(`${message.type} rejects text over the limit before any sidecar call`, async () => {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler(
+        { ...message, text: oversizedText() },
+        frameSender(120, 0, "https://top.test/"),
+      ),
+    );
+    assert.deepEqual(result, rejection);
+    assert.deepEqual(requests, []);
+  });
+
+  test(`${message.type} accepts text at the limit`, async () => {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler(
+        { ...message, text: "a".repeat(MAX_TEXT_CHARS) },
+        frameSender(120, 0, "https://top.test/"),
+      ),
+    );
+    assert.equal(result.ok, true);
+    assert.ok(requests.some((request) => request.path === path));
+  });
+}
+
+test("the shortcut stops at text over the limit before any sidecar call", async () => {
+  const { requests } = await withSidecar(() =>
+    withTab(
+      { id: 121, url: "https://top.test/" },
+      (message) =>
+        message.type === "lexicon:get-text"
+          ? { ok: true, text: oversizedText() }
+          : { ok: true },
+      () => commandHandler("lexicon-proofread"),
+    ),
+  );
+  assert.deepEqual(requests, []);
+  assert.deepEqual(
+    sentMessages.map(({ message }) => message.type),
+    ["lexicon:get-text"],
+  );
+});
+
+test("the shortcut still stops when proofreading is paused", async () => {
+  const { requests } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, paused: true };
+    return withTab(
+      { id: 122, url: "https://top.test/" },
+      () => ({ ok: true, text: "Hello." }),
+      () => commandHandler("lexicon-proofread"),
+    );
+  });
+  assert.ok(!requests.some((request) => request.path === "/grammar/check"));
+  assert.ok(!sentMessages.some(({ message }) => message.type === "lexicon:get-text"));
+});
+
+test("dictionary words over the sidecar limit are never queued", async () => {
+  for (const type of ["lexicon:add-to-dictionary", "lexicon:remove-from-dictionary"]) {
+    const { result, requests } = await withSidecar(() =>
+      messageHandler({ type, word: "x".repeat(1025) }, POPUP_SENDER),
+    );
+    assert.deepEqual(result, { ok: false, error: "invalid-dictionary-word" });
+    assert.deepEqual(requests, []);
+    assert.deepEqual(storedSettings.pendingDictionaryOps ?? [], []);
+  }
+});
+
+test("a dictionary word at the sidecar limit is accepted", async () => {
+  storedSettings = {};
+  const word = "x".repeat(1024);
+  const result = await messageHandler(
+    { type: "lexicon:add-to-dictionary", word },
+    POPUP_SENDER,
+  );
+  assert.equal(result.ok, true);
+  assert.deepEqual(storedSettings.userDictionary, [word]);
+  storedSettings = {};
+});
+
+test("the content script and the background use the same text limit", () => {
+  const limits = ["content.js", "background.js"].map((name) => {
+    const source = readFileSync(new URL(`../shared/${name}`, import.meta.url), "utf-8");
+    return source.match(/^\s*const MAX_TEXT_CHARS = ([\d_]+);/m)?.[1];
+  });
+  assert.deepEqual(limits, ["50_000", "50_000"]);
+});
+
+const MAX_TAB_CHECKS = 4;
+const MAX_QUEUED_TAB_CHECKS = 32;
+const TOO_MANY_CHECKS = { ok: false, error: "too-many-checks", matches: [] };
+const CHECK_CANCELLED = { ok: false, error: "check-cancelled", matches: [] };
+const CHECKED = { ok: true, matches: [] };
+
+async function settleMessages() {
+  for (let turn = 0; turn < 50; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+// Holds each grammar check at the sidecar until the test ends it.
+async function withHeldChecks(run) {
+  const held = [];
+  const started = [];
+  const checks = {
+    started,
+    // Every check comes from a different frame.
+    send(tabId, count, label = "check") {
+      return Array.from({ length: count }, (_, index) =>
+        messageHandler(
+          { type: "lexicon:check-text", text: `${label} ${index}` },
+          frameSender(tabId, index, "https://top.test/"),
+        ),
+      );
+    },
+    async finish(count = 1) {
+      for (const check of held.splice(0, count)) check.resolve();
+      await settleMessages();
+    },
+    async fail(count = 1) {
+      for (const check of held.splice(0, count)) check.reject(new Error("offline"));
+      await settleMessages();
+    },
+    async finishAll() {
+      while (held.length > 0) await checks.finish(held.length);
+    },
+  };
+  // A failed assertion must not leave a held request with a live timer.
+  const runAndFinish = async () => {
+    try {
+      await run(checks);
+    } finally {
+      await checks.finishAll();
+    }
+  };
+  await withSidecar(runAndFinish, {
+    onCheck: (text) =>
+      new Promise((resolve, reject) => {
+        started.push(text);
+        held.push({ resolve, reject });
+      }),
+  });
+}
+
+const labels = (count, label = "check", first = 0) =>
+  Array.from({ length: count }, (_, index) => `${label} ${first + index}`);
+
+test("one tab runs at most 4 checks across its frames, in order", async () => {
+  await withHeldChecks(async (checks) => {
+    const responses = checks.send(130, 10);
+    await settleMessages();
+    assert.deepEqual(checks.started, labels(MAX_TAB_CHECKS));
+
+    await checks.finish();
+    assert.deepEqual(checks.started, labels(5));
+
+    await checks.finishAll();
+    assert.deepEqual(checks.started, labels(10));
+    assert.deepEqual(await Promise.all(responses), Array(10).fill(CHECKED));
+  });
+});
+
+test("a full tab rejects the next check and still finishes the others", async () => {
+  await withHeldChecks(async (checks) => {
+    const limit = MAX_TAB_CHECKS + MAX_QUEUED_TAB_CHECKS;
+    const responses = checks.send(131, limit + 1);
+    await settleMessages();
+    assert.deepEqual(checks.started, labels(MAX_TAB_CHECKS));
+    assert.deepEqual(await responses.pop(), TOO_MANY_CHECKS);
+    assert.equal(
+      (
+        await messageHandler(
+          { type: "lexicon:check-text", text: oversizedText() },
+          frameSender(131, 0, "https://top.test/"),
+        )
+      ).error,
+      "text-too-long",
+    );
+
+    await checks.finishAll();
+    assert.deepEqual(await Promise.all(responses), Array(limit).fill(CHECKED));
+    assert.deepEqual(checks.started, labels(limit));
+  });
+});
+
+test("a full tab does not delay a different tab", async () => {
+  await withHeldChecks(async (checks) => {
+    const busy = checks.send(132, 6, "busy");
+    const other = checks.send(133, 1, "other");
+    await settleMessages();
+    assert.ok(checks.started.includes("other 0"));
+    await checks.finishAll();
+    await Promise.all([...busy, ...other]);
+  });
+});
+
+test("a sidecar error frees the place of a check", async () => {
+  await withHeldChecks(async (checks) => {
+    const responses = checks.send(134, 8);
+    await settleMessages();
+    await checks.fail(MAX_TAB_CHECKS);
+    assert.deepEqual(checks.started, labels(8));
+    await checks.finishAll();
+    const results = await Promise.all(responses);
+    assert.deepEqual(
+      results.map((result) => result.ok),
+      [false, false, false, false, true, true, true, true],
+    );
+  });
+});
+
+test("a thrown error frees the place of a check", async () => {
+  await withHeldChecks(async (checks) => {
+    // The dictionary cooldown reads the clock after the check takes a place.
+    const previousNow = Date.now;
+    Date.now = () => {
+      throw new Error("clock unavailable");
+    };
+    let failed;
+    try {
+      failed = await Promise.allSettled(checks.send(135, MAX_TAB_CHECKS, "failed"));
+    } finally {
+      Date.now = previousNow;
+    }
+    assert.ok(failed.every(({ status }) => status === "rejected"));
+    assert.deepEqual(checks.started, []);
+    const responses = checks.send(135, MAX_TAB_CHECKS, "later");
+    await settleMessages();
+    assert.deepEqual(checks.started, labels(MAX_TAB_CHECKS, "later"));
+    await checks.finishAll();
+    await Promise.all(responses);
+  });
+});
+
+test("a queued check uses the settings from the time it starts", async () => {
+  await withHeldChecks(async (checks) => {
+    const responses = checks.send(136, 5);
+    await settleMessages();
+    storedSettings = { ...storedSettings, paused: true };
+    await checks.finishAll();
+    assert.equal((await responses[4]).error, "proofreading-paused");
+    assert.deepEqual(checks.started, labels(4));
+    await Promise.all(responses);
+  });
+});
+
+test("the shortcut waits for a place in its tab", async () => {
+  await withHeldChecks(async (checks) => {
+    const responses = checks.send(137, MAX_TAB_CHECKS);
+    await settleMessages();
+    await withTab(
+      { id: 137, url: "https://top.test/" },
+      () => ({ ok: true, text: "From the shortcut." }),
+      async () => {
+        const command = commandHandler("lexicon-proofread");
+        await settleMessages();
+        assert.ok(!checks.started.includes("From the shortcut."));
+        await checks.finish();
+        assert.ok(checks.started.includes("From the shortcut."));
+        await checks.finishAll();
+        await command;
+      },
+    );
+    assert.equal(sentMessages.at(-1).message.type, "lexicon:highlight");
+    await Promise.all(responses);
+  });
+});
+
+test("closing a tab settles its queued checks", async () => {
+  await withHeldChecks(async (checks) => {
+    const responses = checks.send(138, 10);
+    await settleMessages();
+    assert.deepEqual(checks.started, labels(MAX_TAB_CHECKS));
+
+    tabRemovedHandler(138);
+    assert.deepEqual(
+      await Promise.all(responses.slice(MAX_TAB_CHECKS)),
+      Array(6).fill(CHECK_CANCELLED),
+    );
+
+    // The checks that already run end without an effect on a new count.
+    const later = checks.send(138, 5, "later");
+    await settleMessages();
+    await checks.finish(MAX_TAB_CHECKS);
+    assert.deepEqual(await Promise.all(responses.slice(0, 4)), Array(4).fill(CHECKED));
+    assert.deepEqual(checks.started, [...labels(4), ...labels(4, "later")]);
+
+    await checks.finishAll();
+    assert.deepEqual(await Promise.all(later), Array(5).fill(CHECKED));
+  });
+});
+
+test("a sender without a tab can still check text", async () => {
+  const { result } = await withSidecar(() =>
+    messageHandler({ type: "lexicon:check-text", text: "Hello." }, POPUP_SENDER),
+  );
+  assert.deepEqual(result, CHECKED);
 });

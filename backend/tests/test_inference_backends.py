@@ -264,6 +264,85 @@ def test_ollama_disables_thinking_and_returns_streamed_text(monkeypatch):
     assert requests_seen[0][1]["think"] is False
 
 
+SECRET_INPUT = "secret-draft-marker"
+
+
+@pytest.fixture
+def backend_side_effects(monkeypatch):
+    """Record each step that complete() must not reach with an overlong input."""
+    calls = []
+
+    def record(name):
+        def recorder(*_args, **_kwargs):
+            calls.append(name)
+            raise AssertionError(f"complete() reached {name}")
+
+        return recorder
+
+    class RecordingLock:
+        def __enter__(self):
+            record("lock")()
+
+        def __exit__(self, *_args):
+            return False
+
+    monkeypatch.setattr("inference.requests.get", record("probe"))
+    monkeypatch.setattr("inference.requests.post", record("post"))
+    monkeypatch.setattr("inference.touch_ai_activity", record("activity"))
+    monkeypatch.setattr("inference._BUNDLED_GENERATION_LOCK", RecordingLock())
+    monkeypatch.setattr(inference.BundledBackend, "_ensure_loaded", record("load"))
+    return calls
+
+
+@pytest.mark.parametrize("field", ["prompt", "text"])
+@pytest.mark.parametrize(
+    "backend_class",
+    [inference.OllamaBackend, LMStudioBackend, inference.BundledBackend],
+)
+def test_complete_rejects_overlong_input_before_any_work(
+    backend_side_effects, backend_class, field
+):
+    limits = {"prompt": 20_000, "text": 100_000}
+    values = {"prompt": "Rewrite.", "text": "Text."}
+    values[field] = SECRET_INPUT.ljust(limits[field] + 1, "x")
+
+    with pytest.raises(InferenceUnavailable) as caught:
+        backend_class().complete(values["prompt"], values["text"])
+
+    assert str(caught.value) == "The transform input is too long."
+    assert backend_side_effects == []
+
+
+@pytest.mark.parametrize(
+    "backend_class",
+    [inference.OllamaBackend, LMStudioBackend, inference.BundledBackend],
+)
+def test_complete_forwards_input_at_the_limit(monkeypatch, backend_class):
+    forwarded = []
+
+    def fake_post(url, json, stream, timeout, allow_redirects):
+        forwarded.append(json.get("prompt") or json["messages"][1]["content"])
+        return FakeResponse(lines=[VALID_STREAM_LINE])
+
+    class Session:
+        def create_chat_completion(self, **kwargs):
+            forwarded.append(kwargs["messages"][1]["content"])
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    monkeypatch.setattr("inference.requests.post", fake_post)
+    if backend_class is inference.BundledBackend:
+        backend = backend_class()
+        backend._llm = Session()
+    else:
+        backend = backend_class(model="qwen3.5")
+    prompt = "p" * 20_000
+    text = "t" * 100_000
+
+    backend.complete(prompt, text)
+
+    assert forwarded == [f"{prompt}\n\n{text}"]
+
+
 def test_ollama_stream_stops_after_cancellation(monkeypatch):
     started = threading.Event()
     cancel_event = threading.Event()

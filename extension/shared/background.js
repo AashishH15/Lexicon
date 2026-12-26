@@ -47,6 +47,17 @@ import {
   queueDictionaryOperation,
 } from "./settings.js";
 
+// Longest text for one request. Keep it equal to MAX_TEXT_CHARS in content.js,
+// a classic script that cannot import this module.
+const MAX_TEXT_CHARS = 50_000;
+// The sidecar rejects a longer word. A rejected word stays first in the queue
+// and blocks every later dictionary change.
+const MAX_DICTIONARY_WORD_CHARS = 1024;
+// A page can hold many frames, and each frame starts its own checks. These
+// limits apply to all frames of a tab together.
+const MAX_TAB_CHECKS = 4;
+const MAX_QUEUED_TAB_CHECKS = 32;
+
 browser.runtime.onInstalled.addListener(() => {
   console.log("[Lexicon] installed", browser.runtime.getManifest().version);
   synchronizeDictionary({ force: true }).catch(() => {});
@@ -334,7 +345,9 @@ function synchronizeDictionary({ force = false } = {}) {
 
 async function mutateDictionary(op, value) {
   const word = normalizeDictionaryWord(value);
-  if (!word) return { ok: false, error: "invalid-dictionary-word" };
+  if (!word || word.length > MAX_DICTIONARY_WORD_CHARS) {
+    return { ok: false, error: "invalid-dictionary-word" };
+  }
 
   return scheduleSettingsTask(async () => {
     let settings = await readSettings();
@@ -524,10 +537,52 @@ function engineTierLabel(status) {
   }
 }
 
+const checksByTab = new Map();
+
+// Run a check when its tab has a free place. Checks start in arrival order.
+async function runTabCheck(tabId, check) {
+  if (!Number.isInteger(tabId)) return check();
+  let checks = checksByTab.get(tabId);
+  if (!checks) {
+    checks = { running: 0, queue: [] };
+    checksByTab.set(tabId, checks);
+  }
+  if (checks.running < MAX_TAB_CHECKS) {
+    checks.running += 1;
+  } else {
+    if (checks.queue.length >= MAX_QUEUED_TAB_CHECKS) {
+      return { ok: false, error: "too-many-checks", matches: [] };
+    }
+    const hasPlace = await new Promise((resolve) => checks.queue.push(resolve));
+    if (!hasPlace) {
+      return { ok: false, error: "check-cancelled", matches: [] };
+    }
+  }
+  try {
+    return await check();
+  } finally {
+    const startNext = checks.queue.shift();
+    // The next check takes this place, so the running count stays the same.
+    if (startNext) startNext(true);
+    else checks.running -= 1;
+    if (checks.running === 0 && checksByTab.get(tabId) === checks) {
+      checksByTab.delete(tabId);
+    }
+  }
+}
+
+function cancelTabChecks(tabId) {
+  const checks = checksByTab.get(tabId);
+  if (!checks) return;
+  checksByTab.delete(tabId);
+  for (const settle of checks.queue.splice(0)) settle(false);
+}
+
 if (browser.tabs.onRemoved) {
   browser.tabs.onRemoved.addListener((tabId) => {
     activeFrameByTab.delete(tabId);
     frameSitesByTab.delete(tabId);
+    cancelTabChecks(tabId);
   });
 }
 
@@ -538,7 +593,7 @@ async function proofreadTab(tabId) {
   } catch {
     return;
   }
-  const settings = await synchronizeDictionary({ force: true });
+  const settings = await readSettings();
   if (settings.paused) return;
 
   // Read the top frame only when the active frame has no text to check.
@@ -555,18 +610,25 @@ async function proofreadTab(tabId) {
     }
   }
   if (!response?.ok) return;
+  if (String(response.text || "").length > MAX_TEXT_CHARS) return;
 
-  await discoverBackend();
-  if (!getBackendBaseUrl()) return;
-
-  const matches = await checkGrammar(
-    response.text,
-    await extensionLanguage(),
-    settings.userDictionary,
-  );
+  const result = await runTabCheck(tabId, async () => {
+    const current = await synchronizeDictionary({ force: true });
+    if (current.paused) return null;
+    await discoverBackend();
+    if (!getBackendBaseUrl()) return null;
+    const matches = await checkGrammar(
+      response.text,
+      await extensionLanguage(),
+      current.userDictionary,
+    );
+    return { ok: true, matches };
+  });
+  if (!result) return;
+  if (!result.ok) throw new Error(result.error);
   await sendToFrame(tabId, sourceFrameId, {
     type: "lexicon:highlight",
-    matches,
+    matches: result.matches,
   });
 }
 
@@ -821,6 +883,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
           };
         }
       }
+      if (msg.text.length > MAX_TEXT_CHARS) {
+        return { ok: false, error: "Please select a shorter passage." };
+      }
       await discoverBackend();
       if (!getBackendBaseUrl()) {
         return { ok: false, error: "backend_unreachable" };
@@ -843,6 +908,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:deep-proofread") {
     return (async () => {
+      const text = String(msg.text || "");
+      if (text.length > MAX_TEXT_CHARS) {
+        return { ok: false, error: "text-too-long", matches: [] };
+      }
       const settings = settingsForSite(
         await synchronizeDictionary(),
         senderSite(sender),
@@ -853,7 +922,6 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       if (settings.paused) {
         return { ok: false, error: "proofreading-paused", matches: [] };
       }
-      const text = String(msg.text || "");
       if (!text.trim()) {
         return { ok: true, matches: [] };
       }
@@ -914,7 +982,10 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type !== "lexicon:check-text") return undefined;
-  return (async () => {
+  if (typeof msg.text === "string" && msg.text.length > MAX_TEXT_CHARS) {
+    return Promise.resolve({ ok: false, error: "text-too-long", matches: [] });
+  }
+  return runTabCheck(sender?.tab?.id, async () => {
     const settings = settingsForSite(
       await synchronizeDictionary(),
       senderSite(sender),
@@ -946,5 +1017,5 @@ browser.runtime.onMessage.addListener((msg, sender) => {
         matches: [],
       };
     }
-  })();
+  });
 });
