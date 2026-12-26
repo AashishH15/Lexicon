@@ -206,7 +206,7 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     expect(await remoteRequestsFrom(context, html)).toEqual([]);
   });
 
-  test("quick HTML export drops a remote image from an imported document", async ({
+  test("quick HTML and EPUB exports drop a remote image from an imported document", async ({
     page,
     context,
     viteServer,
@@ -242,6 +242,28 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     expect(html).toContain('href="https://example.com/docs"');
     expect(html).toContain("data:image/png;base64,");
     expect(await remoteRequestsFrom(context, html)).toEqual([]);
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as EPUB…" }).click();
+    await page.getByLabel("Book Title").fill("Remote Image Book");
+    const epubDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Generate .epub" }).click();
+    const epubFiles = readZipEntries(await readDownload(await epubDownloadPromise));
+    const chapter = epubFiles.get("OEBPS/chapter1.xhtml")!.toString("utf8");
+    const parsed = await page.evaluate((xhtml) => {
+      const doc = new DOMParser().parseFromString(xhtml, "application/xhtml+xml");
+      return {
+        parseErrors: doc.getElementsByTagName("parsererror").length,
+        images: Array.from(doc.querySelectorAll("img"), (img) => img.alt),
+        links: Array.from(doc.querySelectorAll("a"), (a) => a.getAttribute("href")),
+      };
+    }, chapter);
+    expect(parsed).toEqual({
+      parseErrors: 0,
+      images: ["local"],
+      links: ["https://example.com/docs"],
+    });
+    expect(chapter).not.toContain(BLOCKED_HOST);
   });
 
   test("renders public/print.html via Tauri preview bridge and invokes ready/save/cancel commands", async ({
