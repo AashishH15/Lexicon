@@ -171,6 +171,11 @@ GENERATE_TIMEOUT = 120
 # for ~2048 output. Overridable per-call via opts["max_tokens"].
 TRANSFORM_MAX_TOKENS = 2048
 
+# Input limits in characters. The desktop splits long documents, but it sends a
+# selection in one request, so MAX_TEXT_CHARS must allow long selections.
+MAX_PROMPT_CHARS = 20_000
+MAX_TEXT_CHARS = 100_000
+
 # One bundled generation at a time. Backend instances are per request,
 # so the lock must be global. Concurrent calls share one model session
 # and can wedge or crash it.
@@ -314,6 +319,12 @@ class InferenceUnavailable(RuntimeError):
 
 class InferenceCancelled(InferenceUnavailable):
     """Raise this exception when the caller cancels a transform."""
+
+
+def _require_input_within_limits(prompt: str, text: str) -> None:
+    """Raise InferenceUnavailable when the prompt or the text is too long."""
+    if len(prompt) > MAX_PROMPT_CHARS or len(text) > MAX_TEXT_CHARS:
+        raise InferenceUnavailable("The transform input is too long.")
 
 
 def _take_cancellation_opts(opts: dict) -> tuple[Event | None, Callable | None]:
@@ -1201,6 +1212,7 @@ class OllamaBackend(InferenceBackend):
         return models[0]
 
     def complete(self, prompt: str, text: str, **opts) -> str:
+        _require_input_within_limits(prompt, text)
         cancel_event, on_response = _take_cancellation_opts(opts)
         _raise_if_cancelled(cancel_event)
         model = opts.pop("model", None) or self._resolve_model()
@@ -1434,6 +1446,7 @@ class LMStudioBackend(InferenceBackend):
         return models[0]
 
     def complete(self, prompt: str, text: str, **opts) -> str:
+        _require_input_within_limits(prompt, text)
         cancel_event, on_response = _take_cancellation_opts(opts)
         _raise_if_cancelled(cancel_event)
         model = opts.pop("model", None) or self._resolve_model()
@@ -1651,6 +1664,7 @@ class BundledBackend(InferenceBackend):
             gc.collect()
 
     def complete(self, prompt: str, text: str, **opts) -> str:
+        _require_input_within_limits(prompt, text)
         touch_ai_activity()
         cancel_event, _ = _take_cancellation_opts(opts)
         _raise_if_cancelled(cancel_event)
