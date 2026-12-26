@@ -424,14 +424,18 @@ export function shortcutFromKeyboardEvent(event) {
 export function normalizeEventKey(event) {
   if (!event) return "";
   const rawKey = event.key || event.code || "";
-  if (rawKey === "Unidentified" && event.code) {
-    return normalizeCode(event.code);
+  const code = event.code || "";
+  // Prefer physical letter/digit keys so shortcuts still match when a layout
+  // or AltGr reports a different character in event.key (e.g. Ctrl+Alt+N
+  // producing "ń" on Polish layouts, or Ctrl+Z producing "я" on Cyrillic).
+  if (/^Key[A-Z]$/.test(code)) {
+    return code.slice(3);
   }
-  if (/^Key[A-Z]$/.test(event.code || "") && rawKey.length > 1) {
-    return event.code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) {
+    return code.slice(5);
   }
-  if (/^Digit[0-9]$/.test(event.code || "") && rawKey.length > 1) {
-    return event.code.slice(5);
+  if (rawKey === "Unidentified" && code) {
+    return normalizeCode(code);
   }
   return normalizeToken(rawKey);
 }

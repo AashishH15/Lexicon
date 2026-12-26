@@ -77,6 +77,50 @@ describe("custom keyboard shortcuts", () => {
     ).toEqual(["Mod", "Alt", "A"]);
   });
 
+  it("matches letter and digit shortcuts when a layout changes event.key", () => {
+    const defaults = getDefaultShortcutBindings();
+    // Ctrl+Alt+N is AltGr+N on Polish layouts, which reports key "ń" for KeyN.
+    const altGrContinue = makeKeyEvent({
+      key: "ń",
+      code: "KeyN",
+      ctrlKey: true,
+      altKey: true,
+    });
+
+    expect(
+      shortcutMatchesEvent(
+        defaults[SHORTCUT_IDS.CONTINUE_WRITING],
+        altGrContinue,
+      ),
+    ).toBe(true);
+    expect(shortcutFromKeyboardEvent(altGrContinue)).toEqual([
+      "Mod",
+      "Alt",
+      "N",
+    ]);
+
+    // Ctrl+Z on a Cyrillic layout reports key "я" for KeyZ.
+    expect(
+      shortcutMatchesEvent(
+        defaults[SHORTCUT_IDS.UNDO],
+        makeKeyEvent({ key: "я", code: "KeyZ", ctrlKey: true }),
+      ),
+    ).toBe(true);
+
+    // Ctrl+Alt+1 with a layout-specific character still reaches Heading 1.
+    expect(
+      shortcutMatchesEvent(
+        defaults[SHORTCUT_IDS.HEADING_1],
+        makeKeyEvent({
+          key: "¡",
+          code: "Digit1",
+          ctrlKey: true,
+          altKey: true,
+        }),
+      ),
+    ).toBe(true);
+  });
+
   it("makes editor commands editable while keeping text triggers fixed", () => {
     const definitions = new Map(
       SHORTCUT_DEFINITIONS.map((definition) => [definition.id, definition]),

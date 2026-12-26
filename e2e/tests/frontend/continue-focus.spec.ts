@@ -25,6 +25,33 @@ test.describe("Continue sidebar focus", () => {
     await expect(editor).toContainText(/Draft sentence\.\s*and clear structure\./);
   });
 
+  test("Continue shortcut matches physical KeyN when a layout reports another key", async ({
+    page,
+    viteServer,
+  }) => {
+    const editor = await openEditorReady(page, viteServer.url);
+    await editor.click();
+    await page.keyboard.type("Draft sentence.");
+
+    // On AltGr layouts Ctrl+Alt+N reports a layout character (e.g. "ń") in
+    // event.key while event.code stays KeyN. The shortcut must still fire.
+    await editor.evaluate((el) => {
+      el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "ń",
+          code: "KeyN",
+          ctrlKey: true,
+          altKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    const ghost = editor.locator(".lex-continue-ghost");
+    await expect(ghost).toContainText("and clear structure.");
+  });
+
   test("sidebar Continue then Escape dismisses the ghost without inserting", async ({
     page,
     viteServer,
