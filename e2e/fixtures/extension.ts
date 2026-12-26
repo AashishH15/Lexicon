@@ -29,6 +29,10 @@ export interface ExtensionBackendController {
   setOffline: (offline: boolean) => void;
   setAiStatus: (patch: Record<string, unknown>) => void;
   setMatches: (matches: Array<Record<string, unknown>>) => void;
+  setOpenAiSettingsResponse: (response: {
+    status?: number;
+    body: Record<string, unknown>;
+  }) => void;
   requests: Array<{ method: string; path: string; body: Record<string, unknown> | null }>;
 }
 
@@ -148,6 +152,10 @@ export async function installExtensionBackendMocks(
     },
   ];
   let dictWords: string[] = [];
+  let openAiSettingsResponse: { status?: number; body: Record<string, unknown> } = {
+    status: 200,
+    body: { ok: true, queued: false, desktop_available: false },
+  };
   const requests: ExtensionBackendController["requests"] = [];
 
   await context.route(
@@ -256,6 +264,13 @@ export async function installExtensionBackendMocks(
         await json({ text: `Polished: ${text}` });
         return;
       }
+      if (reqPath === "/extension/open-ai-settings") {
+        await json(
+          openAiSettingsResponse.body,
+          openAiSettingsResponse.status ?? 200,
+        );
+        return;
+      }
 
       await json({ ok: true });
     },
@@ -270,6 +285,9 @@ export async function installExtensionBackendMocks(
     },
     setMatches(next) {
       matches = next;
+    },
+    setOpenAiSettingsResponse(next) {
+      openAiSettingsResponse = next;
     },
     requests,
   };

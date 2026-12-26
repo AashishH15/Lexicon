@@ -35,6 +35,10 @@ const deepAutoRunEl = document.getElementById("deep-auto-run");
 const disableSiteEl = document.getElementById("disable-site");
 const siteNameEl = document.getElementById("site-name");
 const settingsStatusEl = document.getElementById("settings-status");
+const aiSetupNoticeEl = document.getElementById("ai-setup-notice");
+const aiSetupOpenBtn = document.getElementById("ai-setup-open");
+const aiSetupRecheckBtn = document.getElementById("ai-setup-recheck");
+const aiSetupFeedbackEl = document.getElementById("ai-setup-feedback");
 const proofreadLanguageEl = document.getElementById("proofread-language");
 const dictionaryWordEl = document.getElementById("dictionary-word");
 const dictionaryAddButtonEl = document.getElementById("dictionary-add-button");
@@ -71,6 +75,7 @@ let currentSite = "";
 let monitorState = "checking";
 let settingsLoaded = false;
 let extensionPaired = false;
+let aiSetupBusy = false;
 let operationStatus = null;
 let aiStatusSettled = false;
 let settings = {
@@ -346,18 +351,30 @@ function renderSettings() {
   siteNameEl.textContent = currentSite || "this site";
   rewriteToolEl.disabled = Boolean(settings.siteDisabled);
   fieldSelectEl.disabled = Boolean(settings.siteDisabled);
+  const showAiSetupNotice =
+    monitorState === "connected" &&
+    !settings.siteDisabled &&
+    !settings.paused &&
+    settings.aiConfigured === false;
   if (settings.siteDisabled) {
     settingsStatusEl.textContent = "Lexicon is disabled on this site.";
   } else if (settings.paused) {
     settingsStatusEl.textContent = "Proofreading is paused. Rewrite remains available.";
-  } else if (settings.aiConfigured === false) {
-    settingsStatusEl.textContent = "AI tools are not configured. Set them up in Lexicon.";
+  } else if (showAiSetupNotice) {
+    settingsStatusEl.textContent = "";
   } else if (!currentSite) {
     settingsStatusEl.textContent = "This page cannot be disabled from the extension.";
   } else {
     settingsStatusEl.textContent = "";
   }
   settingsStatusEl.hidden = !settingsStatusEl.textContent;
+  if (aiSetupNoticeEl) {
+    const wasHidden = aiSetupNoticeEl.hidden;
+    aiSetupNoticeEl.hidden = !showAiSetupNotice;
+    if (!showAiSetupNotice && !wasHidden) {
+      setAiSetupFeedback("");
+    }
+  }
   // Read-only readout of the variant the extension checks in. The app
   // owns the choice; this line only proves which one arrived.
   if (proofreadLanguageEl) {
@@ -368,6 +385,85 @@ function renderSettings() {
   }
   renderLexStatus();
   refreshActions();
+}
+
+function setAiSetupFeedback(message, error = false) {
+  if (!aiSetupFeedbackEl) return;
+  aiSetupFeedbackEl.textContent = message;
+  aiSetupFeedbackEl.classList.toggle("error", error);
+  aiSetupFeedbackEl.hidden = !message;
+}
+
+function setAiSetupBusy(busy) {
+  aiSetupBusy = busy;
+  if (aiSetupOpenBtn) aiSetupOpenBtn.disabled = busy;
+  if (aiSetupRecheckBtn) aiSetupRecheckBtn.disabled = busy;
+}
+
+async function openAiSettingsFromPopup() {
+  if (aiSetupBusy || !aiSetupOpenBtn) return;
+  aiSetupBusy = true;
+  aiSetupOpenBtn.disabled = true;
+  if (aiSetupRecheckBtn) aiSetupRecheckBtn.disabled = true;
+  setAiSetupFeedback("Opening Lexicon…");
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: "lexicon:open-ai-settings",
+    });
+    if (response?.ok && response.desktopAvailable) {
+      setAiSetupFeedback(
+        "Opening Settings → Lex's Engine in Lexicon. If it didn't come to the front, open Lexicon from the taskbar or menu bar.",
+      );
+    } else if (response?.ok || response?.error === "unsupported") {
+      setAiSetupFeedback(
+        "Open Lexicon, go to Settings → Lex's Engine to set up a model, then click Check again.",
+      );
+    } else if (response?.error === "rate_limited") {
+      setAiSetupFeedback(
+        "Already opening Lexicon. Check the app window or taskbar.",
+      );
+    } else if (response?.error === "backend_unreachable") {
+      setAiSetupFeedback(
+        "Lexicon isn't running. Launch it, then open Settings → Lex's Engine.",
+      );
+    } else {
+      setAiSetupFeedback(
+        "Could not open Lexicon automatically. Open Settings → Lex's Engine in Lexicon.",
+        true,
+      );
+    }
+  } catch {
+    setAiSetupFeedback(
+      "Could not open Lexicon automatically. Open Settings → Lex's Engine in Lexicon.",
+      true,
+    );
+  } finally {
+    setAiSetupBusy(false);
+  }
+}
+
+async function recheckAiStatusFromPopup() {
+  if (aiSetupBusy || !aiSetupRecheckBtn) return;
+  aiSetupBusy = true;
+  aiSetupRecheckBtn.disabled = true;
+  if (aiSetupOpenBtn) aiSetupOpenBtn.disabled = true;
+  setAiSetupFeedback("Checking…");
+  try {
+    await loadAiStatus();
+    if (monitorState !== "connected") {
+      setAiSetupFeedback(
+        "Lexicon isn't running. Launch it, then open Settings → Lex's Engine.",
+      );
+    } else if (settings.aiConfigured === false) {
+      setAiSetupFeedback(
+        "Still not configured. Finish setup in Lexicon, then check again.",
+      );
+    } else {
+      setAiSetupFeedback("");
+    }
+  } finally {
+    setAiSetupBusy(false);
+  }
 }
 
 function renderDictionary() {
@@ -1030,6 +1126,8 @@ fieldSelectEl.addEventListener("change", () => {
 pauseProofreadingEl.addEventListener("change", updatePause);
 deepAutoRunEl.addEventListener("change", updateDeepAutoRun);
 disableSiteEl.addEventListener("change", updateSiteDisabled);
+aiSetupOpenBtn?.addEventListener("click", openAiSettingsFromPopup);
+aiSetupRecheckBtn?.addEventListener("click", recheckAiStatusFromPopup);
 dictionaryAddButtonEl.addEventListener("click", addDictionaryWordFromPopup);
 dictionaryWordEl.addEventListener("keydown", (event) => {
   if (event.key === "Enter") {

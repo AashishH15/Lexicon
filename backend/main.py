@@ -88,6 +88,10 @@ async def lifespan(app: FastAPI):
     app.state.pairing_code_hash = ""
     app.state.pairing_code_expires_at = 0.0
     app.state.pairing_code_failures = 0
+    app.state.ai_settings_request_id = 0
+    app.state.ai_settings_requested_at = 0.0
+    app.state.ai_settings_last_triggered_at = 0.0
+    app.state.desktop_ui_last_poll_at = 0.0
     try:
         yield
     finally:
@@ -203,6 +207,7 @@ EXTENSION_ALLOWED_ROUTES = frozenset(
         ("POST", "/transform"),
         ("GET", "/ai/status"),
         ("GET", "/ai/status/lite"),
+        ("POST", "/extension/open-ai-settings"),
     }
 )
 
@@ -265,6 +270,7 @@ DEFAULT_BODY_LIMIT = 64 * 1024
 BODY_LIMITS = {
     "/auth/handshake": 1024,
     "/auth/pair": 1024,
+    "/extension/open-ai-settings": 1024,
     "/grammar/check": 4 * 1024 * 1024,
     "/transform": 2 * 1024 * 1024,
     "/dictionary/add": 16 * 1024,
@@ -671,6 +677,62 @@ def extension_ping():
     talking to Lexicon's backend and not another process on the port.
     """
     return {"ok": True, "app": "lexicon"}
+
+
+AI_SETTINGS_COOLDOWN_SECONDS = 2.0
+AI_SETTINGS_REQUEST_TTL_SECONDS = 15.0
+DESKTOP_UI_HEARTBEAT_TTL_SECONDS = 5.0
+_desktop_ui_lock = threading.Lock()
+
+
+def _desktop_ui_now() -> float:
+    """Return the monotonic clock for desktop UI action timing."""
+    return time.monotonic()
+
+
+@app.post("/extension/open-ai-settings")
+def extension_open_ai_settings():
+    """Queue a request to open Settings -> Lex's Engine in the desktop app.
+
+    Accepts no parameters and runs no system commands.
+    Returns desktop_available=False when no desktop poll occurred recently.
+    """
+    now = _desktop_ui_now()
+    with _desktop_ui_lock:
+        last_poll = float(getattr(app.state, "desktop_ui_last_poll_at", 0.0) or 0.0)
+        if last_poll <= 0.0 or now - last_poll > DESKTOP_UI_HEARTBEAT_TTL_SECONDS:
+            return {"ok": True, "queued": False, "desktop_available": False}
+        last_triggered = float(
+            getattr(app.state, "ai_settings_last_triggered_at", 0.0) or 0.0
+        )
+        if last_triggered > 0.0 and now - last_triggered < AI_SETTINGS_COOLDOWN_SECONDS:
+            return JSONResponse(
+                status_code=429,
+                content={"ok": False, "error": "rate_limited"},
+            )
+        app.state.ai_settings_request_id = (
+            int(getattr(app.state, "ai_settings_request_id", 0) or 0) + 1
+        )
+        app.state.ai_settings_requested_at = now
+        app.state.ai_settings_last_triggered_at = now
+        return {"ok": True, "queued": True, "desktop_available": True}
+
+
+@app.post("/desktop/ui-action/claim")
+def desktop_ui_action_claim():
+    """Return and clear a pending desktop UI action. Desktop token only."""
+    now = _desktop_ui_now()
+    with _desktop_ui_lock:
+        app.state.desktop_ui_last_poll_at = now
+        request_id = int(getattr(app.state, "ai_settings_request_id", 0) or 0)
+        if request_id <= 0:
+            return {"ok": True, "action": None}
+        requested_at = float(getattr(app.state, "ai_settings_requested_at", 0.0) or 0.0)
+        app.state.ai_settings_request_id = 0
+        app.state.ai_settings_requested_at = 0.0
+        if requested_at <= 0.0 or now - requested_at > AI_SETTINGS_REQUEST_TTL_SECONDS:
+            return {"ok": True, "action": None}
+        return {"ok": True, "action": "open_ai_settings"}
 
 
 @app.get("/dictionary")
