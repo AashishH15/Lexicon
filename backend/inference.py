@@ -326,6 +326,21 @@ def _raise_if_cancelled(cancel_event: Event | None) -> None:
         raise InferenceCancelled("Transform cancelled.")
 
 
+def _raise_for_status(response: requests.Response) -> None:
+    """Raise HTTPError for a redirect or an error status.
+
+    A followed redirect can send document text to a different host.
+    """
+    # raise_for_status() accepts 3xx, so a refused redirect needs this check.
+    if 300 <= response.status_code < 400:
+        raise requests.HTTPError(
+            f"The server returned HTTP {response.status_code}. "
+            "Redirects are not allowed.",
+            response=response,
+        )
+    response.raise_for_status()
+
+
 def _clean_completion(text: str, backend_name: str) -> str:
     if not isinstance(text, str):
         raise InferenceUnavailable(f"{backend_name} returned non-text content.")
@@ -1145,9 +1160,11 @@ class OllamaBackend(InferenceBackend):
     def _tags(self) -> list[str]:
         try:
             resp = requests.get(
-                f"{self.base_url}/api/tags", timeout=PROBE_TIMEOUT
+                f"{self.base_url}/api/tags",
+                timeout=PROBE_TIMEOUT,
+                allow_redirects=False,
             )
-            resp.raise_for_status()
+            _raise_for_status(resp)
             return [m["name"] for m in resp.json().get("models", [])]
         except requests.RequestException:
             return []
@@ -1206,11 +1223,12 @@ class OllamaBackend(InferenceBackend):
                 json=payload,
                 stream=True,
                 timeout=GENERATE_TIMEOUT,
+                allow_redirects=False,
             )
             if on_response:
                 on_response(response)
             _raise_if_cancelled(cancel_event)
-            response.raise_for_status()
+            _raise_for_status(response)
             parts = []
             for line in response.iter_lines(decode_unicode=True):
                 _raise_if_cancelled(cancel_event)
@@ -1326,8 +1344,9 @@ class LMStudioBackend(InferenceBackend):
             response = requests.get(
                 f"{self.native_api_url}/models",
                 **self._request_kwargs(timeout=PROBE_TIMEOUT),
+                allow_redirects=False,
             )
-            response.raise_for_status()
+            _raise_for_status(response)
             data = response.json()
         except requests.HTTPError as exc:
             status_code = self._status_code(exc)
@@ -1355,8 +1374,9 @@ class LMStudioBackend(InferenceBackend):
             response = requests.get(
                 f"{self.api_url}/models",
                 **self._request_kwargs(timeout=PROBE_TIMEOUT),
+                allow_redirects=False,
             )
-            response.raise_for_status()
+            _raise_for_status(response)
             data = response.json()
         except requests.HTTPError as exc:
             status_code = self._status_code(exc)
@@ -1440,11 +1460,12 @@ class LMStudioBackend(InferenceBackend):
                     stream=True,
                     timeout=GENERATE_TIMEOUT,
                 ),
+                allow_redirects=False,
             )
             if on_response:
                 on_response(response)
             _raise_if_cancelled(cancel_event)
-            response.raise_for_status()
+            _raise_for_status(response)
             parts = []
             for raw_line in response.iter_lines(decode_unicode=True):
                 _raise_if_cancelled(cancel_event)

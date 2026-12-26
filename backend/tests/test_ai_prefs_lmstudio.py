@@ -298,6 +298,8 @@ def test_changing_url_clears_key_before_new_host_probe(tmp_path, monkeypatch):
     calls = []
 
     class FakeResponse:
+        status_code = 200
+
         def __init__(self, payload):
             self._payload = payload
 
