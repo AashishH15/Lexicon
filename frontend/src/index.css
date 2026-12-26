@@ -1713,6 +1713,19 @@
     color: #edece8;
   }
 
+  /* Keep review panel hover text and focus rings readable on Dark Slate. */
+  .lex-app-shell[data-paper-texture="dark-slate"]
+    .lex-review-panel
+    .hover\:text-ink:hover {
+    color: #edece8;
+  }
+
+  .lex-app-shell[data-paper-texture="dark-slate"]
+    .lex-review-panel
+    .focus-visible\:ring-ink:focus-visible {
+    --tw-ring-color: #edece8;
+  }
+
   @keyframes lex-zoom-toast-in {
     from {
       opacity: 0;
