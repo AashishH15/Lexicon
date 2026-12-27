@@ -833,6 +833,11 @@ test("isEditableElement excludes sensitive attribute patterns across camelCase, 
     { name: "ssn" },
     { name: "passcode" },
     { name: "pin_code" },
+    { name: "PIN1" },
+    { name: "OTP1" },
+    { id: "MFA1" },
+    { name: "SSN1" },
+    { name: "PWD1" },
     { id: "csrfToken" },
     { id: "secretKey" },
     { "aria-label": "Captcha response" },
@@ -849,6 +854,14 @@ test("isEditableElement excludes sensitive attribute patterns across camelCase, 
       isEditableElement(makeInput({ attrs: { type: "text", ...attrs } })),
       false,
       `expected ${JSON.stringify(attrs)} to be excluded`,
+    );
+  }
+  // Benign uppercase-before-digit labels must stay editable.
+  for (const attrs of [{ name: "Line1" }, { name: "Part2" }, { id: "Chapter3" }]) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type: "text", ...attrs } })),
+      true,
+      `expected ${JSON.stringify(attrs)} to remain eligible`,
     );
   }
   // Bare "pw" in placeholder should not trigger false positives if only checked on name/id.
