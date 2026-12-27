@@ -1,6 +1,6 @@
 // Background service: proofread, grammar, and AI tool requests.
 
-import "./vendor/browser-polyfill.min.js";
+import "./vendor/browser-polyfill.js";
 import {
   addDictionaryWord,
   checkGrammar,

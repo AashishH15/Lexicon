@@ -89,7 +89,7 @@ test("content scripts run on all sites and matching editor frames", () => {
   assert.equal(manifest.content_scripts[0].match_about_blank, true);
   assert.equal(manifest.content_scripts[0].match_origin_as_fallback, true);
   assert.deepEqual(manifest.content_scripts.flatMap((cs) => cs.js), [
-    "vendor/browser-polyfill.min.js",
+    "vendor/browser-polyfill.js",
     "lexStatus.js",
     "detectEditable.js",
     "squiggle.js",
@@ -98,10 +98,14 @@ test("content scripts run on all sites and matching editor frames", () => {
   ]);
 });
 
-test("required permissions stay minimal; everything else is optional", () => {
-  assert.deepEqual(manifest.permissions.sort(), ["activeTab", "scripting", "storage"]);
+test("required permissions stay minimal with no extra host permissions", () => {
+  assert.deepEqual(manifest.permissions.sort(), ["activeTab", "storage"]);
   assert.equal("host_permissions" in manifest, false, "no required host permissions");
-  assert.deepEqual(manifest.optional_host_permissions, ["http://*/*", "https://*/*"]);
+  assert.equal(
+    "optional_host_permissions" in manifest,
+    false,
+    "no unused optional host permissions",
+  );
 });
 
 test("status icons are web-accessible to content-page badges", () => {

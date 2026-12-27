@@ -196,7 +196,7 @@ application, which uses LanguageTool separately.
 - **Source:** <https://github.com/mozilla/webextension-polyfill/tree/0.12.0>
 - **License text:** `vendor/LICENSE-MPL-2.0.txt` in each extension package
 
-The vendored `extension/shared/vendor/browser-polyfill.min.js` retains
+The vendored `extension/shared/vendor/browser-polyfill.js` retains
 Mozilla's MPL notice and source URL. The extension packages also include the
 full MPL text as `vendor/LICENSE-MPL-2.0.txt`.
 

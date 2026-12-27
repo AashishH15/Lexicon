@@ -56,13 +56,29 @@ const isFirefoxExtension = (
 ).startsWith("moz-extension://");
 
 // Phosphor TrashSimple, regular weight, matching the desktop app icons.
-const TRASH_SIMPLE_SVG =
-  `<svg viewBox="0 0 256 256" width="14" height="14" fill="none" ` +
-  `stroke="currentColor" stroke-width="16" stroke-linecap="round" ` +
-  `stroke-linejoin="round" aria-hidden="true" focusable="false">` +
-  `<path d="M216,48H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,` +
-  `16-16V64h8a8,8,0,0,0,0-16ZM192,208H64V64H192ZM80,24a8,8,0,0,1,8-8h80a8,8,0,` +
-  `0,1,0,16H88A8,8,0,0,1,80,24Z"/></svg>`;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const TRASH_SIMPLE_PATH =
+  "M216,48H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0," +
+  "16-16V64h8a8,8,0,0,0,0-16ZM192,208H64V64H192ZM80,24a8,8,0,0,1,8-8h80a8,8,0," +
+  "0,1,0,16H88A8,8,0,0,1,80,24Z";
+
+function createTrashSimpleIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 256 256");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "16");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", TRASH_SIMPLE_PATH);
+  svg.appendChild(path);
+  return svg;
+}
 
 let fieldText = "";
 let selectedText = "";
@@ -486,7 +502,7 @@ function renderDictionary() {
     remove.className = "dictionary-remove";
     remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${word} from dictionary`);
-    remove.innerHTML = TRASH_SIMPLE_SVG;
+    remove.appendChild(createTrashSimpleIcon());
     remove.addEventListener("click", () => removeDictionaryWordFromPopup(word, remove));
     item.appendChild(remove);
     dictionaryListEl.appendChild(item);

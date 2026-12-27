@@ -28,7 +28,7 @@ const SHIP_FILES = [
   "icons/lex-issues.svg",
   "icons/lex-error.svg",
   "icons/lex-all-clear.svg",
-  "vendor/browser-polyfill.min.js",
+  "vendor/browser-polyfill.js",
   "background.js",
   "lexStatus.js",
   "detectEditable.js",

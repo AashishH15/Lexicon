@@ -68,7 +68,7 @@ test("shared background imports the polyfill (no importScripts in Firefox)", () 
     "utf-8",
   );
   assert.ok(
-    background.includes('import "./vendor/browser-polyfill.min.js"'),
+    background.includes('import "./vendor/browser-polyfill.js"'),
     "background.js must import the polyfill as a module (Firefox event pages have no importScripts)",
   );
   assert.ok(
@@ -81,10 +81,10 @@ test("polyfill loads before every script that uses browser.*", () => {
   // Content scripts load the polyfill first.
   // The background imports it as a module.
   for (const cs of firefox.content_scripts) {
-    assert.equal(cs.js[0], "vendor/browser-polyfill.min.js");
+    assert.equal(cs.js[0], "vendor/browser-polyfill.js");
   }
   const popup = readFileSync(join(EXTENSION_DIR, "shared", "popup.html"), "utf-8");
-  const polyfillIndex = popup.indexOf("vendor/browser-polyfill.min.js");
+  const polyfillIndex = popup.indexOf("vendor/browser-polyfill.js");
   const popupIndex = popup.indexOf("popup.js");
   assert.ok(polyfillIndex !== -1 && polyfillIndex < popupIndex);
 });
@@ -98,7 +98,8 @@ test("content-script scope, order, permissions, and commands match the Chrome bu
     chrome.content_scripts.flatMap((cs) => cs.js),
   );
   assert.deepEqual(firefox.permissions.sort(), chrome.permissions.sort());
-  assert.deepEqual(firefox.optional_host_permissions, chrome.optional_host_permissions);
+  assert.equal("optional_host_permissions" in firefox, false);
+  assert.equal("host_permissions" in firefox, false);
   assert.deepEqual(firefox.commands, chrome.commands);
 });
 
