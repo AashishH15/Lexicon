@@ -296,6 +296,11 @@ export async function runClippingAndIframesSuite(env) {
     );
     await closeToolbarPopup(browser);
   });
+  const hostNotes = await browser.$("#host-notes");
+  await hostNotes.click();
+  await hostNotes.addValue("Host disabled errror line.");
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal((await findNodesByClass(browser, context, "lexicon-squiggle")).length, 0);
   await typeInFrame(xOriginCtx.context, "Cross origin errror");
   await waitForVisibleNode(browser, xOriginCtx.context, "lexicon-squiggle");
   assert.equal((await findNodesByClass(browser, context, "lexicon-squiggle")).length, 0);

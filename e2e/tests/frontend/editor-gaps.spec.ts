@@ -33,10 +33,15 @@ test.describe("Frontend Editor & Settings Gap Coverage", () => {
     await page.keyboard.type("Normal **boldword** tail");
     await expect(editor.locator("strong")).toContainText("boldword");
 
-    // Undo and redo
+    // Undo removes the trailing text first, then reverts the bold input rule.
     await page.keyboard.press("Control+z");
+    await expect(editor).not.toContainText("tail");
+    await page.keyboard.press("Control+z");
+    await expect(editor.locator("strong")).toHaveCount(0);
     await page.keyboard.press("Control+Shift+z");
-    await expect(editor).toContainText("boldword");
+    await expect(editor.locator("strong")).toContainText("boldword");
+    await page.keyboard.press("Control+Shift+z");
+    await expect(editor).toContainText("tail");
 
     // Table insertion via FormatToolbar
     await page.keyboard.press("Enter");
