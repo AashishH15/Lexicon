@@ -30,7 +30,7 @@ function loadDefaultTrackSuggestions() {
   }
 }
 
-export default function DocxExportModal({ editor, matches, onClose }) {
+export default function DocxExportModal({ editor, matches, onClose, onExported }) {
   const [author, setAuthor] = useState(loadDefaultAuthor);
   const [trackChanges, setTrackChanges] = useState(loadDefaultTrackSuggestions);
   const [busy, setBusy] = useState(false);
@@ -82,6 +82,7 @@ export default function DocxExportModal({ editor, matches, onClose }) {
         trackChanges,
       });
       downloadBlob(blob, "document.docx", DOCX_MIME);
+      onExported?.("document.docx");
       onClose?.();
     } catch (err) {
       setError(err?.message || "Could not generate the DOCX file.");

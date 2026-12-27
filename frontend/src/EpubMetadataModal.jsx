@@ -5,7 +5,7 @@ import { downloadBlob } from "./download.js";
 const FIELD_CLASS =
   "mt-1 w-full rounded-lg border border-hairline bg-white px-3 py-2 font-sans text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-ink";
 
-export default function EpubMetadataModal({ editor, onClose }) {
+export default function EpubMetadataModal({ editor, onClose, onExported }) {
   const [title, setTitle] = useState("");
   const [author, setAuthor] = useState("");
   const [language, setLanguage] = useState("en-US");
@@ -38,6 +38,7 @@ export default function EpubMetadataModal({ editor, onClose }) {
         html: editor.getHTML(),
       });
       downloadBlob(blob, fileName, "application/epub+zip");
+      onExported?.(fileName);
       onClose?.();
     } catch (err) {
       setError(err?.message || "Could not generate the EPUB file.");

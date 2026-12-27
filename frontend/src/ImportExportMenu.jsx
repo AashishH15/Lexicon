@@ -116,8 +116,21 @@ export default function ImportExportMenu({
   const [exportMode, setExportMode] = useState(null);
   const [epubOpen, setEpubOpen] = useState(false);
   const [docxOpen, setDocxOpen] = useState(false);
+  const [exportToast, setExportToast] = useState(null);
+  const exportToastTimerRef = useRef(null);
   const containerRef = useRef(null);
   const fileInputRef = useRef(null);
+
+  function showExportToast(fileName) {
+    clearTimeout(exportToastTimerRef.current);
+    setExportToast(`Exported ${fileName}`);
+    exportToastTimerRef.current = setTimeout(() => {
+      exportToastTimerRef.current = null;
+      setExportToast(null);
+    }, 3200);
+  }
+
+  useEffect(() => () => clearTimeout(exportToastTimerRef.current), []);
 
   useEffect(() => {
     if (!open) return;
@@ -142,13 +155,16 @@ export default function ImportExportMenu({
         "document.html",
         "text/html"
       );
+      showExportToast("document.html");
     } else if (kind === "txt") {
       const text = htmlToPlainText(editor.getHTML());
       downloadBlob(text, "document.txt", "text/plain");
+      showExportToast("document.txt");
     } else if (kind === "md") {
       try {
         const md = exportHtmlToMarkdown(editor.getHTML());
         downloadBlob(md, "document.md", "text/markdown");
+        showExportToast("document.md");
       } catch (err) {
         onRequestConfirm?.({
           title: "Export Failed",
@@ -351,17 +367,33 @@ export default function ImportExportMenu({
           editor={editor}
           mode={exportMode}
           onClose={() => setExportMode(null)}
+          onExported={showExportToast}
         />
       )}
       {epubOpen && (
-        <EpubMetadataModal editor={editor} onClose={() => setEpubOpen(false)} />
+        <EpubMetadataModal
+          editor={editor}
+          onClose={() => setEpubOpen(false)}
+          onExported={showExportToast}
+        />
       )}
       {docxOpen && (
         <DocxExportModal
           editor={editor}
           matches={grammarMatches}
           onClose={() => setDocxOpen(false)}
+          onExported={showExportToast}
         />
+      )}
+      {exportToast && (
+        <div
+          data-testid="export-toast"
+          role="status"
+          aria-live="polite"
+          className="lex-zoom-toast lex-no-print fixed bottom-6 left-1/2 z-[70] rounded-full border border-hairline bg-white px-4 py-2 font-sans text-[12px] font-medium text-ink shadow-[0_12px_32px_-12px_rgba(17,17,17,0.28),0_2px_8px_rgba(17,17,17,0.06)]"
+        >
+          {exportToast}
+        </div>
       )}
     </div>
   );
