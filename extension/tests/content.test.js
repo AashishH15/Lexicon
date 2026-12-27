@@ -820,6 +820,7 @@ function createInputHarness(options = {}) {
   const deepRequests = [];
   const transformRequests = [];
   const clearedSquiggles = [];
+  const appliedSquiggles = [];
   const hiddenFields = [];
   let eligible = true;
   const field = {
@@ -942,7 +943,9 @@ function createInputHarness(options = {}) {
           : null,
     },
     __lexiconSquiggle: {
-      applyFieldSquiggles() {},
+      applyFieldSquiggles: (target, ranges, text) => {
+        appliedSquiggles.push({ target, ranges, text });
+      },
       clearFieldSquiggles: (target) => clearedSquiggles.push(target),
       scrollToMatch: () => true,
     },
@@ -969,6 +972,7 @@ function createInputHarness(options = {}) {
     deepRequests,
     transformRequests,
     clearedSquiggles,
+    appliedSquiggles,
     hiddenFields,
     setEligible(value) {
       eligible = value;
@@ -1015,7 +1019,7 @@ test("single-line input applies fixes, collapses newlines on AI transform, and p
   assert.equal(h.field.value, "Line one Line two");
 });
 
-test("single-line input skips auto-check below 10 chars while lexicon:get-text still works", async () => {
+test("single-line input skips auto-check below 10 chars while lexicon:get-text and lexicon:highlight still work", async () => {
   const h = createInputHarness({ value: "Meting", fireTimers: true });
   await flushDeep();
   assert.equal(h.checkRequests.length, 0);
@@ -1024,6 +1028,20 @@ test("single-line input skips auto-check below 10 chars while lexicon:get-text s
   assert.equal(response.ok, true);
   assert.equal(response.kind, "input");
   assert.equal(response.text, "Meting");
+
+  const highlighted = await h.messageHandler({
+    type: "lexicon:highlight",
+    matches: [
+      { offset: 0, length: 6, message: "Spelling typo", replacements: ["Meeting"] },
+    ],
+  });
+  assert.equal(highlighted.ok, true);
+  assert.equal(h.appliedSquiggles.length, 1);
+  assert.equal(h.appliedSquiggles[0].target, h.field);
+  assert.equal(h.appliedSquiggles[0].text, "Meting");
+  assert.equal(h.appliedSquiggles[0].ranges.length, 1);
+  assert.equal(h.appliedSquiggles[0].ranges[0].start, 0);
+  assert.equal(h.appliedSquiggles[0].ranges[0].end, 6);
 });
 
 test("MutationObserver synchronously poisons added password nodes and type mutations", async () => {
