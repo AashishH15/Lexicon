@@ -77,7 +77,12 @@ export async function runPopupAndPairingSuite(env) {
     assert.equal(popup.statusText, "Pairing required");
     assert.equal(popup.engineText, "");
     await assertPopupInvariants(browser, "unpaired-form", invariantIssues);
-    await new Promise((r) => setTimeout(r, 300));
+    // addon-smoke leaves a token that is now revoked server-side; the initial
+    // open clears it on 401. Never send /auth/handshake, and stop polling once unpaired.
+    const handshakeCalls = proxy.daemonRequests.filter((r) => r.path === "/auth/handshake");
+    assert.equal(handshakeCalls.length, 0, "Firefox must never call /auth/handshake");
+    proxy.reset();
+    await new Promise((r) => setTimeout(r, 500));
     const authNoise = proxy.daemonRequests.filter(
       (r) =>
         r.path === "/auth/handshake" ||
