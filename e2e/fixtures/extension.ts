@@ -152,6 +152,7 @@ export async function installExtensionBackendMocks(
     },
   ];
   let dictWords: string[] = [];
+  let dictRevision = 1;
   let openAiSettingsResponse: { status?: number; body: Record<string, unknown> } = {
     status: 200,
     body: { ok: true, queued: false, desktop_available: false },
@@ -222,19 +223,25 @@ export async function installExtensionBackendMocks(
         return;
       }
       if (reqPath === "/dictionary") {
-        await json({ words: dictWords, revision: 1 });
+        await json({ words: dictWords, revision: dictRevision });
         return;
       }
       if (reqPath === "/dictionary/add") {
         const word = String(body?.word || "").trim();
-        if (word && !dictWords.includes(word)) dictWords.push(word);
-        await json({ ok: true, words: dictWords, revision: 2 });
+        if (word && !dictWords.includes(word)) {
+          dictWords.push(word);
+          dictRevision += 1;
+        }
+        await json({ ok: true, words: dictWords, revision: dictRevision });
         return;
       }
       if (reqPath === "/dictionary/remove") {
         const word = String(body?.word || "").trim();
-        dictWords = dictWords.filter((w) => w !== word);
-        await json({ ok: true, words: dictWords, revision: 3 });
+        if (dictWords.includes(word)) {
+          dictWords = dictWords.filter((w) => w !== word);
+          dictRevision += 1;
+        }
+        await json({ ok: true, words: dictWords, revision: dictRevision });
         return;
       }
       if (reqPath === "/grammar/check") {
