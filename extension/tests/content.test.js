@@ -809,3 +809,278 @@ test("removed fields free their places for later fields", async () => {
   assert.ok(page.observed.has(page.fields[59]));
   assert.ok(page.checkedTexts().includes("Field 59."));
 });
+
+function createInputHarness(options = {}) {
+  let messageHandler = null;
+  let renderedOptions = null;
+  let mutationCallback = null;
+  const markedNodes = [];
+  const poisonedInputs = new Set();
+  const checkRequests = [];
+  const deepRequests = [];
+  const transformRequests = [];
+  const clearedSquiggles = [];
+  const hiddenFields = [];
+  let eligible = true;
+  const field = {
+    tagName: "INPUT",
+    isConnected: true,
+    value: options.value ?? "Subject errror line",
+    readOnly: false,
+    disabled: false,
+    listeners: new Map(),
+    getAttribute: (name) =>
+      String(name).toLowerCase() === "type" ? options.type ?? "text" : null,
+    getBoundingClientRect: () => ({
+      top: 100,
+      bottom: 138,
+      left: 40,
+      right: 440,
+      width: 400,
+      height: 38,
+    }),
+    addEventListener(type, handler) {
+      this.listeners.set(type, handler);
+    },
+    removeEventListener(type) {
+      this.listeners.delete(type);
+    },
+  };
+  const timers = [];
+  const sandbox = {
+    document: {
+      documentElement: {},
+      contains: (node) => node === field && field.isConnected,
+      addEventListener() {},
+    },
+    window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    location: { hostname: "example.test" },
+    setTimeout(callback, delay) {
+      if (delay === 0 || options.fireTimers) callback();
+      else timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout() {},
+    MutationObserver: class {
+      constructor(callback) {
+        mutationCallback = callback;
+      }
+      observe(_target, opts) {
+        sandbox.__observerOpts = opts;
+      }
+      disconnect() {}
+    },
+    browser: {
+      runtime: {
+        sendMessage(message) {
+          if (message.type === "lexicon:get-settings") {
+            return { paused: false, disabledSites: [], userDictionary: [] };
+          }
+          if (message.type === "lexicon:check-text") {
+            checkRequests.push(message);
+            return { ok: true, matches: [] };
+          }
+          if (message.type === "lexicon:deep-proofread") {
+            deepRequests.push(message);
+            return { ok: true, matches: [] };
+          }
+          if (message.type === "lexicon:transform-text") {
+            transformRequests.push(message);
+            return { ok: true, text: "Line one\nLine two" };
+          }
+          return { ok: true };
+        },
+        onMessage: {
+          addListener(handler) {
+            messageHandler = handler;
+          },
+        },
+      },
+    },
+    __lexiconEditable: {
+      MAX_FIELDS: 50,
+      detectEditableFields: () =>
+        eligible && !poisonedInputs.has(field) && !field.readOnly ? [field] : [],
+      detectEditableField: () =>
+        eligible && !poisonedInputs.has(field) && !field.readOnly ? field : null,
+      isVisible: () => true,
+      isEditableElement: (target) =>
+        eligible && !poisonedInputs.has(target) && !target.readOnly && !target.disabled,
+      isInputSizeEligible: () => true,
+      markPasswordInputs: (node) => {
+        markedNodes.push(node);
+      },
+      recordPasswordInput: (target, force) => {
+        if (force || target.getAttribute?.("type") === "password") {
+          poisonedInputs.add(target);
+        }
+      },
+      extractEditableText: (target) => ({
+        kind: "input",
+        text: String(target.value).replace(/\r\n?/g, "\n"),
+        segments: null,
+      }),
+      normalizeText: (text) => String(text).replace(/\r\n?/g, "\n"),
+      normalizeInputText: (text) =>
+        String(text).replace(/\r\n?/g, "\n").replace(/\n+/g, " "),
+      getSelection: () => null,
+      isNotionEditor: () => false,
+      isYoutubeEditor: () => false,
+      isFrameworkEditor: () => false,
+      replaceEditableRange: (target, kind, start, end, text) => {
+        const next = kind === "input" ? text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ") : text;
+        target.value = target.value.slice(0, start) + next + target.value.slice(end);
+        return true;
+      },
+      replaceEditableText: (target, kind, text) => {
+        target.value = kind === "input" ? text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ") : text;
+        return true;
+      },
+      editableFromNode: (node) =>
+        node === field && eligible && !poisonedInputs.has(field) && !field.readOnly
+          ? field
+          : null,
+    },
+    __lexiconSquiggle: {
+      applyFieldSquiggles() {},
+      clearFieldSquiggles: (target) => clearedSquiggles.push(target),
+      scrollToMatch: () => true,
+    },
+    __lexiconSuggestions: {
+      fieldInViewport: () => true,
+      isSuggestionUiFocus: () => false,
+      showField(_field, _matches, opts) {
+        renderedOptions = opts;
+      },
+      hideField: (target) => hiddenFields.push(target),
+      hideFieldMatchTooltip() {},
+      showFieldMatchTooltip() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+  return {
+    field,
+    timers,
+    markedNodes,
+    poisonedInputs,
+    checkRequests,
+    deepRequests,
+    transformRequests,
+    clearedSquiggles,
+    hiddenFields,
+    setEligible(value) {
+      eligible = value;
+    },
+    get observerOpts() {
+      return sandbox.__observerOpts;
+    },
+    get mutationCallback() {
+      return mutationCallback;
+    },
+    get messageHandler() {
+      return messageHandler;
+    },
+    get renderedOptions() {
+      return renderedOptions;
+    },
+  };
+}
+
+test("single-line input applies fixes, collapses newlines on AI transform, and passes fieldKind=input", async () => {
+  const h = createInputHarness({ value: "Subject errror line", fireTimers: true });
+  await flushDeep();
+  assert.equal(h.renderedOptions.fieldKind, "input");
+  assert.equal(h.checkRequests.length, 1);
+
+  await h.messageHandler({
+    type: "lexicon:highlight",
+    matches: [
+      { offset: 8, length: 6, message: "Spelling typo", replacements: ["error"] },
+    ],
+  });
+  h.renderedOptions.onApply(0);
+  assert.equal(h.field.value, "Subject error line");
+
+  const tr = await h.renderedOptions.onTransform("Rewrite");
+  const applied = await h.renderedOptions.onApplyTransform(
+    tr.text,
+    tr.sourceText,
+    tr.selection,
+    tr.selectedText,
+    tr.tool,
+  );
+  assert.deepEqual(plain(applied), { ok: true });
+  assert.equal(h.field.value, "Line one Line two");
+});
+
+test("single-line input skips auto-check below 10 chars while lexicon:get-text still works", async () => {
+  const h = createInputHarness({ value: "Meting", fireTimers: true });
+  await flushDeep();
+  assert.equal(h.checkRequests.length, 0);
+
+  const response = h.messageHandler({ type: "lexicon:get-text" });
+  assert.equal(response.ok, true);
+  assert.equal(response.kind, "input");
+  assert.equal(response.text, "Meting");
+});
+
+test("MutationObserver synchronously poisons added password nodes and type mutations", async () => {
+  const h = createInputHarness({ value: "Secret value here" });
+  await flushDeep();
+  assert.equal(h.observerOpts.attributes, true);
+  assert.deepEqual(plain(h.observerOpts.attributeFilter), ["type"]);
+  assert.equal(h.observerOpts.attributeOldValue, true);
+
+  // Frame-0 scan poisons existing password inputs before settings load.
+  assert.equal(h.markedNodes.length, 1);
+  h.markedNodes.length = 0;
+
+  // Newly mounted subtree is passed to markPasswordInputs synchronously before timers run.
+  const addedNode = { tagName: "DIV" };
+  h.mutationCallback([{ type: "childList", addedNodes: [addedNode] }]);
+  assert.deepEqual(h.markedNodes, [addedNode]);
+
+  // Changing type from "password" to "text" poisons the element immediately.
+  h.mutationCallback([
+    {
+      type: "attributes",
+      attributeName: "type",
+      target: h.field,
+      oldValue: "password",
+    },
+  ]);
+  assert.equal(h.poisonedInputs.has(h.field), true);
+  assert.ok(h.hiddenFields.includes(h.field));
+  assert.ok(h.clearedSquiggles.includes(h.field));
+});
+
+test("pre-send re-verification blocks check, deep proofread, and AI transform when an input becomes excluded", async () => {
+  const h = createInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  await h.messageHandler({ type: "lexicon:highlight", matches: [] });
+  assert.equal(h.checkRequests.length, 0);
+
+  // Simulate late eligibility loss (e.g. readonly / autocomplete change) right before sending.
+  h.setEligible(false);
+  await h.renderedOptions.onDeepProofread();
+  assert.equal(h.deepRequests.length, 0);
+
+  const tr = await h.renderedOptions.onTransform("Friendly");
+  assert.equal(tr.ok, false);
+  assert.equal(h.transformRequests.length, 0);
+  assert.ok(h.hiddenFields.includes(h.field));
+});
+
+test("pre-send re-verification blocks scheduled auto-check when an input becomes excluded", async () => {
+  const h = createInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  assert.equal(h.timers.length, 1);
+  h.setEligible(false);
+  h.timers.shift()();
+  await flushDeep();
+  assert.equal(h.checkRequests.length, 0);
+  assert.ok(h.hiddenFields.includes(h.field));
+});
+

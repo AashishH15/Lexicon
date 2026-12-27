@@ -12,6 +12,9 @@
   const REPROOFREAD_MS = 700;
   const FIELD_SCAN_MS = 120;
   const MAX_CONCURRENT_CHECKS = 3;
+  // Minimum trimmed length before a single-line input auto-checks.
+  // Alt+Shift+L bypasses this threshold while keeping all security checks.
+  const MIN_INPUT_TEXT_CHARS = 10;
   // Longest text for one request. Keep it equal to MAX_TEXT_CHARS in
   // background.js. This classic script cannot import that module.
   const MAX_TEXT_CHARS = 50_000;
@@ -36,6 +39,45 @@
         (field.isConnected === true ||
           (document.contains && document.contains(field))),
     );
+  }
+
+  function isTextControlKind(kind) {
+    if (typeof editable.isTextControlKind === "function") {
+      return editable.isTextControlKind(kind);
+    }
+    return kind === "textarea" || kind === "input";
+  }
+
+  function normalizeForKind(kind, text) {
+    if (kind === "input") {
+      if (typeof editable.normalizeInputText === "function") {
+        return editable.normalizeInputText(text);
+      }
+      return editable.normalizeText(text).replace(/\n+/g, " ");
+    }
+    return editable.normalizeText(text);
+  }
+
+  function isFieldStillEditable(field) {
+    if (!fieldIsAttached(field)) return false;
+    if (
+      typeof editable.isEditableElement === "function" &&
+      !editable.isEditableElement(field)
+    ) {
+      return false;
+    }
+    if (
+      field.tagName === "INPUT" &&
+      typeof editable.isInputSizeEligible === "function" &&
+      !editable.isInputSizeEligible(field)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function isInputTooShortForAutoCheck(state, text) {
+    return state.kind === "input" && String(text || "").trim().length < MIN_INPUT_TEXT_CHARS;
   }
 
   function currentSite() {
@@ -475,6 +517,11 @@
     ) {
       return;
     }
+    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      removeState(state);
+      return;
+    }
     refreshStateText(state);
     const text = state.text;
     if (!text.trim()) {
@@ -620,7 +667,7 @@
   }
 
   function rangesForMatches(state, matches) {
-    if (state.kind === "textarea") {
+    if (isTextControlKind(state.kind)) {
       return matches.map((match) => ({
         start: match.offset,
         end: match.offset + match.length,
@@ -719,6 +766,7 @@
 
   function suggestionHandlers(state) {
     return {
+      fieldKind: state.kind,
       onApply: (index) => {
         const match = state.matches && state.matches[index];
         if (match) applyMatch(state, match);
@@ -749,6 +797,11 @@
   async function transformField(state, tool) {
     if (!state.visible || !fieldIsAttached(state.field)) {
       return { ok: false, error: "The field is no longer visible." };
+    }
+    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      removeState(state);
+      return { ok: false, error: "The field is no longer eligible." };
     }
     const current = editable.extractEditableText(state.field);
     if (current.text !== state.text) {
@@ -845,11 +898,16 @@
     if (!state.visible || !fieldIsAttached(state.field)) {
       return { ok: false, error: "The field is no longer visible." };
     }
+    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      removeState(state);
+      return { ok: false, error: "The field is no longer eligible." };
+    }
     const current = editable.extractEditableText(state.field);
     if (current.text !== sourceText) {
       return { ok: false, error: "The field changed. Try again." };
     }
-    const expected = editable.normalizeText(text);
+    const expected = normalizeForKind(state.kind, text);
     const range = selectionRange(selection, sourceText);
     if (
       selectedText != null &&
@@ -1030,10 +1088,11 @@
       const wholeBlockEditor =
         editable.isNotionEditor(state.field) ||
         editable.isYoutubeEditor(state.field);
-      if (state.kind === "textarea" || wholeBlockEditor) {
+      if (isTextControlKind(state.kind) || wholeBlockEditor) {
+        const nextExpected = normalizeForKind(state.kind, expected);
         applied =
-          editable.replaceEditableText(state.field, state.kind, expected) &&
-          editable.extractEditableText(state.field).text === expected;
+          editable.replaceEditableText(state.field, state.kind, nextExpected) &&
+          editable.extractEditableText(state.field).text === nextExpected;
       } else if (state.segments) {
         const mapped = editable.matchRanges([match], state.segments);
         if (mapped.length > 0) {
@@ -1105,13 +1164,18 @@
     ) {
       return;
     }
+    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      removeState(state);
+      return;
+    }
     const current = editable.extractEditableText(state.field);
     if (current.text !== text) {
       refreshStateText(state);
       scheduleFieldCheck(state);
       return;
     }
-    if (!text.trim()) {
+    if (!text.trim() || isInputTooShortForAutoCheck(state, text)) {
       state.matches = null;
       state.checkedText = text;
       state.checking = false;
@@ -1215,7 +1279,8 @@
       !isProofreadingEnabled() ||
       !state.visible ||
       !state.text ||
-      !state.text.trim()
+      !state.text.trim() ||
+      isInputTooShortForAutoCheck(state, state.text)
     ) {
       return;
     }
@@ -1239,7 +1304,7 @@
       return;
     }
     refreshStateText(state);
-    if (!state.text.trim()) {
+    if (!state.text.trim() || isInputTooShortForAutoCheck(state, state.text)) {
       invalidateCheck(state);
       state.matches = null;
       state.checkedText = state.text;
@@ -1275,11 +1340,15 @@
   function registerVisibleField(field) {
     if (!observedFields.has(field)) return null;
     if (!isProofreadingEnabled() || !fieldIsInViewport(field)) return null;
+    if (!isFieldStillEditable(field)) {
+      unobserveCandidate(field);
+      return null;
+    }
     const state = getOrCreateState(field);
     state.visible = true;
     attachInputWatch(state);
     const changed = refreshStateText(state);
-    if (!state.text.trim()) {
+    if (!state.text.trim() || isInputTooShortForAutoCheck(state, state.text)) {
       state.matches = null;
       state.checking = false;
       state.offline = false;
@@ -1420,7 +1489,7 @@
       const requested = stateForFieldId(fieldId);
       return requested ? setActiveField(requested.field, false) : null;
     }
-    if (fieldIsAttached(activeField)) {
+    if (fieldIsAttached(activeField) && isFieldStillEditable(activeField)) {
       return setActiveField(activeField, false);
     }
     const detected = editable.detectEditableField(document);
@@ -1557,7 +1626,7 @@
           if (!state || typeof msg.text !== "string") {
             return { ok: false, error: "no-field" };
           }
-          const expected = editable.normalizeText(msg.text);
+          const expected = normalizeForKind(state.kind, msg.text);
           invalidateCheck(state);
           beginProgrammaticChange(state);
           let replaced = false;
@@ -1633,12 +1702,57 @@
     window.addEventListener("resize", queueFieldScan);
   }
   if (typeof MutationObserver === "function") {
-    const observer = new MutationObserver(queueFieldScan);
+    const observer = new MutationObserver((mutations) => {
+      if (!Array.isArray(mutations)) {
+        queueFieldScan();
+        return;
+      }
+      let shouldScan = false;
+      for (const mutation of mutations) {
+        if (mutation.type === "attributes" && mutation.attributeName === "type") {
+          const target = mutation.target;
+          if (target && target.tagName === "INPUT") {
+            const oldType =
+              mutation.oldValue == null
+                ? ""
+                : String(mutation.oldValue).trim().toLowerCase();
+            if (oldType === "password") {
+              editable.recordPasswordInput?.(target, true);
+            } else {
+              editable.recordPasswordInput?.(target);
+            }
+            if (fieldStates.has(target) && !isFieldStillEditable(target)) {
+              const tracked = fieldStates.get(target);
+              unobserveCandidate(target);
+              if (fieldStates.get(target) === tracked) removeState(tracked);
+            }
+            shouldScan = true;
+          }
+          continue;
+        }
+        if (mutation.type === "childList") {
+          shouldScan = true;
+          if (
+            mutation.addedNodes &&
+            typeof editable.markPasswordInputs === "function"
+          ) {
+            for (const node of mutation.addedNodes) {
+              editable.markPasswordInputs(node);
+            }
+          }
+        }
+      }
+      if (shouldScan) queueFieldScan();
+    });
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,
+      attributes: true,
+      attributeFilter: ["type"],
+      attributeOldValue: true,
     });
   }
+  editable.markPasswordInputs?.(document);
   document.addEventListener("selectionchange", captureActiveSelection, true);
   browser.runtime.onMessage.addListener(onMessage);
   async function loadSettings() {
@@ -1687,6 +1801,45 @@
         (field.isConnected === true ||
           (document.contains && document.contains(field))),
     );
+  }
+
+  function isTextControlKind(kind) {
+    if (typeof editable.isTextControlKind === "function") {
+      return editable.isTextControlKind(kind);
+    }
+    return kind === "textarea" || kind === "input";
+  }
+
+  function normalizeForKind(kind, text) {
+    if (kind === "input") {
+      if (typeof editable.normalizeInputText === "function") {
+        return editable.normalizeInputText(text);
+      }
+      return editable.normalizeText(text).replace(/\n+/g, " ");
+    }
+    return editable.normalizeText(text);
+  }
+
+  function isFieldStillEditable(field) {
+    if (!fieldIsAttached(field)) return false;
+    if (
+      typeof editable.isEditableElement === "function" &&
+      !editable.isEditableElement(field)
+    ) {
+      return false;
+    }
+    if (
+      field.tagName === "INPUT" &&
+      typeof editable.isInputSizeEligible === "function" &&
+      !editable.isInputSizeEligible(field)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function isInputTooShortForAutoCheck(state, text) {
+    return state.kind === "input" && String(text || "").trim().length < MIN_INPUT_TEXT_CHARS;
   }
 
   function sendRuntimeMessage(message) {
@@ -1901,7 +2054,7 @@
   }
 
   function rangesForMatches(matches, kind, segments) {
-    if (kind === "textarea") {
+    if (isTextControlKind(kind)) {
       return matches.map((m) => ({
         start: m.offset,
         end: m.offset + m.length,
@@ -2144,10 +2297,11 @@
       const wholeBlockEditor =
         editable.isNotionEditor(lastField) ||
         editable.isYoutubeEditor(lastField);
-      if (lastKind === "textarea" || wholeBlockEditor) {
+      if (isTextControlKind(lastKind) || wholeBlockEditor) {
+        const nextExpected = normalizeForKind(lastKind, expected);
         applied =
-          editable.replaceEditableText(lastField, lastKind, expected) &&
-          editable.extractEditableText(lastField).text === expected;
+          editable.replaceEditableText(lastField, lastKind, nextExpected) &&
+          editable.extractEditableText(lastField).text === nextExpected;
       } else if (lastSegments) {
         const mapped = editable.matchRanges([match], lastSegments);
         if (mapped.length > 0) {
