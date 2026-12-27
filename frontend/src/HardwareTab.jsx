@@ -671,7 +671,7 @@ export default function HardwareTab() {
                         {pkg.id === "cuda" ? "CUDA 12.4" : "Vulkan 1.3+"}
                       </span>
                       {isPkgActive ? (
-                        <span className="shrink-0 rounded bg-pale-blue-text/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-pale-blue-text">
+                        <span className="shrink-0 rounded bg-pale-blue-text/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-pale-blue-text">
                           Downloaded
                         </span>
                       ) : isPkgInstalled ? (

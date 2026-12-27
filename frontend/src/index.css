@@ -476,6 +476,12 @@
     font-size: 0.88em;
   }
 
+  /* Keep text input borders at 3.2:1+ contrast across all paper textures
+     while card dividers stay soft border-hairline. */
+  .lex-input-border {
+    border-color: #86847f;
+  }
+
   /* Drag handle grip (DragHandle extension). */
   .lex-drag-handle {
     display: flex;
@@ -487,7 +493,7 @@
     border-radius: 4px;
     background: transparent;
     cursor: grab;
-    opacity: 0.45;
+    opacity: 0.52;
     transition: opacity 150ms ease, background 150ms ease, transform 150ms ease;
     z-index: 20;
   }
@@ -1673,6 +1679,12 @@
 
   .lex-card-enter {
     animation: lex-card-in 600ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .lex-card-enter {
+      animation: none;
+    }
   }
 
   .lex-kbd {
