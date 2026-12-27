@@ -15,6 +15,7 @@ export default function useTransform() {
   const abortRef = useRef(null);
   const requestIdRef = useRef(null);
   const runIdRef = useRef(0);
+  const lastErrorRef = useRef("");
 
   const cancelActiveRequest = useCallback(() => {
     const requestId = requestIdRef.current;
@@ -32,6 +33,7 @@ export default function useTransform() {
       const runId = ++runIdRef.current;
       const requestId = newRequestId();
       setError("");
+      lastErrorRef.current = "";
       // First call of the session: flag the lazy model load as "warming".
       const warming = !warmedRef.current;
       setStatus(warming ? "warming" : "working");
@@ -59,7 +61,9 @@ export default function useTransform() {
       } catch (exc) {
         if (runIdRef.current !== runId) return null;
         if (exc.name === "AbortError") return null;
-        setError(exc.message || "Transform failed.");
+        const message = exc.message || "Transform failed.";
+        lastErrorRef.current = message;
+        setError(message);
         setStatus("error");
         return null;
       } finally {
@@ -81,6 +85,7 @@ export default function useTransform() {
   return {
     status,
     error,
+    lastErrorRef,
     run,
     cancel,
     abort: cancel,

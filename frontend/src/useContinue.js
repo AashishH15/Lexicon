@@ -228,6 +228,7 @@ export default function useContinue() {
   const [suggestion, setSuggestion] = useState("");
   const [anchor, setAnchor] = useState(null);
   const anchorRef = useRef(null);
+  const lastFailureRef = useRef(null);
 
   const dismiss = useCallback(() => {
     anchorRef.current = null;
@@ -244,9 +245,14 @@ export default function useContinue() {
 
   const request = useCallback(
     async ({ fullText, pos, language, length, temperature }) => {
+      lastFailureRef.current = null;
       const snapshotText = String(fullText ?? "");
       const context = continueContext(snapshotText, pos);
       if (!context) {
+        lastFailureRef.current = {
+          reason: "no-context",
+          message: "Write a few words first, then try Continue.",
+        };
         return null;
       }
       const at = Number.isInteger(pos)
@@ -272,6 +278,13 @@ export default function useContinue() {
         temperature: continueTemperatureValue(resolvedTemperature),
         maxTokens: continueMaxTokens(resolvedLength, variant),
       });
+      if (text == null) {
+        const errMessage = transform.lastErrorRef?.current || "";
+        lastFailureRef.current = errMessage
+          ? { reason: "error", message: errMessage }
+          : { reason: "aborted", message: "" };
+        return null;
+      }
       const echoed =
         typeof text === "string" ? stripEchoedPrefix(context, text) : "";
       // Sentence, paragraph, and auto modes cap output client-side.
@@ -284,6 +297,10 @@ export default function useContinue() {
             ? truncateSentences(echoed, CONTINUE_PARAGRAPH_MAX_SENTENCES)
             : truncateSentences(echoed, CONTINUE_PARAGRAPH_SENTENCES);
       if (!capped.trim()) {
+        lastFailureRef.current = {
+          reason: "empty",
+          message: "Continue didn't return new text. Try again.",
+        };
         return null;
       }
       anchorRef.current = { snapshotText, pos: at };
@@ -299,6 +316,7 @@ export default function useContinue() {
     anchor,
     status: transform.status,
     error: transform.error,
+    lastFailureRef,
     request,
     dismiss,
     cancel,
