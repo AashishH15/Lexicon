@@ -6,7 +6,7 @@ const test = mergeTests(extensionTest, fullstackTest);
 
 // Chrome derives this ID from the `key` field in extension/chrome/manifest.json.
 // backend/main.py pins the same origin, so a mismatch blocks the handshake.
-const PINNED_EXTENSION_ID = "egcfmlgpcidpanppnampkkdknogccpjg";
+const PINNED_EXTENSION_ID = "mpobgieneiepladgdcdmjneggffjaoai";
 
 // Lives under fullstack/ so --project=extension stays Chromium/Node-only.
 // This spec needs the real FastAPI mock (Python) plus the extension context.

@@ -26,7 +26,7 @@ import auth  # noqa: E402
 import main  # noqa: E402
 from main import app  # noqa: E402
 
-CHROME_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg"
+CHROME_EXTENSION_ORIGIN = "chrome-extension://mpobgieneiepladgdcdmjneggffjaoai"
 FIREFOX_EXTENSION_ORIGIN = "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade"
 
 
