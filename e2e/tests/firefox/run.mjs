@@ -15,11 +15,13 @@ import {
 import { runSmokeSuite } from "./smoke.mjs";
 import { runPopupAndPairingSuite } from "./popup-and-pairing.mjs";
 import { runInputFieldsSuite } from "./input-fields.mjs";
+import { runClippingAndIframesSuite } from "./clipping-and-iframes.mjs";
 
 const SUITES = [
   ["smoke", runSmokeSuite],
   ["popup-and-pairing", runPopupAndPairingSuite],
   ["input-fields", runInputFieldsSuite],
+  ["clipping-and-iframes", runClippingAndIframesSuite],
 ];
 
 async function main() {
