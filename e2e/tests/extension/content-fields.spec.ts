@@ -1327,4 +1327,71 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
       await page.locator("#lexicon-squiggle-layer .lexicon-squiggle").count(),
     ).toBe(0);
   });
+
+  test("hides and clips textarea squiggles when scrolled inside an overflow:auto container", async ({
+    extensionContext,
+    extensionBackend,
+    fixtureServer,
+  }) => {
+    extensionBackend.setMatches([
+      {
+        token: "errror",
+        message: "Possible spelling mistake.",
+        replacements: ["error"],
+        category: "TYPOS",
+      },
+    ]);
+    const page = await extensionContext.newPage();
+    const url = `${fixtureServer.url}/overflow-squiggle-clip.html`;
+    await extensionContext.route(url, (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html>
+<html>
+<head><meta charset="utf-8" /><style>
+  body { margin: 0; padding: 20px; font: 14px/24px system-ui, sans-serif; }
+  #scroll-wrap { width: 420px; height: 120px; overflow: auto; border: 2px solid #2563eb; }
+  #ta-clipped { display: block; width: 380px; height: 280px; padding: 12px; box-sizing: border-box; font: 14px/24px system-ui, sans-serif; }
+</style></head>
+<body>
+  <div id="scroll-wrap">
+    <textarea id="ta-clipped">Opening errror line inside an overflow container.</textarea>
+    <div style="height: 220px"></div>
+  </div>
+</body>
+</html>`,
+      }),
+    );
+
+    await page.goto(url);
+    await page.locator("#ta-clipped").focus();
+    const squiggles = page.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+    await expect(squiggles).toHaveCount(1);
+
+    const wrapBox = await page.evaluate(() => {
+      const el = document.getElementById("scroll-wrap")!;
+      const r = el.getBoundingClientRect();
+      return { top: r.top + 2, bottom: r.top + 2 + el.clientHeight };
+    });
+    const initialSq = await squiggles.first().boundingBox();
+    expect(initialSq).not.toBeNull();
+    expect(initialSq!.y).toBeGreaterThanOrEqual(wrapBox.top);
+    expect(initialSq!.y).toBeLessThanOrEqual(wrapBox.bottom);
+
+    // Scroll container so the top line of the textarea leaves the clip box.
+    await page.evaluate(() => {
+      document.getElementById("scroll-wrap")!.scrollTop = 120;
+    });
+    await expect(squiggles).toHaveCount(0);
+
+    // Scroll back to top and confirm the underline returns inside the container.
+    await page.evaluate(() => {
+      document.getElementById("scroll-wrap")!.scrollTop = 0;
+    });
+    await expect(squiggles).toHaveCount(1);
+    const restoredSq = await squiggles.first().boundingBox();
+    expect(restoredSq).not.toBeNull();
+    expect(restoredSq!.y).toBeGreaterThanOrEqual(wrapBox.top);
+    expect(restoredSq!.y).toBeLessThanOrEqual(wrapBox.bottom);
+  });
 });

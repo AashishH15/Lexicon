@@ -28,7 +28,7 @@ const SHIP_FILES = [
   "icons/lex-issues.svg",
   "icons/lex-error.svg",
   "icons/lex-all-clear.svg",
-  "vendor/browser-polyfill.min.js",
+  "vendor/browser-polyfill.js",
   "background.js",
   "lexStatus.js",
   "detectEditable.js",
@@ -71,6 +71,19 @@ const archivePath = packArchive(
   DIST_DIR,
   join(OUT_DIR, `lexicon-chrome-${manifest.version}.zip`),
 );
+
+// Chrome Web Store uploads should omit `key`; CWS manages the extension key.
+const cwsManifest = { ...manifest };
+delete cwsManifest.key;
+const cwsArchivePath = packArchive(
+  DIST_DIR,
+  join(OUT_DIR, `lexicon-chrome-${manifest.version}-cws.zip`),
+  {
+    overrides: new Map([
+      ["manifest.json", Buffer.from(JSON.stringify(cwsManifest, null, 2) + "\n", "utf-8")],
+    ]),
+  },
+);
 console.log(
-  `Packed ${SHIP_FILES.length} files -> ${archivePath} (${manifest.name} ${manifest.version}, manifest v${manifest.manifest_version})`,
+  `Packed ${SHIP_FILES.length} files -> ${archivePath} & ${cwsArchivePath} (${manifest.name} ${manifest.version}, manifest v${manifest.manifest_version})`,
 );

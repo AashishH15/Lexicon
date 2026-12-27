@@ -58,7 +58,7 @@ test("pinned extension ID still matches the key in the manifest", () => {
   // The backend pins this ID in its CORS allowlist.
   assert.equal(
     extensionIdFromKey(manifest.key),
-    "egcfmlgpcidpanppnampkkdknogccpjg",
+    "mpobgieneiepladgdcdmjneggffjaoai",
   );
 });
 
@@ -89,7 +89,7 @@ test("content scripts run on all sites and matching editor frames", () => {
   assert.equal(manifest.content_scripts[0].match_about_blank, true);
   assert.equal(manifest.content_scripts[0].match_origin_as_fallback, true);
   assert.deepEqual(manifest.content_scripts.flatMap((cs) => cs.js), [
-    "vendor/browser-polyfill.min.js",
+    "vendor/browser-polyfill.js",
     "lexStatus.js",
     "detectEditable.js",
     "squiggle.js",
@@ -98,10 +98,14 @@ test("content scripts run on all sites and matching editor frames", () => {
   ]);
 });
 
-test("required permissions stay minimal; everything else is optional", () => {
-  assert.deepEqual(manifest.permissions.sort(), ["activeTab", "scripting", "storage"]);
+test("required permissions stay minimal with no extra host permissions", () => {
+  assert.deepEqual(manifest.permissions.sort(), ["activeTab", "storage"]);
   assert.equal("host_permissions" in manifest, false, "no required host permissions");
-  assert.deepEqual(manifest.optional_host_permissions, ["http://*/*", "https://*/*"]);
+  assert.equal(
+    "optional_host_permissions" in manifest,
+    false,
+    "no unused optional host permissions",
+  );
 });
 
 test("status icons are web-accessible to content-page badges", () => {
@@ -150,9 +154,30 @@ test("build whitelist covers every popup asset and the vendored polyfill", () =>
   }
 });
 
-test("store zip exists and contains the dist contents", () => {
+test("store zip exists and contains POSIX-path dist contents; cws zip strips key", () => {
   const zipPath = join(EXTENSION_DIR, "dist", `lexicon-chrome-${manifest.version}.zip`);
+  const cwsZipPath = join(EXTENSION_DIR, "dist", `lexicon-chrome-${manifest.version}-cws.zip`);
   assert.ok(existsSync(zipPath), "chrome zip was not produced");
+  assert.ok(existsSync(cwsZipPath), "chrome cws zip was not produced");
+
+  const inspect = spawnSync(
+    "python",
+    [
+      "-c",
+      `import json, sys, zipfile
+for path, expect_key in [(sys.argv[1], True), (sys.argv[2], False)]:
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        assert "manifest.json" in names, f"missing root manifest in {path}"
+        assert all("\\\\" not in n for n in names), f"backslash entry in {path}"
+        m = json.loads(z.read("manifest.json").decode("utf-8"))
+        assert ("key" in m) == expect_key, f"unexpected key presence in {path}: {'key' in m}"`,
+      zipPath,
+      cwsZipPath,
+    ],
+    { encoding: "utf-8" },
+  );
+  assert.equal(inspect.status, 0, inspect.stderr || inspect.stdout);
 });
 
 test("store package carries Lexicon and third-party license notices", () => {

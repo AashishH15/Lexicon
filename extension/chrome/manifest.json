@@ -3,7 +3,7 @@
   "name": "Lexicon",
   "version": "0.1.0",
   "description": "Grammar, spelling, Tone, and rewrite suggestions from Lexicon's desktop app (local by default; desktop app required).",
-  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzOVKr6vGwxilzd7Homn7ehu/WCbuUMJZwlV5FzQt3P6Ws4mDuq1Qks8xVwb8vpNseMEwGpN+PSvtFdqqLHHHIQf6IBZGuMoD8NZAhx+YTIkzJrKClpW1Vq/qg8s1B5IlsDpGNhmHP6HdT5kcEbyLULQUjUuPym8SmXg1Y2BJAvX+/+bHHi1lBoBLEnHv4RWSIxhFOdZe8TWXYgSaQg9Rn4e1iqJQFidcqkggagHZsWRrZf0b++GH4rcfVRw4Ha+dzoR5/juRKqjqhsmVmxiNKWAZxiCSPcc4S4xVvbfJr5jAMrEvsfq4x2YPyQAlLwfPyP1zgT8OvEkmhwTly9Z0rwIDAQAB",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlNT0StjqZ0VjHl2uTfXktN+GkgFhnUW3fitMdxbb3HcBKB/nadI9m3D25CNZcV4ssz/hoCv42HpVtXgjCSRTuGhhFBRuppsqbPZ/eDNQSn/pDZMOu6KheLhWqmHryplb3nV0ldKRg5nMG+TpJlj1o9rd736uqU2+xE7y1+x3VnATyNwI/rxrL4s30jJmuQ6ir7LdS7byhyul2tBNR7e4qqAw3ZrT0P9u4l3BfAuf1jSGayZAH+9MFbbsazcwlw8rCAE7Aa+fh0Itx3b2kUSYV1Y7bxdTCfO6OQG1Nfz0gYOYF1Xx87STJgM0SnWziOhM/Rcj3Ku8iOW06jhtBtDhXQIDAQAB",
   "icons": {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
@@ -41,7 +41,7 @@
       "match_about_blank": true,
       "match_origin_as_fallback": true,
       "js": [
-        "vendor/browser-polyfill.min.js",
+        "vendor/browser-polyfill.js",
         "lexStatus.js",
         "detectEditable.js",
         "squiggle.js",
@@ -51,7 +51,7 @@
       "run_at": "document_idle"
     }
   ],
-  "permissions": ["scripting", "activeTab", "storage"],
+  "permissions": ["activeTab", "storage"],
   "web_accessible_resources": [
     {
       "resources": [
@@ -65,6 +65,5 @@
       ],
       "matches": ["<all_urls>"]
     }
-  ],
-  "optional_host_permissions": ["http://*/*", "https://*/*"]
+  ]
 }

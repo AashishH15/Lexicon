@@ -643,6 +643,17 @@ export default function App() {
   const continueIdleRef = useRef(null);
   const continueGhostSnapshotRef = useRef(null);
   const [dismissedContinue, setDismissedContinue] = useState(null);
+  const [continueNotice, setContinueNotice] = useState(null);
+  const continueNoticeTimerRef = useRef(null);
+  const showContinueNotice = useCallback((message, tone = "info") => {
+    clearTimeout(continueNoticeTimerRef.current);
+    setContinueNotice({ message, tone });
+    continueNoticeTimerRef.current = setTimeout(() => {
+      continueNoticeTimerRef.current = null;
+      setContinueNotice(null);
+    }, 4500);
+  }, []);
+  useEffect(() => () => clearTimeout(continueNoticeTimerRef.current), []);
   const continueToastHoldRef = useRef(null);
   const continueToastFadeRef = useRef(null);
   const continueToastHoveredRef = useRef(false);
@@ -3930,9 +3941,24 @@ export default function App() {
       temperature: continueTemperature,
     });
     if (!out || !editor) {
+      if (!auto && editor) {
+        const failure = continuerRef.current.lastFailureRef?.current;
+        if (failure && failure.reason !== "aborted" && failure.message) {
+          showContinueNotice(
+            failure.message,
+            failure.reason === "error" ? "error" : "info",
+          );
+        }
+      }
       return;
     }
     if (editor.getText() !== out.snapshotText) {
+      if (!auto) {
+        showContinueNotice(
+          "Document changed while Continue was running.",
+          "info",
+        );
+      }
       return;
     }
     const logged = !auto;
@@ -5358,6 +5384,33 @@ export default function App() {
             onClick={hideDismissedContinue}
             aria-label="Dismiss restore notice"
             className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted transition-colors hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ink active:scale-[0.98]"
+          >
+            <X size={12} weight="bold" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {continueNotice && (
+        <div
+          data-testid="continue-notice-toast"
+          role={continueNotice.tone === "error" ? "alert" : "status"}
+          aria-live="polite"
+          className={
+            "lex-zoom-toast lex-no-print fixed bottom-6 left-1/2 z-[65] flex items-center gap-2 rounded-full border bg-white py-2 pl-4 pr-2.5 text-[12px] font-medium shadow-[0_12px_32px_-12px_rgba(17,17,17,0.28),0_2px_8px_rgba(17,17,17,0.06)] " +
+            (continueNotice.tone === "error"
+              ? "border-amber-300 text-amber-900"
+              : "border-hairline text-ink")
+          }
+        >
+          <span>{continueNotice.message}</span>
+          <button
+            type="button"
+            onClick={() => {
+              clearTimeout(continueNoticeTimerRef.current);
+              continueNoticeTimerRef.current = null;
+              setContinueNotice(null);
+            }}
+            aria-label="Dismiss Continue notice"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted transition-colors hover:bg-canvas hover:text-ink"
           >
             <X size={12} weight="bold" aria-hidden="true" />
           </button>

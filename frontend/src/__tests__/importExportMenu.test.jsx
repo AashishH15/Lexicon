@@ -207,6 +207,9 @@ describe("ImportExportMenu — C46.5 structured dropdown", () => {
     const [html] = downloadBlob.mock.calls[0];
     expect(html).toContain("# Chapter");
     expect(html).toContain("Body text.");
+    expect(
+      document.querySelector('[data-testid="export-toast"]')?.textContent,
+    ).toBe("Exported document.md");
   });
 
   it("opens the PDF options modal for rich export", async () => {

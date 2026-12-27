@@ -49,7 +49,7 @@
       "match_about_blank": true,
       "match_origin_as_fallback": true,
       "js": [
-        "vendor/browser-polyfill.min.js",
+        "vendor/browser-polyfill.js",
         "lexStatus.js",
         "detectEditable.js",
         "squiggle.js",
@@ -59,7 +59,7 @@
       "run_at": "document_idle"
     }
   ],
-  "permissions": ["scripting", "activeTab", "storage"],
+  "permissions": ["activeTab", "storage"],
   "web_accessible_resources": [
     {
       "resources": [
@@ -73,6 +73,5 @@
       ],
       "matches": ["<all_urls>"]
     }
-  ],
-  "optional_host_permissions": ["http://*/*", "https://*/*"]
+  ]
 }

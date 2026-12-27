@@ -126,10 +126,15 @@ test("shows offline badge and messaging when backend is offline", () => {
   const sandbox = {
     document: {
       documentElement: { appendChild() {} },
+      createElementNS(_ns, tag) {
+        return this.createElement(tag);
+      },
       createElement(tag) {
+        const attributes = {};
         const el = {
           tagName: tag.toUpperCase(),
           className: "",
+          attributes,
           classList: {
             classes: new Set(),
             add(...cls) { cls.forEach((c) => this.classes.add(c)); },
@@ -146,7 +151,8 @@ test("shows offline badge and messaging when backend is offline", () => {
           replaceChildren(...nodes) { this.children = nodes; },
           addEventListener() {},
           removeEventListener() {},
-          setAttribute() {},
+          setAttribute(name, value) { attributes[name] = String(value); },
+          getAttribute(name) { return attributes[name] ?? null; },
           attachShadow() {
             rootEl = {
               children: [],
@@ -190,10 +196,15 @@ test("shows an operation error instead of an all-clear state", () => {
   const sandbox = {
     document: {
       documentElement: { appendChild() {} },
+      createElementNS(_ns, tag) {
+        return this.createElement(tag);
+      },
       createElement(tag) {
+        const attributes = {};
         const el = {
           tagName: tag.toUpperCase(),
           className: "",
+          attributes,
           classList: {
             classes: new Set(),
             add(...cls) { cls.forEach((c) => this.classes.add(c)); },
@@ -210,7 +221,8 @@ test("shows an operation error instead of an all-clear state", () => {
           replaceChildren(...nodes) { this.children = nodes; },
           addEventListener() {},
           removeEventListener() {},
-          setAttribute() {},
+          setAttribute(name, value) { attributes[name] = String(value); },
+          getAttribute(name) { return attributes[name] ?? null; },
           attachShadow() {
             rootEl = {
               children: [],
@@ -288,7 +300,13 @@ test(
       this.listeners[type] = handler;
     },
     removeEventListener() {},
-    setAttribute() {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
     scrollIntoView(options) {
       this.scrollCalls.push(options);
     },
@@ -308,6 +326,7 @@ test(
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
     },
     window: {
       innerWidth: 1000,
@@ -456,7 +475,13 @@ test("tooltip stays open briefly after squiggle deactivation so the pointer can 
     },
     addEventListener() {},
     removeEventListener() {},
-    setAttribute() {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
     remove() {},
     attachShadow() {
       rootEl = {
@@ -473,6 +498,7 @@ test("tooltip stays open briefly after squiggle deactivation so the pointer can 
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
     },
     window: {
       innerWidth: 1000,
@@ -570,7 +596,13 @@ test("Tone uses a dedicated badge popover and keeps the proofread panel clear", 
       this.listeners[type] = handler;
     },
     removeEventListener() {},
-    setAttribute() {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
     remove() {},
     attachShadow() {
       rootEl = {
@@ -587,6 +619,7 @@ test("Tone uses a dedicated badge popover and keeps the proofread panel clear", 
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
     },
     window: {
       innerWidth: 1000,
@@ -635,7 +668,8 @@ test("Tone uses a dedicated badge popover and keeps the proofread panel clear", 
     stopPropagation() {},
   });
   assert.equal(state.aiTriggerEl.children[1].textContent, "Tone");
-  assert.match(state.aiTriggerEl.children[0].innerHTML, /M252,152/);
+  assert.equal(state.aiTriggerEl.children[0].children[0].tagName, "SVG");
+  assert.match(state.aiTriggerEl.children[0].children[0].children[0].getAttribute("d"), /M252,152/);
   const ai = state.aiPanelEl.children.find((child) => child.className === "ai");
   assert.ok(ai);
   const controls = ai.children[0];
@@ -746,7 +780,13 @@ function makePanelHarness() {
       this.listeners[type] = handler;
     },
     removeEventListener() {},
-    setAttribute() {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
     remove() {},
     attachShadow() {
       rootEl = {
@@ -763,6 +803,7 @@ function makePanelHarness() {
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
     },
     window: {
       innerWidth: 1000,
@@ -954,7 +995,13 @@ function loadPanelHarness({ resize } = {}) {
       this.listeners[type] = handler;
     },
     removeEventListener() {},
-    setAttribute() {},
+    attributes: {},
+    setAttribute(name, value) {
+      this.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return this.attributes[name] ?? null;
+    },
     scrollIntoView(options) {
       this.scrollCalls.push(options);
     },
@@ -973,6 +1020,7 @@ function loadPanelHarness({ resize } = {}) {
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
     },
     window: {
       innerWidth: 1000,
@@ -1155,8 +1203,8 @@ test("panel drag handle uses the Phosphor dots icon", () => {
     String(child.className || "").includes("drag-icon"),
   );
   assert.ok(icon);
-  assert.ok(String(icon.innerHTML || "").includes("<svg"));
-  assert.ok(String(icon.innerHTML || "").includes("M76,92"));
+  assert.equal(icon.children[0].tagName, "SVG");
+  assert.ok(String(icon.children[0].children[0].getAttribute("d") || "").includes("M76,92"));
 });
 
 test("panel header offers a drag handle that moves the panel", () => {
@@ -1434,6 +1482,7 @@ function loadTooltipHarness({
     document: {
       documentElement: { appendChild() {} },
       createElement: makeElement,
+      createElementNS: (_ns, tag) => makeElement(tag),
       addEventListener(type, handler, capture) {
         documentListeners.set(type, { handler, capture: Boolean(capture) });
       },
@@ -1853,10 +1902,15 @@ test("same-match tooltip repositions when viewport size changes", () => {
   const sandbox = {
     document: {
       documentElement: { appendChild() {} },
+      createElementNS(_ns, tag) {
+        return this.createElement(tag);
+      },
       createElement(tag) {
+        const attributes = {};
         const el = {
           tagName: tag.toUpperCase(),
           className: "",
+          attributes,
           classList: {
             classes: new Set(),
             add(...classes) { classes.forEach((n) => this.classes.add(n)); },
@@ -1883,7 +1937,8 @@ test("same-match tooltip repositions when viewport size changes", () => {
           replaceChildren(...nodes) { el.children = nodes; },
           addEventListener() {},
           removeEventListener() {},
-          setAttribute() {},
+          setAttribute(name, value) { attributes[name] = String(value); },
+          getAttribute(name) { return attributes[name] ?? null; },
           remove() {},
           attachShadow() {
             return { children: [], appendChild(c) { this.children.push(c); return c; } };
@@ -2128,6 +2183,7 @@ function loadClippingHarness({
     documentElement,
     body,
     createElement: makeEl,
+    createElementNS: (_ns, tag) => makeEl(tag),
     addEventListener() {},
     removeEventListener() {},
   };

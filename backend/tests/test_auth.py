@@ -26,7 +26,7 @@ import auth  # noqa: E402
 import main  # noqa: E402
 from main import app  # noqa: E402
 
-CHROME_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg"
+CHROME_EXTENSION_ORIGIN = "chrome-extension://mpobgieneiepladgdcdmjneggffjaoai"
 FIREFOX_EXTENSION_ORIGIN = "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade"
 
 
@@ -1518,3 +1518,39 @@ def test_open_ai_settings_expires_after_ttl(client, extension_headers, monkeypat
         app.state.ai_settings_requested_at = 0.0
         app.state.ai_settings_last_triggered_at = 0.0
         app.state.desktop_ui_last_poll_at = 0.0
+
+
+def test_background_traffic_and_malformed_code_preserve_active_pairing_code(client):
+    """Unpaired probes, handshake rejects, and malformed codes must not break /auth/pair."""
+    code = create_pairing_code(client)
+
+    assert client.get("/extension/ping").status_code == 200
+    assert (
+        client.post("/auth/handshake", headers={"Origin": FIREFOX_EXTENSION_ORIGIN}).status_code
+        == 403
+    )
+    assert (
+        client.get("/dictionary", headers={"Origin": FIREFOX_EXTENSION_ORIGIN}).status_code
+        == 401
+    )
+    assert (
+        client.get("/ai/status/lite", headers={"Origin": FIREFOX_EXTENSION_ORIGIN}).status_code
+        == 401
+    )
+    for _ in range(6):
+        malformed = client.post(
+            "/auth/pair",
+            headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+            json={"code": "BAD"},
+        )
+        assert malformed.status_code == 403
+        assert malformed.json()["error"] == "invalid_pairing_code"
+
+    paired = client.post(
+        "/auth/pair",
+        headers={"Origin": FIREFOX_EXTENSION_ORIGIN},
+        json={"code": code},
+    )
+    assert paired.status_code == 200
+    assert paired.json()["ok"] is True
+    assert paired.json()["scope"] == "extension"

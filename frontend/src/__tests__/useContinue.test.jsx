@@ -21,10 +21,12 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const runMock = vi.fn();
 const cancelMock = vi.fn();
+const lastErrorRefMock = { current: "" };
 vi.mock("../useTransform.js", () => ({
   default: () => ({
     status: "idle",
     error: "",
+    lastErrorRef: lastErrorRefMock,
     run: runMock,
     cancel: cancelMock,
     abort: cancelMock,
@@ -106,6 +108,42 @@ describe("useContinue request", () => {
     });
     expect(out).toBe(null);
     expect(runMock).not.toHaveBeenCalled();
+    expect(mounted.ref.current.lastFailureRef.current).toMatchObject({
+      reason: "no-context",
+    });
+  });
+
+  it("records error, empty, and aborted failure reasons for manual Continue feedback", async () => {
+    lastErrorRefMock.current = "Transform failed: 500";
+    runMock.mockResolvedValue(null);
+    const errOut = await mounted.ref.current.request({
+      fullText: "Once upon a time",
+      pos: 16,
+      language: "en-US",
+    });
+    expect(errOut).toBe(null);
+    expect(mounted.ref.current.lastFailureRef.current).toEqual({
+      reason: "error",
+      message: "Transform failed: 500",
+    });
+
+    lastErrorRefMock.current = "";
+    const abortOut = await mounted.ref.current.request({
+      fullText: "Once upon a time",
+      pos: 16,
+      language: "en-US",
+    });
+    expect(abortOut).toBe(null);
+    expect(mounted.ref.current.lastFailureRef.current.reason).toBe("aborted");
+
+    runMock.mockResolvedValue("Once upon a time");
+    const emptyOut = await mounted.ref.current.request({
+      fullText: "Once upon a time",
+      pos: 16,
+      language: "en-US",
+    });
+    expect(emptyOut).toBe(null);
+    expect(mounted.ref.current.lastFailureRef.current.reason).toBe("empty");
   });
 
   it("dismiss clears the suggestion", async () => {

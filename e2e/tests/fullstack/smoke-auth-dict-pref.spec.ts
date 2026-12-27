@@ -3,7 +3,7 @@ import { expect, test, type FullstackEnv } from "../../fixtures/fullstack";
 
 // Chrome derives this ID from the `key` field in extension/chrome/manifest.json.
 // backend/main.py pins the same origin in EXTENSION_ORIGINS.
-const PINNED_EXTENSION_ORIGIN = "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg";
+const PINNED_EXTENSION_ORIGIN = "chrome-extension://mpobgieneiepladgdcdmjneggffjaoai";
 const FIREFOX_EXTENSION_ORIGIN =
   "moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade";
 

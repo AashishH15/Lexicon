@@ -87,6 +87,30 @@ function adviseModelKey() {
   return "2b";
 }
 
+function pickDefaultModelKey(s) {
+  if (s?.active_download?.model_key) return s.active_download.model_key;
+  const prefKey = s?.preference?.model_key;
+  if (
+    s?.preference?.backend === "bundled" &&
+    prefKey &&
+    s?.models_ready?.[prefKey]
+  ) {
+    return prefKey;
+  }
+  if (s?.model_key && s?.models_ready?.[s.model_key]) {
+    return s.model_key;
+  }
+  const recommended =
+    s?.hardware?.recommended_tier?.key || s?.gpu_info?.recommended_tier?.key;
+  if (recommended && MODEL_TIERS.some((t) => t.key === recommended)) {
+    return recommended;
+  }
+  if (s?.model_key && MODEL_TIERS.some((t) => t.key === s.model_key)) {
+    return s.model_key;
+  }
+  return adviseModelKey();
+}
+
 function describeActive(status) {
   const pref = status.preference || {
     backend: "auto",
@@ -268,6 +292,9 @@ export default function ModelManager({
     }
     if (activeDownload?.modelKey) {
       return activeDownload.modelKey;
+    }
+    if (initialStatus) {
+      return pickDefaultModelKey(initialStatus);
     }
     return adviseModelKey();
   });
@@ -498,7 +525,7 @@ export default function ModelManager({
           setLmStudioModels(s.lmstudio_models);
           if (!selectedLmStudioModel) setSelectedLmStudioModel(s.lmstudio_models[0]);
         }
-        if (!userPickedRef.current && s.model_key) setModelKey(s.model_key);
+        if (!userPickedRef.current) setModelKey(pickDefaultModelKey(s));
         if (s.preference?.ollama_model) setSelectedOllamaModel(s.preference.ollama_model);
         if (s.preference?.lmstudio_model) {
           setSelectedLmStudioModel(s.preference.lmstudio_model);
@@ -1185,7 +1212,7 @@ export default function ModelManager({
           </div>
 
           {/* Opt-in toggle (ON by default) */}
-          <div className="mt-6 flex items-center justify-between gap-4 rounded-lg border border-hairline bg-canvas px-4 py-3">
+          <div className="mt-3 flex items-center justify-between gap-4 rounded-lg border border-hairline bg-canvas px-4 py-2">
             <div>
               <p className="font-sans text-sm font-medium text-ink">
                 Download the Lexicon model

@@ -213,7 +213,11 @@ export default function OnboardingModal({
         </div>
 
         {/* Content Body */}
-        <div className="lex-scroll min-h-0 flex-1 overflow-y-auto px-6 py-6">
+        <div
+          className={`lex-scroll min-h-0 flex-1 overflow-y-auto px-6 ${
+            step === 4 ? "py-3" : "py-6"
+          }`}
+        >
           {step === 1 && (
             <div className="space-y-5">
               <div className="space-y-1.5">
@@ -480,24 +484,22 @@ export default function OnboardingModal({
           )}
 
           {step === 4 && (
-            <div className="space-y-4">
-              <div className="space-y-1">
-                <h2 className="font-serif text-2xl font-medium tracking-tight text-ink">
+            <div className="space-y-2">
+              <div className="space-y-0.5">
+                <h2 className="font-serif text-xl font-medium tracking-tight text-ink">
                   Configure Lex Assistant
                 </h2>
-                <p className="font-sans text-sm text-muted leading-relaxed">
+                <p className="font-sans text-xs text-muted leading-snug">
                   Lex is your local assistant writing companion for rewriting, tone adjustments, and summaries.
                 </p>
               </div>
 
-              <div className="pt-1">
-                <ModelManager
-                  mode="onboarding"
-                  onConfigured={onConfigured}
-                  onPreferenceChange={onPreferenceChange}
-                  renderFooter={renderStep3Footer}
-                />
-              </div>
+              <ModelManager
+                mode="onboarding"
+                onConfigured={onConfigured}
+                onPreferenceChange={onPreferenceChange}
+                renderFooter={renderStep3Footer}
+              />
             </div>
           )}
 
@@ -693,7 +695,7 @@ export default function OnboardingModal({
     const ollamaActive = status?.preference?.backend === "ollama";
     const lmStudioActive = status?.preference?.backend === "lmstudio";
     return (
-      <div className="mt-4 flex items-center justify-between border-t border-hairline pt-4">
+      <div className="mt-3 flex items-center justify-between border-t border-hairline pt-3">
         <button
           type="button"
           onClick={() => setStep(3)}
@@ -706,7 +708,7 @@ export default function OnboardingModal({
           <button
             type="button"
             onClick={() => setStep(5)}
-            className="rounded px-3 py-2 font-sans text-sm text-muted transition-colors hover:text-ink"
+            className="rounded px-3 py-1.5 font-sans text-sm text-muted transition-colors hover:text-ink"
           >
             Skip AI Setup
           </button>
@@ -718,7 +720,7 @@ export default function OnboardingModal({
             <button
               type="button"
               onClick={() => setStep(5)}
-              className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-2 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
+              className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-1.5 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
             >
               Continue <ArrowRight size={16} weight="bold" />
             </button>
@@ -727,7 +729,7 @@ export default function OnboardingModal({
               <button
                 type="button"
                 onClick={() => setStep(5)}
-                className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-2 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
+                className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-1.5 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
               >
                 Continue in Background <ArrowRight size={16} weight="bold" />
               </button>
@@ -735,7 +737,7 @@ export default function OnboardingModal({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-2 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
+                className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-1.5 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
               >
                 Download & Enable Lex
               </button>
@@ -744,7 +746,7 @@ export default function OnboardingModal({
             <button
               type="button"
               onClick={() => setStep(5)}
-              className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-2 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
+              className="flex items-center gap-1.5 rounded-lg bg-ink px-4 py-1.5 font-sans text-sm font-medium text-white transition-colors hover:bg-ink/90"
             >
               Continue <ArrowRight size={16} weight="bold" />
             </button>

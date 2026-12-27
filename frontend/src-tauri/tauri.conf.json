@@ -58,6 +58,13 @@
     ],
     "shortDescription": "Local-first grammar and AI writing assistant",
     "longDescription": "Lexicon processes writing locally by default: a downloaded local model on supported builds powers AI rewrites and LanguageTool handles proofreading. There is no account or Lexicon cloud document service; updates, model downloads, and configured servers may use the network.",
+    "category": "Productivity",
+    "linux": {
+      "deb": {
+        "section": "editors",
+        "desktopTemplate": "deb.desktop.hbs"
+      }
+    },
     "windows": {
       "nsis": {
         "displayLanguageSelector": false,

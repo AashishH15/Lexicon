@@ -56,13 +56,29 @@ const isFirefoxExtension = (
 ).startsWith("moz-extension://");
 
 // Phosphor TrashSimple, regular weight, matching the desktop app icons.
-const TRASH_SIMPLE_SVG =
-  `<svg viewBox="0 0 256 256" width="14" height="14" fill="none" ` +
-  `stroke="currentColor" stroke-width="16" stroke-linecap="round" ` +
-  `stroke-linejoin="round" aria-hidden="true" focusable="false">` +
-  `<path d="M216,48H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0,` +
-  `16-16V64h8a8,8,0,0,0,0-16ZM192,208H64V64H192ZM80,24a8,8,0,0,1,8-8h80a8,8,0,` +
-  `0,1,0,16H88A8,8,0,0,1,80,24Z"/></svg>`;
+const SVG_NS = "http://www.w3.org/2000/svg";
+const TRASH_SIMPLE_PATH =
+  "M216,48H40a8,8,0,0,0,0,16h8V208a16,16,0,0,0,16,16H192a16,16,0,0,0," +
+  "16-16V64h8a8,8,0,0,0,0-16ZM192,208H64V64H192ZM80,24a8,8,0,0,1,8-8h80a8,8,0," +
+  "0,1,0,16H88A8,8,0,0,1,80,24Z";
+
+function createTrashSimpleIcon() {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 256 256");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "16");
+  svg.setAttribute("stroke-linecap", "round");
+  svg.setAttribute("stroke-linejoin", "round");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", TRASH_SIMPLE_PATH);
+  svg.appendChild(path);
+  return svg;
+}
 
 let fieldText = "";
 let selectedText = "";
@@ -75,6 +91,7 @@ let currentSite = "";
 let monitorState = "checking";
 let settingsLoaded = false;
 let extensionPaired = false;
+let pairingStatusLoaded = !isFirefoxExtension;
 let aiSetupBusy = false;
 let operationStatus = null;
 let aiStatusSettled = false;
@@ -106,8 +123,12 @@ function setActionsEnabled(enabled) {
   rewriteBtn.disabled = !enabled;
 }
 
+function isPairingRequired() {
+  return isFirefoxExtension && pairingStatusLoaded && !extensionPaired;
+}
+
 function refreshActions() {
-  const connected = monitor.state === "connected";
+  const connected = monitor.state === "connected" && !isPairingRequired();
   const ready = fieldReady && fieldText.trim().length > 0;
   proofreadBtn.disabled =
     !connected || !ready || settings.paused || settings.siteDisabled;
@@ -151,12 +172,32 @@ function setOperationStatus(status, options = {}) {
 
 function renderLexStatus() {
   if (!lexStatusApi || !lexStatusEl || !statusIconEl) return;
+  const waitingForPairingStatus =
+    isFirefoxExtension && !pairingStatusLoaded && monitorState === "connected";
+  if (monitorState === "connected" && isPairingRequired()) {
+    lexStatusEl.className = "lex-status pairing-required";
+    lexStatusEl.dataset.lexStatus = "pairing-required";
+    lexStatusEl.setAttribute(
+      "aria-label",
+      "Pairing required. Enter a pairing code from Lexicon Settings.",
+    );
+    lexStatusEl.setAttribute("aria-busy", "false");
+    statusIconEl.src = lexStatusApi.iconUrl(lexStatusApi.LEX_STATUS.DISABLED);
+    statusIconEl.alt = "";
+    statusEl.textContent = "Pairing required";
+    if (engineEl) {
+      engineEl.textContent = "";
+      engineEl.hidden = true;
+    }
+    return;
+  }
   // One checking phase until both probes settle. Showing "ready" before
   // the engine and language arrive reads as finished while nothing is
   // usable yet, so stay checking instead.
   const baseStatus = lexStatusApi.resolveLexStatus({
     checking:
       monitorState === "checking" ||
+      waitingForPairingStatus ||
       (monitorState === "connected" && !aiStatusSettled),
     offline: monitorState === "offline",
     disabled: settings.paused || settings.siteDisabled,
@@ -289,17 +330,29 @@ async function loadPairingStatus() {
     if (!response?.ok) return;
     const wasPaired = extensionPaired;
     extensionPaired = Boolean(response.paired);
+    pairingStatusLoaded = true;
     if (pairingStatusEl && !pairingStatusEl.classList.contains("error")) {
       setPairingStatus(extensionPaired ? "Paired with Lexicon." : "");
     }
     if (wasPaired && !extensionPaired) {
+      settings.aiConfigured = null;
+      settings.engine = "";
+      settings.proofreadLanguage = "";
+      aiStatusSettled = false;
       setPairingStatus(
         "Pairing ended. Enter a new code from Lexicon Settings.",
         true,
       );
     }
     renderPairing();
+    renderSettings();
+    if (extensionPaired && !wasPaired && monitorState === "connected") {
+      syncDictionaryFromPopup();
+      loadAiStatus();
+    }
   } catch {
+    pairingStatusLoaded = true;
+    renderSettings();
     // Pairing status is optional if the background page is unavailable.
   }
 }
@@ -324,7 +377,10 @@ async function pairExtensionFromPopup() {
     }
     pairingCodeEl.value = "";
     extensionPaired = true;
+    pairingStatusLoaded = true;
+    aiStatusSettled = false;
     setPairingStatus("Paired. Lexicon will remember this browser.");
+    renderSettings();
     monitor.start();
   } catch (error) {
     const message =
@@ -353,6 +409,7 @@ function renderSettings() {
   fieldSelectEl.disabled = Boolean(settings.siteDisabled);
   const showAiSetupNotice =
     monitorState === "connected" &&
+    !isPairingRequired() &&
     !settings.siteDisabled &&
     !settings.paused &&
     settings.aiConfigured === false;
@@ -486,7 +543,7 @@ function renderDictionary() {
     remove.className = "dictionary-remove";
     remove.title = "Remove";
     remove.setAttribute("aria-label", `Remove ${word} from dictionary`);
-    remove.innerHTML = TRASH_SIMPLE_SVG;
+    remove.appendChild(createTrashSimpleIcon());
     remove.addEventListener("click", () => removeDictionaryWordFromPopup(word, remove));
     item.appendChild(remove);
     dictionaryListEl.appendChild(item);
@@ -711,8 +768,10 @@ function renderStatus(state) {
   monitorState = state;
   renderLexStatus();
   renderSettings();
-  if (state === "connected") syncDictionaryFromPopup();
-  if (state === "connected") loadAiStatus();
+  if (state === "connected" && pairingStatusLoaded && !isPairingRequired()) {
+    syncDictionaryFromPopup();
+    loadAiStatus();
+  }
   refreshField();
 }
 
@@ -722,7 +781,9 @@ const monitor = createBackendStatus({
 });
 
 async function loadAiStatus() {
-  if (monitorState !== "connected") return;
+  if (monitorState !== "connected" || !pairingStatusLoaded || isPairingRequired()) {
+    return;
+  }
   try {
     const response = await browser.runtime.sendMessage({
       type: "lexicon:get-ai-status",

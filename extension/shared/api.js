@@ -182,7 +182,27 @@ async function performHandshake(targetBaseUrl) {
   return null;
 }
 
+function isFirefoxExtensionRuntime() {
+  const url =
+    globalThis.browser?.runtime?.getURL?.("") ||
+    globalThis.chrome?.runtime?.getURL?.("") ||
+    "";
+  return url.startsWith("moz-extension://");
+}
+
+function createPairingRequiredError() {
+  const error = new Error("pairing_required");
+  error.status = 401;
+  return error;
+}
+
 async function jsonRequest(path, options = {}) {
+  if (isFirefoxExtensionRuntime() && !authToken) {
+    const storedPairedToken = await loadStoredPairedToken();
+    if (!storedPairedToken) {
+      throw createPairingRequiredError();
+    }
+  }
   const headers = Object.assign({}, options.headers);
   if (authToken) {
     headers["Authorization"] = `Bearer ${authToken}`;
@@ -193,7 +213,7 @@ async function jsonRequest(path, options = {}) {
     if (storedPairedToken) {
       // A paired token that gets 401 was revoked. Drop the local pairing.
       await clearPairedToken();
-    } else {
+    } else if (!isFirefoxExtensionRuntime()) {
       const freshToken = await performHandshake(baseUrl);
       if (freshToken) {
         const retryHeaders = Object.assign({}, options.headers, {
@@ -229,8 +249,10 @@ export async function discoverBackend() {
       const storedPairedToken = await loadStoredPairedToken();
       if (storedPairedToken) {
         authToken = storedPairedToken;
-      } else {
+      } else if (!isFirefoxExtensionRuntime()) {
         await performHandshake(baseUrl);
+      } else {
+        authToken = null;
       }
       return baseUrl;
     } catch {

@@ -499,6 +499,39 @@ describe("ModelManager Upgrade Popover & Storage Migration", () => {
     expect(badge).not.toBeNull();
     expect(badge.textContent).toContain("Recommended");
   });
+
+  it("pre-selects the hardware-recommended tier when no model is installed yet", async () => {
+    api.getAiStatus.mockResolvedValue({
+      upgrade_available: false,
+      models_ready: { "0.8b": false, "2b": false, quality: false },
+      model_key: "2b",
+      preference: { backend: "auto", model_key: "2b", device: "cpu" },
+      hardware: {
+        recommended_tier: {
+          key: "0.8b",
+          label: "Light",
+          badge: "Recommended for your hardware",
+        },
+      },
+      gpu_info: {
+        has_gpu: false,
+        recommended_tier: { key: "0.8b" },
+      },
+    });
+
+    await act(async () => {
+      root.render(<ModelManager mode="onboarding" />);
+    });
+
+    const lightCard = Array.from(container.querySelectorAll('[role="button"]')).find((el) =>
+      el.textContent.includes("Light")
+    );
+    const standardCard = Array.from(container.querySelectorAll('[role="button"]')).find((el) =>
+      el.textContent.includes("Standard")
+    );
+    expect(lightCard?.getAttribute("aria-pressed")).toBe("true");
+    expect(standardCard?.getAttribute("aria-pressed")).toBe("false");
+  });
 });
 
 describe("ModelManager tier switching feedback", () => {

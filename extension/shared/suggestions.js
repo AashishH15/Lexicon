@@ -1824,7 +1824,13 @@
     const icon = document.createElement("span");
     icon.className = className;
     icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = `<svg viewBox="0 0 256 256" focusable="false"><path d="${path}"></path></svg>`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 256 256");
+    svg.setAttribute("focusable", "false");
+    const pathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    pathEl.setAttribute("d", path);
+    svg.appendChild(pathEl);
+    icon.appendChild(svg);
     return icon;
   }
 

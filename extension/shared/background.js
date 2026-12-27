@@ -1,6 +1,6 @@
 // Background service: proofread, grammar, and AI tool requests.
 
-import "./vendor/browser-polyfill.min.js";
+import "./vendor/browser-polyfill.js";
 import {
   addDictionaryWord,
   checkGrammar,
@@ -253,7 +253,18 @@ function scheduleSettingsTask(task) {
   return next;
 }
 
+function isFirefoxRuntime() {
+  return (browser.runtime?.getURL?.("") || "").startsWith("moz-extension://");
+}
+
+async function needsPairing() {
+  return isFirefoxRuntime() && !(await hasPairedExtensionToken());
+}
+
 async function synchronizeDictionaryCore(settings) {
+  if (await needsPairing()) {
+    return { settings, synced: false, lastResult: null };
+  }
   await discoverBackend();
   if (!getBackendBaseUrl()) {
     return { settings, synced: false, lastResult: null };
@@ -485,6 +496,9 @@ async function extensionLanguage() {
   ) {
     return cachedLanguage.value;
   }
+  if (await needsPairing()) {
+    return cachedLanguage?.value || "en-US";
+  }
   try {
     await discoverBackend();
     if (!getBackendBaseUrl()) {
@@ -615,6 +629,7 @@ async function proofreadTab(tabId) {
   if (String(response.text || "").length > MAX_TEXT_CHARS) return;
 
   const result = await runTabCheck(tabId, async () => {
+    if (await needsPairing()) return null;
     const current = await synchronizeDictionary({ force: true });
     if (current.paused) return null;
     await discoverBackend();
@@ -691,6 +706,8 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       }
       try {
         await pairExtension(msg.code);
+        dictionaryLastSyncAt = 0;
+        synchronizeDictionary({ force: true }).catch(() => {});
         return { ok: true, paired: true };
       } catch (error) {
         return {
@@ -746,6 +763,14 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:get-ai-status") {
     return (async () => {
+      if (await needsPairing()) {
+        return {
+          ok: false,
+          error: "pairing_required",
+          pairingRequired: true,
+          configured: false,
+        };
+      }
       await discoverBackend();
       if (!getBackendBaseUrl()) {
         return { ok: false, error: "backend_unreachable", configured: false };
@@ -874,6 +899,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       ) {
         return { ok: false, error: "invalid-transform-request" };
       }
+      if (await needsPairing()) {
+        return { ok: false, error: "pairing_required" };
+      }
       // Express answers in JSON with five tones. Check the length first
       // with no network, then the tier, then run one model call.
       if (msg.tool === EXPRESS_TOOL) {
@@ -955,6 +983,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
       if (settings.paused) {
         return { ok: false, error: "proofreading-paused", matches: [] };
       }
+      if (await needsPairing()) {
+        return { ok: false, error: "pairing_required", matches: [] };
+      }
       if (!text.trim()) {
         return { ok: true, matches: [] };
       }
@@ -1028,6 +1059,9 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     }
     if (settings.paused) {
       return { ok: false, error: "proofreading-paused", matches: [] };
+    }
+    if (await needsPairing()) {
+      return { ok: false, error: "pairing_required", matches: [] };
     }
     if (typeof msg.text !== "string" || !msg.text.trim()) {
       return { ok: true, matches: [] };

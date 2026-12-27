@@ -110,7 +110,7 @@ app = FastAPI(lifespan=lifespan)
 # CORS filter only. It never grants a handshake token. A Firefox extension must
 # pair with a desktop-generated one-time code and send its paired bearer token.
 EXTENSION_ORIGINS = [
-    "chrome-extension://egcfmlgpcidpanppnampkkdknogccpjg",
+    "chrome-extension://mpobgieneiepladgdcdmjneggffjaoai",
 ]
 EXTENSION_ORIGIN_REGEX = (
     r"^moz-extension://[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"

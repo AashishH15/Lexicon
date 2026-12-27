@@ -18,7 +18,7 @@ const AI_PRESET_PROMPTS = [
   { label: "Callout Cards", prompt: "Style blockquotes as soft amber callout boxes with left accent borders." },
 ];
 
-export default function ExportOptionsModal({ editor, mode, onClose }) {
+export default function ExportOptionsModal({ editor, mode, onClose, onExported }) {
   const [themeId, setThemeId] = useState("");
   const [customCss, setCustomCss] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,6 +98,7 @@ export default function ExportOptionsModal({ editor, mode, onClose }) {
         const css = [theme?.css, customCss].filter(Boolean).join("\n");
         const html = await buildExportHtml(editor.getHTML(), css);
         downloadBlob(html, "document.html", "text/html");
+        onExported?.("document.html");
         onClose?.();
       }
     } catch (error) {

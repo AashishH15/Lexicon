@@ -154,10 +154,9 @@
       </p>
       <h3>Browser extension controls</h3>
       <p>
-        The beta extension requests optional HTTP/HTTPS page access. On a page
-        where access is granted, its content scripts match all URLs and frames,
-        including supported blank-frame fallbacks, and automatically scan
-        supported visible editable fields. Proofreading is enabled by default:
+        The beta extension declares content scripts on all HTTP/HTTPS URLs and
+        frames, including supported blank-frame fallbacks, and automatically
+        scans supported visible editable fields. Proofreading is enabled by default:
         a non-empty visible field is normally checked about 700 milliseconds
         after input, with at most three field checks running at once. Firefox
         142 or later is required. You can pause proofreading globally or

@@ -37,6 +37,13 @@ test("Firefox popup shows a pairing code form", () => {
   assert.ok(html.includes('id="pairing-button"'));
   assert.ok(source.includes("moz-extension://"));
   assert.ok(source.includes("lexicon:pair"));
+  assert.ok(source.includes("Pairing required"));
+  assert.ok(source.includes("pairing-required"));
+  const css = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "..", "shared", "popup.css"),
+    "utf-8",
+  );
+  assert.ok(css.includes(".lex-status.pairing-required .status"));
 });
 
 test("unconfigured AI notice exposes actionable controls and in-flight guards", () => {
