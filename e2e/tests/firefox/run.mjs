@@ -13,9 +13,11 @@ import {
   startProxy,
 } from "./harness.mjs";
 import { runSmokeSuite } from "./smoke.mjs";
+import { runPopupAndPairingSuite } from "./popup-and-pairing.mjs";
 
 const SUITES = [
   ["smoke", runSmokeSuite],
+  ["popup-and-pairing", runPopupAndPairingSuite],
 ];
 
 async function main() {
@@ -51,9 +53,10 @@ async function main() {
     const context = await browser.getWindowHandle();
     const env = { browser, daemon, proxy, extensionUuid, extensionOrigin, context };
 
-    const only = process.env.FIREFOX_SUITE?.trim();
+    const onlyRaw = process.env.FIREFOX_SUITE?.trim();
+    const onlySet = onlyRaw ? new Set(onlyRaw.split(",").map((s) => s.trim()).filter(Boolean)) : null;
     for (const [name, fn] of SUITES) {
-      if (only && name !== only) continue;
+      if (onlySet && !onlySet.has(name)) continue;
       proxy.reset();
       await fn(env);
     }
