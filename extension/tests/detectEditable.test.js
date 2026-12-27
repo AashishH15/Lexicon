@@ -1023,3 +1023,98 @@ test("extractEditableText, getSelection, and replace helpers support kind=input 
   assert.equal(input.events.length, 2);
 });
 
+test("markPasswordInputs recurses into descendant open shadow roots", () => {
+  const hiddenPw = makeInput({ attrs: { type: "password", name: "f3" } });
+  const nestedShadow = {
+    querySelectorAll: (selector) =>
+      selector.toLowerCase().includes("password") ? [hiddenPw] : [],
+  };
+  const innerHost = { shadowRoot: nestedShadow };
+  const outerShadow = {
+    querySelectorAll: (selector) => (selector === "*" ? [innerHost] : []),
+  };
+  const outerHost = { shadowRoot: outerShadow };
+  const wrapper = {
+    nodeType: 1,
+    tagName: "DIV",
+    querySelectorAll: (selector) => (selector === "*" ? [outerHost] : []),
+  };
+
+  sandbox.__lexiconEditable.markPasswordInputs(wrapper);
+  hiddenPw.getAttribute = (name) =>
+    String(name).toLowerCase() === "type" ? "text" : null;
+  hiddenPw.type = "text";
+  assert.equal(isEditableElement(hiddenPw), false);
+});
+
+test("heuristic accuracy allows Email subject while rejecting email address, trailing digits, banking tokens, and aria-labelledby secrets", () => {
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "subject", placeholder: "Email subject" },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "title", placeholder: "Email title" },
+      }),
+    ),
+    true,
+  );
+
+  for (const attrs of [
+    { placeholder: "Email address" },
+    { placeholder: "Work email" },
+    { name: "apiKey1" },
+    { name: "pin1" },
+    { name: "otp1" },
+    { name: "pw1" },
+    { name: "pwd1" },
+    { name: "password1" },
+    { name: "card_exp" },
+    { name: "bank_routing" },
+    { name: "acct_num" },
+    { name: "swift_code" },
+    { name: "sort_code" },
+    { name: "last4" },
+  ]) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type: "text", ...attrs } })),
+      false,
+      `expected ${JSON.stringify(attrs)} to be excluded`,
+    );
+  }
+
+  // Labels with Enter your PIN / email / username.
+  for (const labelText of ["Enter your PIN", "Email address", "Username"]) {
+    assert.equal(
+      isEditableElement(
+        makeInput({
+          attrs: { type: "text", name: "f1" },
+          labels: [{ textContent: labelText }],
+        }),
+      ),
+      false,
+      `expected label "${labelText}" to be excluded`,
+    );
+  }
+
+  // aria-labelledby referencing a secret label element.
+  const secretDoc = {
+    getElementById: (id) => (id === "pw-lbl" ? { textContent: "Password" } : null),
+  };
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "f2", "aria-labelledby": "pw-lbl" },
+        props: { ownerDocument: secretDoc },
+      }),
+    ),
+    false,
+  );
+});
+
+

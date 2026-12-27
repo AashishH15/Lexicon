@@ -50,10 +50,11 @@
   const SENSITIVE_AUTOCOMPLETE_PREFIX =
     /^(?:cc-|tel(?:-|$)|bday(?:-|$)|address-(?:line|level)\d|transaction-)/;
   const SENSITIVE_INPUT_ATTR_RE =
-    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing\s+number|account\s+number|bank\s+account|bankaccount|card\s+number|cardnumber|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|expiry|expiration|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|token|secret|bearer|jwt|csrf|nonce|oauth|webhook|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|session\s+id|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|captcha|recaptcha|hcaptcha|turnstile|search|query|url|uri|domain|host\s*name|endpoint|slug|permalink|redirect|callback|login|sign\s*in|user\s*name|user\s+id|userid|e\s*mail|coupon|promo|discount\s+code|voucher|gift\s+card|referral\s+code|invite\s+code|zip|postal)\b/;
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|bankaccount|swift\s*code|sort\s*code|last\s*4|card\s+number|cardnumber|card\s*exp(?:iry|iration)?|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|expiry|expiration|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|token|secret|bearer|jwt|csrf|nonce|oauth|webhook|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|session\s+id|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|captcha|recaptcha|hcaptcha|turnstile|search|query|url|uri|domain|host\s*name|endpoint|slug|permalink|redirect|callback|login|sign\s*in|user\s*name|user\s+id|userid|e\s*mail|coupon|promo|discount\s+code|voucher|gift\s+card|referral\s+code|invite\s+code|zip|postal)\b/;
   const SENSITIVE_NAME_ID_ONLY_RE = /\bpw\b/;
   const STRICT_SECRET_LABEL_RE =
-    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin\s+code|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing\s+number|account\s+number|bank\s+account|card\s+number|credit\s+card|debit\s+card|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|secret|token|bearer|jwt|captcha|recaptcha|hcaptcha|turnstile|one\s+time\s+code)\b/;
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|swift\s*code|sort\s*code|last\s*4|card\s+number|card\s*exp(?:iry|iration)?|credit\s+card|debit\s+card|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|secret|token|bearer|jwt|captcha|recaptcha|hcaptcha|turnstile|one\s+time\s+code|user\s*name|e\s*mail)\b/;
+  const BENIGN_EMAIL_PHRASE_RE = /\be\s*mail\s+(?:subject|title|heading)\b/g;
 
   // Remember any input ever observed as type="password" so "show password"
   // toggles cannot trick the extension into proofreading revealed secrets.
@@ -172,14 +173,15 @@
     return false;
   }
 
-  function markPasswordInputs(root) {
-    if (!root || root.nodeType === 3) return 0;
+  function markPasswordInputs(root, seen = new WeakSet(), recurseShadow = true) {
+    if (!root || root.nodeType === 3 || seen.has(root)) return 0;
+    seen.add(root);
     let count = 0;
     if (root.tagName === "INPUT" && recordPasswordInput(root)) {
       count += 1;
     }
-    if (root.shadowRoot) {
-      count += markPasswordInputs(root.shadowRoot);
+    if (recurseShadow && root.shadowRoot) {
+      count += markPasswordInputs(root.shadowRoot, seen, true);
     }
     if (typeof root.querySelectorAll === "function") {
       let list;
@@ -191,6 +193,19 @@
       for (const input of list) {
         if (recordPasswordInput(input, true)) count += 1;
       }
+      if (recurseShadow) {
+        let elements;
+        try {
+          elements = root.querySelectorAll("*");
+        } catch {
+          elements = [];
+        }
+        for (const el of elements) {
+          if (el && el.shadowRoot) {
+            count += markPasswordInputs(el.shadowRoot, seen, true);
+          }
+        }
+      }
     }
     return count;
   }
@@ -199,9 +214,14 @@
     return String(value || "")
       .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
       .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([a-z])([0-9])/g, "$1 $2")
       .replace(/[_.\-\[\]/\\]+/g, " ")
       .toLowerCase()
       .trim();
+  }
+
+  function scrubBenignEmailPhrases(normalized) {
+    return normalized.replace(BENIGN_EMAIL_PHRASE_RE, " ").trim();
   }
 
   function hasSensitiveAutocomplete(el) {
@@ -221,17 +241,43 @@
     return false;
   }
 
-  function hasSensitiveLabel(el) {
-    const labels = el.labels;
-    if (!labels || typeof labels[Symbol.iterator] !== "function") return false;
-    for (const label of labels) {
-      const normalized = normalizeAttrText(label?.textContent || "");
-      if (!normalized) continue;
-      if (normalized === "pin" || STRICT_SECRET_LABEL_RE.test(normalized)) {
+  function isSensitiveLabelText(rawText) {
+    const normalized = scrubBenignEmailPhrases(normalizeAttrText(rawText || ""));
+    if (!normalized) return false;
+    return STRICT_SECRET_LABEL_RE.test(normalized);
+  }
+
+  function hasSensitiveLabelledBy(el) {
+    const raw = el.getAttribute?.("aria-labelledby");
+    if (!raw) return false;
+    const doc =
+      el.ownerDocument || (typeof document !== "undefined" ? document : null);
+    if (!doc || typeof doc.getElementById !== "function") return false;
+    const root = typeof el.getRootNode === "function" ? el.getRootNode() : doc;
+    for (const id of String(raw).trim().split(/\s+/)) {
+      if (!id) continue;
+      const target =
+        (root &&
+          typeof root.getElementById === "function" &&
+          root.getElementById(id)) ||
+        doc.getElementById(id);
+      if (target && isSensitiveLabelText(target.textContent || "")) {
         return true;
       }
     }
     return false;
+  }
+
+  function hasSensitiveLabel(el) {
+    const labels = el.labels;
+    if (labels && typeof labels[Symbol.iterator] === "function") {
+      for (const label of labels) {
+        if (isSensitiveLabelText(label?.textContent || "")) {
+          return true;
+        }
+      }
+    }
+    return hasSensitiveLabelledBy(el);
   }
 
   function isSmallAuthForm(el) {
@@ -358,7 +404,8 @@
       normalizeAttrText(ariaLabelAttr),
       normalizeAttrText(placeholderAttr),
     ]) {
-      if (value && SENSITIVE_INPUT_ATTR_RE.test(value)) return true;
+      const scrubbed = value ? scrubBenignEmailPhrases(value) : "";
+      if (scrubbed && SENSITIVE_INPUT_ATTR_RE.test(scrubbed)) return true;
     }
     if (hasSensitiveLabel(el)) return true;
     if (isSmallAuthForm(el)) return true;
@@ -463,7 +510,9 @@
     function scanRoot(root) {
       if (!root || seenRoots.has(root)) return;
       seenRoots.add(root);
-      markPasswordInputs(root);
+      // Skip "*" here because scanRoot already recurses into shadow roots
+      // only when fewer than MAX_FIELDS have been collected.
+      markPasswordInputs(root, new WeakSet(), false);
       for (const selector of selectors) {
         if (fields.length >= MAX_FIELDS) return;
         let list;

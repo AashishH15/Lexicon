@@ -1084,3 +1084,298 @@ test("pre-send re-verification blocks scheduled auto-check when an input becomes
   assert.ok(h.hiddenFields.includes(h.field));
 });
 
+function createDeferredInputHarness(options = {}) {
+  let messageHandler = null;
+  let renderedOptions = null;
+  let renderedMatches = null;
+  const pendingCheck = [];
+  const pendingDeep = [];
+  const pendingTransform = [];
+  const clearedSquiggles = [];
+  const hiddenFields = [];
+  const observedRoots = [];
+  let mutationCallback = null;
+  let eligible = true;
+  const field = {
+    tagName: "INPUT",
+    isConnected: true,
+    value: options.value ?? "Subject errror line",
+    selectionStart: 0,
+    selectionEnd: 0,
+    readOnly: false,
+    disabled: false,
+    listeners: new Map(),
+    getAttribute: (name) =>
+      String(name).toLowerCase() === "type" ? options.type ?? "text" : null,
+    getBoundingClientRect: () => ({
+      top: 100,
+      bottom: 138,
+      left: 40,
+      right: 440,
+      width: 400,
+      height: 38,
+    }),
+    setSelectionRange(start, end) {
+      this.selectionStart = start;
+      this.selectionEnd = end;
+    },
+    addEventListener(type, handler) {
+      this.listeners.set(type, handler);
+    },
+    removeEventListener(type) {
+      this.listeners.delete(type);
+    },
+  };
+  const timers = [];
+  const sandbox = {
+    document: {
+      documentElement: options.documentElement || {},
+      contains: (node) => node === field && field.isConnected,
+      addEventListener() {},
+    },
+    window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    location: { hostname: "example.test" },
+    setTimeout(callback, delay) {
+      if (delay === 0) callback();
+      else timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout() {},
+    MutationObserver: class {
+      constructor(callback) {
+        mutationCallback = callback;
+      }
+      observe(target, opts) {
+        observedRoots.push({ target, opts });
+      }
+      disconnect() {}
+    },
+    browser: {
+      runtime: {
+        sendMessage(message) {
+          if (message.type === "lexicon:get-settings") {
+            return { paused: false, disabledSites: [], userDictionary: [] };
+          }
+          if (message.type === "lexicon:check-text") {
+            return new Promise((resolve) => pendingCheck.push(resolve));
+          }
+          if (message.type === "lexicon:deep-proofread") {
+            return new Promise((resolve) => pendingDeep.push(resolve));
+          }
+          if (message.type === "lexicon:transform-text") {
+            return new Promise((resolve) => pendingTransform.push(resolve));
+          }
+          return { ok: true };
+        },
+        onMessage: {
+          addListener(handler) {
+            messageHandler = handler;
+          },
+        },
+      },
+    },
+    __lexiconEditable: {
+      MAX_FIELDS: 50,
+      detectEditableFields: () =>
+        eligible && !field.readOnly && !field.disabled ? [field] : [],
+      detectEditableField: () =>
+        eligible && !field.readOnly && !field.disabled ? field : null,
+      isVisible: () => true,
+      isEditableElement: (target) =>
+        eligible && !target.readOnly && !target.disabled,
+      isInputSizeEligible: () => true,
+      markPasswordInputs() {},
+      recordPasswordInput() {},
+      extractEditableText: (target) => ({
+        kind: "input",
+        text: String(target.value).replace(/\r\n?/g, "\n"),
+        segments: null,
+      }),
+      normalizeText: (text) => String(text).replace(/\r\n?/g, "\n"),
+      normalizeInputText: (text) =>
+        String(text).replace(/\r\n?/g, "\n").replace(/\n+/g, " "),
+      getSelection: () => null,
+      isNotionEditor: () => false,
+      isYoutubeEditor: () => false,
+      isFrameworkEditor: () => false,
+      replaceEditableRange: (target, kind, start, end, text) => {
+        const next = kind === "input" ? text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ") : text;
+        target.value = target.value.slice(0, start) + next + target.value.slice(end);
+        const cursor = start + next.length;
+        target.setSelectionRange(cursor, cursor);
+        return true;
+      },
+      replaceEditableText: (target, kind, text) => {
+        target.value = kind === "input" ? text.replace(/\r\n?/g, "\n").replace(/\n+/g, " ") : text;
+        return true;
+      },
+      editableFromNode: (node) =>
+        node === field && eligible && !field.readOnly && !field.disabled
+          ? field
+          : null,
+    },
+    __lexiconSquiggle: {
+      applyFieldSquiggles() {},
+      clearFieldSquiggles: (target) => clearedSquiggles.push(target),
+      scrollToMatch: () => true,
+    },
+    __lexiconSuggestions: {
+      fieldInViewport: () => true,
+      isSuggestionUiFocus: () => false,
+      showField(_field, matches, opts) {
+        renderedMatches = matches;
+        renderedOptions = opts;
+      },
+      hideField: (target) => hiddenFields.push(target),
+      hideFieldMatchTooltip() {},
+      showFieldMatchTooltip() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+  return {
+    field,
+    timers,
+    pendingCheck,
+    pendingDeep,
+    pendingTransform,
+    clearedSquiggles,
+    hiddenFields,
+    observedRoots,
+    setEligible(value) {
+      eligible = value;
+    },
+    get mutationCallback() {
+      return mutationCallback;
+    },
+    get messageHandler() {
+      return messageHandler;
+    },
+    get renderedOptions() {
+      return renderedOptions;
+    },
+    get renderedMatches() {
+      return renderedMatches;
+    },
+    resetRenderedMatches() {
+      renderedMatches = null;
+    },
+  };
+}
+
+test("in-flight runDeepProofread does not apply matches if field becomes excluded mid-flight", async () => {
+  const h = createDeferredInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  await h.messageHandler({ type: "lexicon:highlight", matches: [] });
+
+  const deepPromise = h.renderedOptions.onDeepProofread();
+  assert.equal(h.pendingDeep.length, 1);
+
+  h.setEligible(false);
+  h.pendingDeep.shift()({
+    ok: true,
+    matches: [{ offset: 8, length: 6, message: "Deep", replacements: ["error"], deep: true }],
+  });
+  await deepPromise;
+  await flushDeep();
+
+  assert.equal(h.renderedMatches.length, 0);
+  assert.ok(h.hiddenFields.includes(h.field));
+  assert.ok(h.clearedSquiggles.includes(h.field));
+});
+
+test("in-flight runFieldCheck does not render squiggles if field becomes excluded mid-flight", async () => {
+  const h = createDeferredInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  assert.equal(h.timers.length, 1);
+  h.timers.shift()();
+  await flushDeep();
+  assert.equal(h.pendingCheck.length, 1);
+
+  h.field.readOnly = true;
+  h.resetRenderedMatches();
+  h.hiddenFields.length = 0;
+  h.pendingCheck.shift()({
+    ok: true,
+    matches: [{ offset: 8, length: 6, message: "Typo", replacements: ["error"] }],
+  });
+  await flushDeep();
+
+  assert.equal(h.renderedMatches, null);
+  assert.ok(h.hiddenFields.includes(h.field));
+});
+
+test("in-flight transformField rejects when field becomes excluded mid-flight", async () => {
+  const h = createDeferredInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  await h.messageHandler({ type: "lexicon:highlight", matches: [] });
+
+  const trPromise = h.renderedOptions.onTransform("Friendly");
+  assert.equal(h.pendingTransform.length, 1);
+
+  h.field.disabled = true;
+  h.pendingTransform.shift()({ ok: true, text: "Polished subject" });
+  const result = await trPromise;
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error, "Field is no longer editable.");
+  assert.ok(h.hiddenFields.includes(h.field));
+});
+
+test("fieldId routes and applyMatch reject a tracked input that became excluded", async () => {
+  const h = createDeferredInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  await h.messageHandler({
+    type: "lexicon:highlight",
+    matches: [{ offset: 8, length: 6, message: "Typo", replacements: ["error"] }],
+  });
+  const listed = h.messageHandler({ type: "lexicon:list-fields" });
+  assert.equal(listed.fields.length, 1);
+  const fieldId = listed.fields[0].id;
+  const savedApply = h.renderedOptions.onApply;
+
+  // Become excluded after initial tracking.
+  h.field.readOnly = true;
+  assert.equal(h.messageHandler({ type: "lexicon:list-fields" }).fields.length, 0);
+  assert.equal(h.messageHandler({ type: "lexicon:select-field", fieldId }).ok, false);
+  assert.equal(h.messageHandler({ type: "lexicon:get-text", fieldId }).ok, false);
+  assert.equal(
+    h.messageHandler({ type: "lexicon:replace-text", fieldId, text: "Mutated" }).ok,
+    false,
+  );
+  savedApply(0);
+  assert.equal(h.field.value, "Subject errror line");
+});
+
+test("applyMatch on kind=input places caret immediately after the replaced word", async () => {
+  const h = createDeferredInputHarness({ value: "Subject errror line" });
+  await flushDeep();
+  await h.messageHandler({
+    type: "lexicon:highlight",
+    matches: [{ offset: 8, length: 6, message: "Typo", replacements: ["error"] }],
+  });
+  h.renderedOptions.onApply(0);
+  assert.equal(h.field.value, "Subject error line");
+  assert.equal(h.field.selectionStart, 13);
+  assert.equal(h.field.selectionEnd, 13);
+});
+
+test("MutationObserver attaches to nested open shadow roots discovered on load and in addedNodes", async () => {
+  const nestedShadow = { querySelectorAll: () => [] };
+  const nestedHost = { shadowRoot: nestedShadow };
+  const addedShadow = { querySelectorAll: () => [nestedHost] };
+  const addedHost = { shadowRoot: addedShadow };
+  const initShadow = { querySelectorAll: () => [] };
+  const initHost = { shadowRoot: initShadow };
+  const docEl = { querySelectorAll: () => [initHost] };
+  const h = createDeferredInputHarness({ documentElement: docEl });
+  await flushDeep();
+
+  assert.ok(h.observedRoots.some((entry) => entry.target === initShadow));
+  h.mutationCallback([{ type: "childList", addedNodes: [addedHost] }]);
+  assert.ok(h.observedRoots.some((entry) => entry.target === addedShadow));
+  assert.ok(h.observedRoots.some((entry) => entry.target === nestedShadow));
+});
+
+

@@ -268,7 +268,12 @@
       ? editable.detectEditableFields(document, { visibleOnly: true })
       : [editable.detectEditableField(document)].filter(Boolean);
     const candidates = [...detected];
-    for (const state of fieldStates.values()) {
+    for (const state of [...fieldStates.values()]) {
+      if (!isFieldStillEditable(state.field)) {
+        unobserveCandidate(state.field);
+        if (fieldStates.get(state.field) === state) removeState(state);
+        continue;
+      }
       if (fieldIsInViewport(state.field)) candidates.push(state.field);
     }
     const fields = [];
@@ -276,7 +281,7 @@
     for (const field of candidates) {
       if (
         seen.has(field) ||
-        !fieldIsAttached(field) ||
+        !isFieldStillEditable(field) ||
         !editable.isVisible(field) ||
         !suggestions.fieldInViewport(field)
       ) {
@@ -476,6 +481,8 @@
   }
 
   function removeState(state) {
+    state.visible = false;
+    state.deepToken = (state.deepToken || 0) + 1;
     invalidateCheck(state);
     detachInputWatch(state);
     hideStateVisuals(state);
@@ -555,10 +562,16 @@
       response = null;
     }
     if (
-      token !== state.deepToken ||
+      fieldStates.get(state.field) !== state ||
       !state.visible ||
+      token !== state.deepToken ||
       !fieldIsAttached(state.field)
     ) {
+      return;
+    }
+    if (!isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return;
     }
     const after = editable.extractEditableText(state.field);
@@ -823,6 +836,20 @@
       tool,
       text: selection.text,
     });
+    if (
+      fieldStates.get(state.field) !== state ||
+      !state.visible ||
+      !isFieldStillEditable(state.field)
+    ) {
+      if (
+        fieldStates.get(state.field) === state &&
+        !isFieldStillEditable(state.field)
+      ) {
+        unobserveCandidate(state.field);
+        if (fieldStates.get(state.field) === state) removeState(state);
+      }
+      return { ok: false, error: "Field is no longer editable." };
+    }
     if (!response?.ok) {
       return {
         ok: false,
@@ -1062,6 +1089,11 @@
     ) {
       return;
     }
+    if (!isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      if (fieldStates.get(state.field) === state) removeState(state);
+      return;
+    }
     const replacement =
       chosenReplacement != null
         ? chosenReplacement
@@ -1090,9 +1122,29 @@
         editable.isYoutubeEditor(state.field);
       if (isTextControlKind(state.kind) || wholeBlockEditor) {
         const nextExpected = normalizeForKind(state.kind, expected);
-        applied =
-          editable.replaceEditableText(state.field, state.kind, nextExpected) &&
-          editable.extractEditableText(state.field).text === nextExpected;
+        if (
+          state.kind === "input" &&
+          typeof editable.replaceEditableRange === "function"
+        ) {
+          const nextReplacement = normalizeForKind(state.kind, replacement);
+          applied =
+            editable.replaceEditableRange(
+              state.field,
+              state.kind,
+              match.offset,
+              match.offset + match.length,
+              nextReplacement,
+            ) &&
+            editable.extractEditableText(state.field).text === nextExpected;
+        } else {
+          applied =
+            editable.replaceEditableText(
+              state.field,
+              state.kind,
+              nextExpected,
+            ) &&
+            editable.extractEditableText(state.field).text === nextExpected;
+        }
       } else if (state.segments) {
         const mapped = editable.matchRanges([match], state.segments);
         if (mapped.length > 0) {
@@ -1135,8 +1187,9 @@
       ? shiftRemaining(state.matches, match, delta)
       : state.matches.slice();
     setTimeout(() => {
-      if (!fieldIsAttached(state.field)) {
-        removeState(state);
+      if (!fieldIsAttached(state.field) || !isFieldStillEditable(state.field)) {
+        unobserveCandidate(state.field);
+        if (fieldStates.get(state.field) === state) removeState(state);
         return;
       }
       refreshStateText(state);
@@ -1194,15 +1247,32 @@
         text,
       });
     } catch {
-      if (requestToken === state.requestToken) showOffline(state);
+      if (
+        fieldStates.get(state.field) === state &&
+        state.visible &&
+        requestToken === state.requestToken
+      ) {
+        if (!isFieldStillEditable(state.field)) {
+          unobserveCandidate(state.field);
+          if (fieldStates.get(state.field) === state) removeState(state);
+          return;
+        }
+        showOffline(state);
+      }
       return;
     }
     if (
+      fieldStates.get(state.field) !== state ||
+      !state.visible ||
       requestToken !== state.requestToken ||
       !isProofreadingEnabled() ||
-      !state.visible ||
       !fieldIsAttached(state.field)
     ) {
+      return;
+    }
+    if (!isFieldStillEditable(state.field)) {
+      unobserveCandidate(state.field);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return;
     }
     const after = editable.extractEditableText(state.field);
@@ -1461,7 +1531,14 @@
   }
 
   function setActiveField(field, notify = true) {
-    if (!field || !fieldIsAttached(field)) return null;
+    if (!field || !isFieldStillEditable(field)) {
+      const tracked = field && fieldStates.get(field);
+      if (tracked) {
+        unobserveCandidate(field);
+        if (fieldStates.get(field) === tracked) removeState(tracked);
+      }
+      return null;
+    }
     const previousField = activeField;
     activeField = field;
     observeCandidate(field);
@@ -1487,10 +1564,27 @@
   function resolveActiveField(fieldId) {
     if (fieldId != null && String(fieldId)) {
       const requested = stateForFieldId(fieldId);
-      return requested ? setActiveField(requested.field, false) : null;
+      if (!requested) return null;
+      if (!isFieldStillEditable(requested.field)) {
+        unobserveCandidate(requested.field);
+        if (fieldStates.get(requested.field) === requested) {
+          removeState(requested);
+        }
+        return null;
+      }
+      return setActiveField(requested.field, false);
     }
-    if (fieldIsAttached(activeField) && isFieldStillEditable(activeField)) {
-      return setActiveField(activeField, false);
+    if (activeField) {
+      if (isFieldStillEditable(activeField)) {
+        return setActiveField(activeField, false);
+      }
+      const tracked = fieldStates.get(activeField);
+      unobserveCandidate(activeField);
+      if (tracked && fieldStates.get(activeField) === tracked) {
+        removeState(tracked);
+      } else {
+        activeField = null;
+      }
     }
     const detected = editable.detectEditableField(document);
     if (!detected) return null;
@@ -1555,6 +1649,11 @@
           const state = stateForFieldId(msg.fieldId);
           if (!state || !fieldIsInViewport(state.field)) {
             return { ok: false, error: "field-not-visible" };
+          }
+          if (!isFieldStillEditable(state.field)) {
+            unobserveCandidate(state.field);
+            if (fieldStates.get(state.field) === state) removeState(state);
+            return { ok: false, error: "field-not-editable" };
           }
           const selected = setActiveField(state.field);
           if (!selected) return { ok: false, error: "field-not-available" };
@@ -1702,6 +1801,14 @@
     window.addEventListener("resize", queueFieldScan);
   }
   if (typeof MutationObserver === "function") {
+    const observerOptions = {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["type"],
+      attributeOldValue: true,
+    };
+    const observedRoots = new WeakSet();
     const observer = new MutationObserver((mutations) => {
       if (!Array.isArray(mutations)) {
         queueFieldScan();
@@ -1732,27 +1839,51 @@
         }
         if (mutation.type === "childList") {
           shouldScan = true;
-          if (
-            mutation.addedNodes &&
-            typeof editable.markPasswordInputs === "function"
-          ) {
+          if (mutation.addedNodes) {
             for (const node of mutation.addedNodes) {
-              editable.markPasswordInputs(node);
+              editable.markPasswordInputs?.(node);
+              observeNestedShadowRoots(node);
             }
           }
         }
       }
       if (shouldScan) queueFieldScan();
     });
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["type"],
-      attributeOldValue: true,
-    });
+    const observeShadowRoot = (root) => {
+      if (!root || observedRoots.has(root)) return;
+      observedRoots.add(root);
+      editable.markPasswordInputs?.(root);
+      observer.observe(root, observerOptions);
+      if (typeof root.querySelectorAll !== "function") return;
+      let elements;
+      try {
+        elements = root.querySelectorAll("*");
+      } catch {
+        return;
+      }
+      for (const el of elements) {
+        if (el && el.shadowRoot) observeShadowRoot(el.shadowRoot);
+      }
+    };
+    const observeNestedShadowRoots = (node, seen = new WeakSet()) => {
+      if (!node || node.nodeType === 3 || seen.has(node)) return;
+      seen.add(node);
+      if (node.shadowRoot) observeShadowRoot(node.shadowRoot);
+      if (typeof node.querySelectorAll !== "function") return;
+      let elements;
+      try {
+        elements = node.querySelectorAll("*");
+      } catch {
+        return;
+      }
+      for (const el of elements) {
+        if (el && el.shadowRoot) observeShadowRoot(el.shadowRoot);
+      }
+    };
+    observeShadowRoot(document.documentElement);
+  } else {
+    editable.markPasswordInputs?.(document);
   }
-  editable.markPasswordInputs?.(document);
   document.addEventListener("selectionchange", captureActiveSelection, true);
   browser.runtime.onMessage.addListener(onMessage);
   async function loadSettings() {
@@ -1818,28 +1949,6 @@
       return editable.normalizeText(text).replace(/\n+/g, " ");
     }
     return editable.normalizeText(text);
-  }
-
-  function isFieldStillEditable(field) {
-    if (!fieldIsAttached(field)) return false;
-    if (
-      typeof editable.isEditableElement === "function" &&
-      !editable.isEditableElement(field)
-    ) {
-      return false;
-    }
-    if (
-      field.tagName === "INPUT" &&
-      typeof editable.isInputSizeEligible === "function" &&
-      !editable.isInputSizeEligible(field)
-    ) {
-      return false;
-    }
-    return true;
-  }
-
-  function isInputTooShortForAutoCheck(state, text) {
-    return state.kind === "input" && String(text || "").trim().length < MIN_INPUT_TEXT_CHARS;
   }
 
   function sendRuntimeMessage(message) {

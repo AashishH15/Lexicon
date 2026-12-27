@@ -966,11 +966,17 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
       .poll(async () => {
         const count = await squiggles.count();
         if (count < 1) return false;
-        const box = (await squiggles.first().boundingBox())!;
-        return (
-          box.x >= bounds.left - 0.5 &&
-          box.x + box.width <= bounds.right + 0.5
-        );
+        for (let i = 0; i < count; i++) {
+          const box = await squiggles.nth(i).boundingBox();
+          if (
+            !box ||
+            box.x < bounds.left - 0.5 ||
+            box.x + box.width > bounds.right + 0.5
+          ) {
+            return false;
+          }
+        }
+        return true;
       })
       .toBe(true);
 
@@ -1251,6 +1257,71 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
     for (const text of checked) {
       expect(text).not.toContain("SEN_");
     }
+    expect(await findClosedShadowRects(page, "badge")).toHaveLength(0);
+    expect(
+      await page.locator("#lexicon-squiggle-layer .lexicon-squiggle").count(),
+    ).toBe(0);
+  });
+
+  test("discards in-flight grammar check when a single-line input becomes disabled or password mid-flight", async ({
+    extensionContext,
+    extensionBackend,
+    fixtureServer,
+  }) => {
+    extensionBackend.setMatches([
+      {
+        token: "errror",
+        message: "Possible spelling mistake found.",
+        replacements: ["error"],
+        category: "TYPOS",
+      },
+    ]);
+
+    let releaseCheck: () => void = () => {};
+    let markStarted: () => void = () => {};
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      releaseCheck = resolve;
+    });
+
+    await extensionContext.route("http://127.0.0.1:18000/grammar/check", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      markStarted();
+      await gate;
+      await route.fallback();
+    });
+
+    const page = await extensionContext.newPage();
+    const url = `${fixtureServer.url}/inflight-exclude.html`;
+    await extensionContext.route(url, (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html>
+<html>
+<head><meta charset="utf-8" /><style>input{width:380px;height:38px;box-sizing:border-box}</style></head>
+<body>
+  <input id="subject-race" type="text" value="Inflight errror check line" />
+</body>
+</html>`,
+      }),
+    );
+
+    await page.goto(url);
+    await page.locator("#subject-race").focus();
+    await started;
+
+    // Mutate to password while /grammar/check is still in flight.
+    await page.evaluate(() => {
+      (document.getElementById("subject-race") as HTMLInputElement).type = "password";
+    });
+    releaseCheck();
+    await page.waitForTimeout(400);
+
     expect(await findClosedShadowRects(page, "badge")).toHaveLength(0);
     expect(
       await page.locator("#lexicon-squiggle-layer .lexicon-squiggle").count(),

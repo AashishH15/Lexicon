@@ -463,6 +463,9 @@ test("single-line input mirror uses white-space pre, no wrap, and inner-height l
   assert.equal(mirror.style.overflowWrap, "normal");
   assert.equal(mirror.style.wordBreak, "normal");
   assert.equal(mirror.style.lineHeight, "36px");
+  assert.equal(mirror.style.boxSizing, "border-box");
+  assert.equal(mirror.style.borderStyle, "solid");
+  assert.equal(mirror.style.width, "260px");
   // Listeners for scroll + input + keyup + mouseup must bind and clean up.
   for (const type of ["scroll", "input", "keyup", "mouseup"]) {
     assert.equal(field.listeners.has(type), true, `missing ${type} listener`);
@@ -481,12 +484,9 @@ test("single-line input clips squiggles and hit regions to the content box when 
     { top: 108, bottom: 126, left: 250, right: 310, width: 60, height: 18 },
   ];
   const calls = [];
-  const api = loadSquiggle();
   const field = inputField({ scrollLeft: 60 });
   // Patch mirror spans' getBoundingClientRect per span index.
   let spanIdx = 0;
-  const sandboxCreate = api;
-  void sandboxCreate;
   // Build fresh harness returning per-span rects via a custom test wrapper.
   const customSandbox = {
     document: {

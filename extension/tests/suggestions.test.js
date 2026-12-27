@@ -2924,4 +2924,52 @@ test("AI panel hides multi-line structure tools on single-line inputs", () => {
   assert.ok(!options.includes("Table"));
 });
 
+test("AI panel falls back from Summary on single-line inputs while keeping Summary on textareas", () => {
+  const api = makePanelHarness();
+  const rect = () => ({
+    top: 100,
+    left: 40,
+    right: 440,
+    bottom: 138,
+    width: 400,
+    height: 38,
+  });
+  const textarea = {
+    tagName: "TEXTAREA",
+    value: "Multi-line body.",
+    getBoundingClientRect: rect,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const input = {
+    tagName: "INPUT",
+    value: "Subject line draft.",
+    getBoundingClientRect: rect,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const handlers = {
+    onTransform: async () => ({ ok: true, text: "Refined", sourceText: "Draft" }),
+    onApplyTransform: async () => ({ ok: true }),
+  };
+
+  api.showField(textarea, [], { ...handlers, fieldKind: "textarea" });
+  const taState = api.fieldState(textarea);
+  taState.aiTool = "Summary";
+  taState.aiTriggerEl.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  const taSelect = taState.aiPanelEl.children.find((c) => c.className === "ai").children[0].children[0];
+  assert.ok(taSelect.children.map((o) => o.value).includes("Summary"));
+  assert.equal(taSelect.value, "Summary");
+
+  api.showField(input, [], { ...handlers, fieldKind: "input" });
+  const inState = api.fieldState(input);
+  inState.aiTool = "Summary";
+  inState.aiTriggerEl.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  const inSelect = inState.aiPanelEl.children.find((c) => c.className === "ai").children[0].children[0];
+  const inOptions = inSelect.children.map((o) => o.value);
+  assert.ok(!inOptions.includes("Summary"));
+  assert.equal(inSelect.value, "Friendly");
+});
+
+
 

@@ -234,6 +234,14 @@
       wordBreak: style.wordBreak,
     };
     if (field.tagName === "INPUT") {
+      const fieldRect =
+        typeof field.getBoundingClientRect === "function"
+          ? field.getBoundingClientRect()
+          : null;
+      mirrorCss.boxSizing = "border-box";
+      mirrorCss.borderStyle = "solid";
+      mirrorCss.width = `${(fieldRect && fieldRect.width) || field.offsetWidth || style.contentWidth}px`;
+      mirrorCss.height = `${(fieldRect && fieldRect.height) || field.offsetHeight || field.clientHeight}px`;
       mirrorCss.textAlign = style.textAlign;
       mirrorCss.direction = style.direction;
       mirrorCss.textTransform = style.textTransform;
