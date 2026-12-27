@@ -40,6 +40,7 @@
   }
 
   const INPUT_SYNC_EVENTS = ["scroll", "input", "keyup", "mouseup"];
+  const CLIP_OVERFLOW_VALUES = new Set(["auto", "scroll", "hidden", "clip"]);
 
   function isMirroredField(field) {
     return Boolean(
@@ -51,6 +52,117 @@
     if (field && field.tagName === "INPUT") return "input";
     if (field && field.tagName === "TEXTAREA") return "textarea";
     return "contenteditable";
+  }
+
+  function parseOverflowAxes(style) {
+    const shorthand = String(style?.overflow || "visible").trim().split(/\s+/);
+    const ox = String(style?.overflowX || shorthand[0] || "visible").toLowerCase();
+    const oy = String(
+      style?.overflowY || shorthand[1] || shorthand[0] || "visible",
+    ).toLowerCase();
+    return { ox, oy };
+  }
+
+  function hasBoxContainment(style) {
+    return /\b(layout|paint|strict|content)\b/.test(
+      String(style?.contain || ""),
+    );
+  }
+
+  function createsFixedContainingBlock(style) {
+    if (!style) return false;
+    const isSet = (value) => Boolean(value && value !== "none");
+    return (
+      isSet(style.transform) ||
+      isSet(style.filter) ||
+      isSet(style.backdropFilter) ||
+      isSet(style.perspective) ||
+      hasBoxContainment(style) ||
+      /\b(transform|filter|backdrop-filter|perspective|contain)\b/.test(
+        String(style.willChange || ""),
+      )
+    );
+  }
+
+  function parentAcrossShadow(node) {
+    if (!node) return null;
+    if (node.assignedSlot) return node.assignedSlot;
+    if (node.parentElement) return node.parentElement;
+    const root =
+      typeof node.getRootNode === "function"
+        ? node.getRootNode()
+        : node.parentNode;
+    return root && root.host ? root.host : null;
+  }
+
+  function bodyPropagatesOverflow(doc) {
+    const root = doc && doc.documentElement;
+    if (!root || typeof getComputedStyle !== "function") return false;
+    const rootStyle = getComputedStyle(root);
+    if (!rootStyle) return false;
+    const { ox, oy } = parseOverflowAxes(rootStyle);
+    return ox === "visible" && oy === "visible" && !hasBoxContainment(rootStyle);
+  }
+
+  function clipRectForAncestor(el, style) {
+    const { ox, oy } = parseOverflowAxes(style);
+    const clipX = CLIP_OVERFLOW_VALUES.has(ox);
+    const clipY = CLIP_OVERFLOW_VALUES.has(oy);
+    if (!clipX && !clipY) return null;
+    if (typeof el.getBoundingClientRect !== "function") return null;
+
+    const rect = el.getBoundingClientRect();
+    const bl = parseFloat(style.borderLeftWidth) || 0;
+    const br = parseFloat(style.borderRightWidth) || 0;
+    const bt = parseFloat(style.borderTopWidth) || 0;
+    const bb = parseFloat(style.borderBottomWidth) || 0;
+    const scaleX = el.offsetWidth > 0 && rect.width > 0 ? rect.width / el.offsetWidth : 1;
+    const scaleY = el.offsetHeight > 0 && rect.height > 0 ? rect.height / el.offsetHeight : 1;
+
+    let left = rect.left + bl * scaleX;
+    let right = rect.right - br * scaleX;
+    if (typeof el.clientWidth === "number") {
+      if (style.direction === "rtl") {
+        const outerWidth =
+          typeof el.offsetWidth === "number"
+            ? el.offsetWidth
+            : el.clientWidth + bl + br;
+        const scrollbarW = Math.max(0, outerWidth - bl - br - el.clientWidth);
+        left = rect.left + (bl + scrollbarW) * scaleX;
+        right = rect.right - br * scaleX;
+      } else {
+        right = rect.left + (bl + el.clientWidth) * scaleX;
+      }
+    }
+
+    const top = rect.top + bt * scaleY;
+    const bottom =
+      typeof el.clientHeight === "number"
+        ? rect.top + (bt + el.clientHeight) * scaleY
+        : rect.bottom - bb * scaleY;
+
+    return { clipX, clipY, left, top, right, bottom };
+  }
+
+  function viewportRect(doc) {
+    if (typeof window === "undefined") return null;
+    const root =
+      (doc && doc.documentElement) ||
+      (typeof document !== "undefined" ? document.documentElement : null);
+    const hasW = Number.isFinite(window.innerWidth);
+    const hasH = Number.isFinite(window.innerHeight);
+    if (!hasW && !hasH) return null;
+    const vw = hasW
+      ? Number.isFinite(root?.clientWidth) && root.clientWidth > 0
+        ? Math.min(window.innerWidth, root.clientWidth)
+        : window.innerWidth
+      : Infinity;
+    const vh = hasH
+      ? Number.isFinite(root?.clientHeight) && root.clientHeight > 0
+        ? Math.min(window.innerHeight, root.clientHeight)
+        : window.innerHeight
+      : Infinity;
+    return { left: hasW ? 0 : -Infinity, top: hasH ? 0 : -Infinity, right: vw, bottom: vh };
   }
 
   function inputClipRect(field) {
@@ -72,6 +184,105 @@
     };
   }
 
+  function textareaClipRect(field) {
+    const rect = field.getBoundingClientRect();
+    const computed =
+      typeof getComputedStyle === "function" ? getComputedStyle(field) : null;
+    const bl = parseFloat(computed?.borderLeftWidth) || 0;
+    const br = parseFloat(computed?.borderRightWidth) || 0;
+    const bt = parseFloat(computed?.borderTopWidth) || 0;
+    const bb = parseFloat(computed?.borderBottomWidth) || 0;
+    const scaleX = field.offsetWidth > 0 && rect.width > 0 ? rect.width / field.offsetWidth : 1;
+    const scaleY = field.offsetHeight > 0 && rect.height > 0 ? rect.height / field.offsetHeight : 1;
+    let left = rect.left + bl * scaleX;
+    let right = rect.right - br * scaleX;
+    if (typeof field.clientWidth === "number" && field.clientWidth > 0) {
+      if (computed?.direction === "rtl") {
+        const outerWidth =
+          typeof field.offsetWidth === "number" && field.offsetWidth > 0
+            ? field.offsetWidth
+            : field.clientWidth + bl + br;
+        const scrollbarW = Math.max(0, outerWidth - bl - br - field.clientWidth);
+        left = rect.left + (bl + scrollbarW) * scaleX;
+      } else {
+        right = rect.left + (bl + field.clientWidth) * scaleX;
+      }
+    }
+    const top = rect.top + bt * scaleY;
+    const bottom =
+      typeof field.clientHeight === "number" && field.clientHeight > 0
+        ? rect.top + (bt + field.clientHeight) * scaleY
+        : rect.bottom - bb * scaleY;
+    return { left, top, right, bottom };
+  }
+
+  // Returns undefined when bounds cannot be measured, null when completely clipped.
+  function fieldVisibleClipRect(field) {
+    if (!field || typeof field.getBoundingClientRect !== "function") {
+      return undefined;
+    }
+    const kind = mirroredKind(field);
+    const base =
+      kind === "input"
+        ? inputClipRect(field)
+        : kind === "textarea"
+          ? textareaClipRect(field)
+          : field.getBoundingClientRect();
+    let left = base.left;
+    let top = base.top;
+    let right = base.right;
+    let bottom = base.bottom;
+    const doc =
+      field.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const vp = viewportRect(doc);
+    if (vp) {
+      left = Math.max(left, vp.left);
+      top = Math.max(top, vp.top);
+      right = Math.min(right, vp.right);
+      bottom = Math.min(bottom, vp.bottom);
+    }
+
+    if (typeof getComputedStyle === "function") {
+      let currentPos = getComputedStyle(field)?.position || "static";
+      let el = parentAcrossShadow(field);
+      const seen = new Set();
+      while (el && !seen.has(el) && el !== doc?.documentElement) {
+        seen.add(el);
+        const style = getComputedStyle(el);
+        if (style) {
+          if (currentPos === "fixed" && !createsFixedContainingBlock(style)) {
+            el = parentAcrossShadow(el);
+            continue;
+          }
+          const skipBodyClip =
+            el === doc?.body &&
+            bodyPropagatesOverflow(doc) &&
+            !hasBoxContainment(style);
+          const clip = skipBodyClip ? null : clipRectForAncestor(el, style);
+          if (clip) {
+            if (clip.clipX) {
+              left = Math.max(left, clip.left);
+              right = Math.min(right, clip.right);
+            }
+            if (clip.clipY) {
+              top = Math.max(top, clip.top);
+              bottom = Math.min(bottom, clip.bottom);
+            }
+          }
+          if (currentPos === "fixed") {
+            currentPos = style.position || "static";
+          } else if (style.position === "fixed") {
+            currentPos = "fixed";
+          }
+        }
+        el = parentAcrossShadow(el);
+      }
+    }
+
+    if (right <= left || bottom <= top) return null;
+    return { left, top, right, bottom };
+  }
+
   function clipRectToBounds(rect, bounds) {
     if (!bounds) return rect;
     const left = Math.max(rect.left, bounds.left);
@@ -87,6 +298,16 @@
       width: right - left,
       height: bottom - top,
     };
+  }
+
+  function clipSquiggleRect(rect, clip) {
+    if (clip === undefined) return rect;
+    if (clip === null) return null;
+    // Hide the underline when its baseline leaves the clip box so partial
+    // vertical clipping never pins an orphaned line to a container border.
+    const lineTop = rect.bottom - 3;
+    if (lineTop < clip.top || lineTop > clip.bottom) return null;
+    return clipRectToBounds(rect, clip);
   }
 
   function addSquiggle(layer, rect, matchIndex, clipped = false) {
@@ -278,20 +499,23 @@
   }
 
   function positionTextarea(layer) {
-    const { field, mirror, spans, kind } = state;
+    const { field, mirror, spans } = state;
     const origin = mirrorOrigin(field);
     mirror.style.left = `${origin.left}px`;
     mirror.style.top = `${origin.top}px`;
-    const clip = kind === "input" ? inputClipRect(field) : null;
+    const clip = fieldVisibleClipRect(field);
+    if (clip === null) return;
     for (const item of spans) {
       const rawRect = item.el.getBoundingClientRect();
-      const spanRect = clip ? clipRectToBounds(rawRect, clip) : rawRect;
+      const spanRect = clipSquiggleRect(rawRect, clip);
       if (!spanRect) continue;
       addSquiggle(layer, spanRect, item.index, Boolean(clip));
     }
   }
 
   function positionContenteditable(layer) {
+    const clip = fieldVisibleClipRect(state.field);
+    if (clip === null) return;
     state.ranges.forEach((r, index) => {
       if (!r || !r.startNode || !r.endNode) return;
       const range = document.createRange();
@@ -302,7 +526,9 @@
         return;
       }
       for (const rect of range.getClientRects()) {
-        addSquiggle(layer, rect, index);
+        const clipped = clipSquiggleRect(rect, clip);
+        if (!clipped) continue;
+        addSquiggle(layer, clipped, index, Boolean(clip));
       }
     });
   }
@@ -563,20 +789,23 @@
   }
 
   function positionFieldTextarea(layer, fieldState) {
-    const { field, mirror, spans, kind } = fieldState;
+    const { field, mirror, spans } = fieldState;
     const origin = mirrorOrigin(field);
     mirror.style.left = `${origin.left}px`;
     mirror.style.top = `${origin.top}px`;
-    const clip = kind === "input" ? inputClipRect(field) : null;
+    const clip = fieldVisibleClipRect(field);
+    if (clip === null) return;
     for (const item of spans) {
       const rawRect = item.el.getBoundingClientRect();
-      const spanRect = clip ? clipRectToBounds(rawRect, clip) : rawRect;
+      const spanRect = clipSquiggleRect(rawRect, clip);
       if (!spanRect) continue;
       addFieldSquiggle(fieldState, layer, spanRect, item.index, Boolean(clip));
     }
   }
 
   function positionFieldContenteditable(layer, fieldState) {
+    const clip = fieldVisibleClipRect(fieldState.field);
+    if (clip === null) return;
     fieldState.ranges.forEach((range, index) => {
       if (!range || !range.startNode || !range.endNode) return;
       const domRange = document.createRange();
@@ -587,7 +816,9 @@
         return;
       }
       for (const rect of domRange.getClientRects()) {
-        addFieldSquiggle(fieldState, layer, rect, index);
+        const clipped = clipSquiggleRect(rect, clip);
+        if (!clipped) continue;
+        addFieldSquiggle(fieldState, layer, clipped, index, Boolean(clip));
       }
     });
   }

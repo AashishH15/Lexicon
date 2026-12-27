@@ -598,3 +598,258 @@ test("scrollToMatch adjusts scrollLeft horizontally for single-line inputs", () 
   assert.equal(field.scrollLeft, 84);
 });
 
+test("clips textarea and contenteditable squiggles against overflow:auto ancestors", () => {
+  const container = {
+    tagName: "DIV",
+    offsetWidth: 260,
+    offsetHeight: 120,
+    clientWidth: 256,
+    clientHeight: 116,
+    parentElement: null,
+    getBoundingClientRect: () => ({
+      left: 20,
+      top: 100,
+      right: 280,
+      bottom: 220,
+      width: 260,
+      height: 120,
+    }),
+  };
+  const textarea = {
+    tagName: "TEXTAREA",
+    value: "above error\nvisible error\nbelow error",
+    offsetWidth: 320,
+    offsetHeight: 240,
+    clientWidth: 316,
+    clientHeight: 236,
+    scrollTop: 0,
+    scrollLeft: 0,
+    parentElement: container,
+    getBoundingClientRect: () => ({
+      left: 22,
+      top: 60,
+      right: 342,
+      bottom: 300,
+      width: 320,
+      height: 240,
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const spanRects = [
+    // Scrolled above container inner top (102): must be hidden.
+    { left: 40, top: 70, right: 120, bottom: 90, width: 80, height: 20 },
+    // Visible but overhanging container inner right (278): must clamp to 278.
+    { left: 230, top: 140, right: 310, bottom: 160, width: 80, height: 20 },
+    // Below container inner bottom (218): baseline 227 > 218 => must be hidden.
+    { left: 40, top: 210, right: 120, bottom: 230, width: 80, height: 20 },
+  ];
+  const calls = [];
+  let spanIdx = 0;
+  let layer = null;
+  const docListeners = new Map();
+  const sandbox = {
+    document: {
+      documentElement: {
+        clientWidth: 1000,
+        clientHeight: 800,
+        appendChild(el) {
+          if (el.id === "lexicon-squiggle-layer") layer = el;
+        },
+      },
+      getElementById: () => null,
+      createElement(tag) {
+        const idx = tag === "span" ? spanIdx++ : -1;
+        return {
+          tagName: tag.toUpperCase(),
+          style: { setProperty(k, v) { this[k] = v; } },
+          offsetWidth: 0,
+          children: [],
+          classList: { add() {}, remove() {}, contains: () => false },
+          appendChild(child) { this.children.push(child); return child; },
+          replaceChildren(...children) { this.children = children; },
+          remove() {},
+          addEventListener() {},
+          removeEventListener() {},
+          getBoundingClientRect: () =>
+            idx >= 0
+              ? spanRects[idx]
+              : { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+        };
+      },
+      createTextNode: (text) => ({ textContent: text }),
+      createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [] }),
+      addEventListener(type, handler) { docListeners.set(type, handler); },
+      removeEventListener() {},
+    },
+    window: {
+      innerWidth: 1000,
+      innerHeight: 800,
+      scrollX: 0,
+      scrollY: 0,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    getComputedStyle(el) {
+      if (el === container) {
+        return {
+          overflow: "auto",
+          overflowX: "auto",
+          overflowY: "auto",
+          borderLeftWidth: "2px",
+          borderRightWidth: "2px",
+          borderTopWidth: "2px",
+          borderBottomWidth: "2px",
+          position: "static",
+        };
+      }
+      return {
+        fontSize: "14px",
+        fontFamily: "sans-serif",
+        fontStyle: "normal",
+        fontWeight: "400",
+        letterSpacing: "normal",
+        lineHeight: "20px",
+        whiteSpace: "pre-wrap",
+        overflowWrap: "break-word",
+        wordBreak: "normal",
+        paddingTop: "0px",
+        paddingRight: "0px",
+        paddingBottom: "0px",
+        paddingLeft: "0px",
+        borderTopWidth: "2px",
+        borderRightWidth: "2px",
+        borderBottomWidth: "2px",
+        borderLeftWidth: "2px",
+        position: "static",
+      };
+    },
+    requestAnimationFrame: (cb) => cb(),
+    setTimeout,
+    clearTimeout,
+    globalThis: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+
+  sandbox.__lexiconSquiggle.applyFieldSquiggles(
+    textarea,
+    [
+      { start: 0, end: 5 },
+      { start: 12, end: 17 },
+      { start: 26, end: 31 },
+    ],
+    textarea.value,
+    { onActivate: (idx) => calls.push(idx) },
+  );
+
+  assert.equal(layer.children.length, 1);
+  assert.equal(layer.children[0].style.left, "230px");
+  assert.equal(layer.children[0].style.width, "48px");
+  docListeners.get("mousedown")({ clientX: 290, clientY: 150 });
+  assert.deepEqual(calls, []);
+  docListeners.get("mousedown")({ clientX: 250, clientY: 150 });
+  assert.deepEqual(calls, [1]);
+});
+
+test("hides contenteditable squiggles clipped outside nested scroll containers", () => {
+  const outer = {
+    tagName: "DIV",
+    offsetWidth: 200,
+    offsetHeight: 100,
+    clientWidth: 196,
+    clientHeight: 96,
+    parentElement: null,
+    getBoundingClientRect: () => ({
+      left: 50,
+      top: 50,
+      right: 250,
+      bottom: 150,
+      width: 200,
+      height: 100,
+    }),
+  };
+  const field = {
+    tagName: "DIV",
+    parentElement: outer,
+    getBoundingClientRect: () => ({
+      left: 52,
+      top: 10,
+      right: 280,
+      bottom: 240,
+      width: 228,
+      height: 230,
+    }),
+  };
+  const node = { nodeType: 3 };
+  let layer = null;
+  const sandbox = {
+    document: {
+      documentElement: {
+        clientWidth: 1000,
+        clientHeight: 800,
+        appendChild(el) {
+          if (el.id === "lexicon-squiggle-layer") layer = el;
+        },
+      },
+      getElementById: () => null,
+      createElement: (tag) => ({
+        tagName: tag.toUpperCase(),
+        style: { setProperty(k, v) { this[k] = v; } },
+        children: [],
+        appendChild(c) { this.children.push(c); return c; },
+        replaceChildren(...c) { this.children = c; },
+        remove() {},
+      }),
+      createRange: () => ({
+        setStart() {},
+        setEnd() {},
+        getClientRects: () => [
+          // Above outer inner top (52).
+          { left: 60, top: 20, right: 120, bottom: 40, width: 60, height: 20 },
+          // Inside intersection (52..248 x 52..148).
+          { left: 200, top: 80, right: 270, bottom: 100, width: 70, height: 20 },
+        ],
+      }),
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    window: {
+      innerWidth: 1000,
+      innerHeight: 800,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    getComputedStyle(el) {
+      if (el === outer) {
+        return {
+          overflow: "hidden",
+          borderLeftWidth: "2px",
+          borderRightWidth: "2px",
+          borderTopWidth: "2px",
+          borderBottomWidth: "2px",
+          position: "static",
+        };
+      }
+      return { position: "static" };
+    },
+    requestAnimationFrame: (cb) => cb(),
+    setTimeout,
+    clearTimeout,
+    globalThis: {},
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+
+  sandbox.__lexiconSquiggle.applyFieldSquiggles(
+    field,
+    [{ startNode: node, startOffset: 0, endNode: node, endOffset: 5 }],
+    "hello",
+  );
+  assert.equal(layer.children.length, 1);
+  assert.equal(layer.children[0].style.left, "200px");
+  assert.equal(layer.children[0].style.width, "48px");
+});
+

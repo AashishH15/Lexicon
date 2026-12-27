@@ -240,7 +240,30 @@ export async function runClippingAndIframesSuite(env) {
   };
   const nestedBadge = await waitForCondition(() => badgeIn(inter), "nested badge inside intersection");
   assert.ok(nestedBadge.box.right <= inter.right - 3.5 && nestedBadge.box.bottom <= inter.bottom - 3.5);
-  console.log("[firefox] #83 ancestor badge clipping, sliver hide, collapse/recover, and nesting passed.");
+
+  // Scrolled overflow:auto textarea hides orphaned squiggles above the container border.
+  const taWrap = await innerBox("#wrap-ta");
+  await waitForCondition(async () => {
+    const sqs = await findNodesByClass(browser, context, "lexicon-squiggle");
+    return sqs.some((s) => s.box.y >= taWrap.top && s.box.y <= taWrap.bottom);
+  }, "textarea squiggle visible inside #wrap-ta");
+  await browser.executeScript(
+    `document.querySelector("#wrap-ta").scrollTop = 120;`,
+    [],
+  );
+  await waitForCondition(async () => {
+    const sqs = await findNodesByClass(browser, context, "lexicon-squiggle");
+    return !sqs.some((s) => s.box.y < taWrap.top && s.box.x >= taWrap.left && s.box.x <= taWrap.right);
+  }, "scrolled-out textarea squiggle clipped above #wrap-ta");
+  await browser.executeScript(
+    `document.querySelector("#wrap-ta").scrollTop = 0;`,
+    [],
+  );
+  await waitForCondition(async () => {
+    const sqs = await findNodesByClass(browser, context, "lexicon-squiggle");
+    return sqs.some((s) => s.box.y >= taWrap.top && s.box.y <= taWrap.bottom);
+  }, "textarea squiggle restored inside #wrap-ta");
+  console.log("[firefox] #83 ancestor badge + squiggle clipping, sliver hide, collapse/recover, and nesting passed.");
 
   // 2. Same-origin and cross-origin iframes (host-disabled keeps checking cross-origin subframe).
   const typeInFrame = async (frameContext, text) => {
