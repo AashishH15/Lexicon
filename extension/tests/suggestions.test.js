@@ -2850,3 +2850,126 @@ test("hides open panel, ai-panel, and tooltip cleanly when field clips out of vi
   h.api.hideField(field);
 });
 
+test("badgePosition vertically centers with 6px right inset on 32px, 38px, and 44px single-line inputs", () => {
+  const h = loadClippingHarness();
+  for (const height of [32, 38, 44]) {
+    const input = h.makeNode({
+      tagName: "INPUT",
+      rect: {
+        left: 40,
+        top: 100,
+        right: 540,
+        bottom: 100 + height,
+        width: 500,
+        height,
+      },
+    });
+    assert.deepEqual(plainPos(h.api.badgePosition(input)), {
+      left: 540 - 26 - 6,
+      top: 100 + (height - 26) / 2,
+    });
+  }
+});
+
+test("single-line input hides badge when clipped to a sliver and lifts panel above field", () => {
+  const h = loadClippingHarness({ innerWidth: 900, innerHeight: 600 });
+  const container = h.makeNode({
+    rect: { left: 20, top: 80, right: 420, bottom: 118, width: 400, height: 38 },
+    style: { overflowX: "auto", overflowY: "auto" },
+  });
+  const sliver = h.makeNode({
+    tagName: "INPUT",
+    rect: { left: 20, top: 100, right: 380, bottom: 138, width: 360, height: 38 },
+    parentElement: container,
+  });
+  assert.equal(h.api.badgePosition(sliver), null);
+
+  const badge = { left: 508, top: 506 };
+  const fieldRect = { left: 40, right: 540, top: 500, bottom: 538, height: 38 };
+  const panel = h.api.panelPosition(badge, 200, fieldRect);
+  assert.ok(panel.top + 200 <= fieldRect.top - 8);
+});
+
+test("AI panel hides multi-line structure tools on single-line inputs", () => {
+  const api = makePanelHarness();
+  const input = {
+    tagName: "INPUT",
+    value: "Subject line draft.",
+    getBoundingClientRect: () => ({
+      top: 100,
+      left: 40,
+      right: 440,
+      bottom: 138,
+      width: 400,
+      height: 38,
+    }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  api.showField(input, [], {
+    fieldKind: "input",
+    onTransform: async () => ({ ok: true, text: "Refined", sourceText: input.value }),
+    onApplyTransform: async () => ({ ok: true }),
+  });
+  const state = api.fieldState(input);
+  state.aiTriggerEl.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  const ai = state.aiPanelEl.children.find((child) => child.className === "ai");
+  const options = ai.children[0].children[0].children.map((opt) => opt.value);
+  assert.ok(options.includes("Rewrite"));
+  assert.ok(options.includes("Friendly"));
+  assert.ok(options.includes("Express in English"));
+  assert.ok(!options.includes("Summary"));
+  assert.ok(!options.includes("Key Points"));
+  assert.ok(!options.includes("List"));
+  assert.ok(!options.includes("Table"));
+});
+
+test("AI panel falls back from Summary on single-line inputs while keeping Summary on textareas", () => {
+  const api = makePanelHarness();
+  const rect = () => ({
+    top: 100,
+    left: 40,
+    right: 440,
+    bottom: 138,
+    width: 400,
+    height: 38,
+  });
+  const textarea = {
+    tagName: "TEXTAREA",
+    value: "Multi-line body.",
+    getBoundingClientRect: rect,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const input = {
+    tagName: "INPUT",
+    value: "Subject line draft.",
+    getBoundingClientRect: rect,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const handlers = {
+    onTransform: async () => ({ ok: true, text: "Refined", sourceText: "Draft" }),
+    onApplyTransform: async () => ({ ok: true }),
+  };
+
+  api.showField(textarea, [], { ...handlers, fieldKind: "textarea" });
+  const taState = api.fieldState(textarea);
+  taState.aiTool = "Summary";
+  taState.aiTriggerEl.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  const taSelect = taState.aiPanelEl.children.find((c) => c.className === "ai").children[0].children[0];
+  assert.ok(taSelect.children.map((o) => o.value).includes("Summary"));
+  assert.equal(taSelect.value, "Summary");
+
+  api.showField(input, [], { ...handlers, fieldKind: "input" });
+  const inState = api.fieldState(input);
+  inState.aiTool = "Summary";
+  inState.aiTriggerEl.listeners.click({ preventDefault() {}, stopPropagation() {} });
+  const inSelect = inState.aiPanelEl.children.find((c) => c.className === "ai").children[0].children[0];
+  const inOptions = inSelect.children.map((o) => o.value);
+  assert.ok(!inOptions.includes("Summary"));
+  assert.equal(inSelect.value, "Friendly");
+});
+
+
+

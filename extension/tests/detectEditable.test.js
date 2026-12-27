@@ -650,3 +650,471 @@ test("detectEditableFields stops when it has enough visible fields", () => {
   assert.equal(textareas.filter((field) => field.rectReads > 0).length, 50);
   assert.ok(!selectors.includes("*"));
 });
+
+function makeInput({
+  attrs = {},
+  props = {},
+  rect = { left: 20, top: 20, right: 420, bottom: 58, width: 400, height: 38 },
+  labels = [],
+  form = null,
+} = {}) {
+  const attrMap = new Map(
+    Object.entries(attrs).map(([key, value]) => [key.toLowerCase(), String(value)]),
+  );
+  return {
+    nodeType: 1,
+    tagName: "INPUT",
+    value: "",
+    disabled: false,
+    readOnly: false,
+    maxLength: -1,
+    labels,
+    form,
+    ownerDocument: fakeDoc,
+    events: [],
+    getAttribute(name) {
+      const key = String(name).toLowerCase();
+      return attrMap.has(key) ? attrMap.get(key) : null;
+    },
+    hasAttribute(name) {
+      return attrMap.has(String(name).toLowerCase());
+    },
+    getBoundingClientRect: rect ? () => ({ ...rect }) : undefined,
+    getClientRects: () => (rect && rect.width > 0 && rect.height > 0 ? [rect] : []),
+    dispatchEvent(event) {
+      this.events.push(event);
+    },
+    ...props,
+  };
+}
+
+test("selectorsForHost puts single-line text input selectors after textarea and contenteditable", () => {
+  const selectors = plain(selectorsForHost("example.com"));
+  const textareaIdx = selectors.indexOf("textarea");
+  const ceIdx = selectors.indexOf("[contenteditable='true']");
+  const inputTypeIdx = selectors.findIndex((s) =>
+    s.toLowerCase().includes("input[type='text'"),
+  );
+  const inputNoTypeIdx = selectors.indexOf("input:not([type])");
+  assert.ok(textareaIdx >= 0 && ceIdx >= 0);
+  assert.ok(inputTypeIdx > textareaIdx && inputTypeIdx > ceIdx);
+  assert.ok(inputNoTypeIdx > textareaIdx && inputNoTypeIdx > ceIdx);
+});
+
+test("isEditableElement allows eligible text inputs and omitted-type inputs", () => {
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text" } })), true);
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "TEXT" } })), true);
+  assert.equal(isEditableElement(makeInput({ attrs: {} })), true);
+  assert.equal(
+    isEditableElement(makeInput({ attrs: { type: "text", autocomplete: "off" } })),
+    true,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: {
+          type: "text",
+          name: "subject",
+          placeholder: "Key takeaways for opinion piece",
+          "aria-label": "Research title",
+          spellcheck: "false",
+        },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isEditableElement(makeInput({ attrs: { type: "text", placeholder: "Discard draft title" } })),
+    true,
+  );
+});
+
+test("isEditableElement excludes non-text, empty, and invalid input types", () => {
+  for (const type of [
+    "password",
+    "email",
+    "url",
+    "tel",
+    "number",
+    "search",
+    "hidden",
+    "date",
+    "datetime-local",
+    "time",
+    "color",
+    "range",
+    "file",
+    "checkbox",
+    "radio",
+    "submit",
+    "",
+    "passwrod",
+  ]) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type } })),
+      false,
+      `expected type="${type}" to be excluded`,
+    );
+  }
+  assert.equal(
+    isEditableElement(makeInput({ attrs: { type: "text" }, props: { type: "password" } })),
+    false,
+  );
+});
+
+test("isEditableElement excludes disabled, readonly, aria-disabled, list, non-writing roles, and inputmode", () => {
+  const excluded = [
+    makeInput({ attrs: { type: "text" }, props: { disabled: true } }),
+    makeInput({ attrs: { type: "text" }, props: { readOnly: true } }),
+    makeInput({ attrs: { type: "text", "aria-hidden": "true" } }),
+    makeInput({ attrs: { type: "text", "aria-disabled": "true" } }),
+    makeInput({ attrs: { type: "text", list: "suggestions" } }),
+    makeInput({ attrs: { type: "text", role: "searchbox" } }),
+    makeInput({ attrs: { type: "text", role: "combobox" } }),
+    makeInput({ attrs: { type: "text", role: "spinbutton" } }),
+    makeInput({ attrs: { type: "text", "aria-autocomplete": "list" } }),
+    makeInput({ attrs: { type: "text", "aria-autocomplete": "both" } }),
+    makeInput({ attrs: { type: "text", inputmode: "numeric" } }),
+    makeInput({ attrs: { type: "text", inputmode: "decimal" } }),
+    makeInput({ attrs: { type: "text", inputmode: "tel" } }),
+    makeInput({ attrs: { type: "text", inputmode: "email" } }),
+    makeInput({ attrs: { type: "text", inputmode: "url" } }),
+    makeInput({ attrs: { type: "text", inputmode: "search" } }),
+  ];
+  for (const el of excluded) {
+    assert.equal(isEditableElement(el), false);
+  }
+});
+
+test("isEditableElement excludes sensitive autocomplete tokens including multi-token lists", () => {
+  for (const ac of [
+    "current-password",
+    "new-password",
+    "one-time-code",
+    "username",
+    "email",
+    "tel",
+    "tel-national",
+    "section-home billing cc-number",
+    "shipping postal-code",
+    "cc-csc",
+    "webauthn",
+    "bday",
+    "bday-year",
+    "street-address",
+    "address-line1",
+    "given-name",
+    "family-name",
+    "name",
+    "url",
+    "transaction-amount",
+  ]) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type: "text", autocomplete: ac } })),
+      false,
+      `expected autocomplete="${ac}" to be excluded`,
+    );
+  }
+});
+
+test("isEditableElement excludes sensitive attribute patterns across camelCase, snake_case, kebab-case, and brackets", () => {
+  const cases = [
+    { name: "user_password" },
+    { name: "userPassword" },
+    { name: "pw" },
+    { id: "login_pw" },
+    { name: "form[api_key]" },
+    { name: "apiKey" },
+    { name: "OTPCode" },
+    { name: "ccNumber" },
+    { name: "form[cc_number]" },
+    { name: "cvv" },
+    { name: "cvc" },
+    { name: "ssn" },
+    { name: "passcode" },
+    { name: "pin_code" },
+    { id: "csrfToken" },
+    { id: "secretKey" },
+    { "aria-label": "Captcha response" },
+    { "aria-label": "Coupon code" },
+    { "aria-label": "Search issues" },
+    { placeholder: "Enter promo code" },
+    { placeholder: "Paste domain or URL" },
+    { placeholder: "Username or login" },
+    { placeholder: "Enter query" },
+    { placeholder: "Recovery seed phrase" },
+  ];
+  for (const attrs of cases) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type: "text", ...attrs } })),
+      false,
+      `expected ${JSON.stringify(attrs)} to be excluded`,
+    );
+  }
+  // Bare "pw" in placeholder should not trigger false positives if only checked on name/id.
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "title", id: "subject", placeholder: "PW summary" },
+      }),
+    ),
+    true,
+  );
+});
+
+test("isEditableElement checks associated labels with strict secret subset", () => {
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", id: "f1", name: "f1" },
+        labels: [{ textContent: "Password" }],
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", id: "f2", name: "f2" },
+        labels: [{ textContent: "PIN" }],
+      }),
+    ),
+    false,
+  );
+  // Helper text mentioning search/URL in a label must not block a real title field.
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", id: "post-title", name: "title" },
+        labels: [{ textContent: "Title (shown in search results)" }],
+      }),
+    ),
+    true,
+  );
+});
+
+test("isEditableElement excludes small auth forms with a password field", () => {
+  const pw = makeInput({ attrs: { type: "password", name: "secret_field" } });
+  const user = makeInput({ attrs: { type: "text", name: "f1", id: "f1" } });
+  const smallForm = {
+    querySelectorAll: (selector) => (selector === "input" ? [user, pw] : []),
+  };
+  user.form = smallForm;
+  pw.form = smallForm;
+  assert.equal(isEditableElement(user), false);
+
+  // Large form (> 3 text/password/email inputs) should not blanket-block unrelated title fields.
+  const other1 = makeInput({ attrs: { type: "text", name: "note1" } });
+  const other2 = makeInput({ attrs: { type: "text", name: "note2" } });
+  const other3 = makeInput({ attrs: { type: "text", name: "note3" } });
+  const bigForm = {
+    querySelectorAll: (selector) =>
+      selector === "input" ? [user, pw, other1, other2, other3] : [],
+  };
+  other1.form = bigForm;
+  assert.equal(isEditableElement(other1), true);
+});
+
+test("isEditableElement enforces maxLength and size thresholds while allowing 0x0 hidden boxes", () => {
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text", maxlength: "6" } })), false);
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text", maxlength: "19" } })), false);
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text", maxlength: "0" } })), false);
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text", maxlength: "20" } })), true);
+  assert.equal(isEditableElement(makeInput({ attrs: { type: "text" }, props: { maxLength: -1 } })), true);
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text" },
+        rect: { left: 0, top: 0, right: 199, bottom: 38, width: 199, height: 38 },
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text" },
+        rect: { left: 0, top: 0, right: 320, bottom: 25, width: 320, height: 25 },
+      }),
+    ),
+    false,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text" },
+        rect: { left: 0, top: 0, right: 200, bottom: 26, width: 200, height: 26 },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text" },
+        rect: { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 },
+      }),
+    ),
+    true,
+  );
+});
+
+test("password inputs stay excluded forever after dynamic type toggle to text", () => {
+  const revealed = makeInput({ attrs: { type: "password", name: "f1" } });
+  assert.equal(isEditableElement(revealed), false);
+  revealed.getAttribute = (name) => (String(name).toLowerCase() === "type" ? "text" : null);
+  revealed.type = "text";
+  assert.equal(isEditableElement(revealed), false);
+
+  const unseenAtFocus = makeInput({ attrs: { type: "password", name: "f2" } });
+  assert.equal(typeof sandbox.__lexiconEditable.markPasswordInputs, "function");
+  sandbox.__lexiconEditable.markPasswordInputs({
+    querySelectorAll: (selector) =>
+      selector.toLowerCase().includes("password") ? [unseenAtFocus] : [],
+  });
+  unseenAtFocus.getAttribute = (name) =>
+    String(name).toLowerCase() === "type" ? "text" : null;
+  unseenAtFocus.type = "text";
+  assert.equal(isEditableElement(unseenAtFocus), false);
+});
+
+test("extractEditableText, getSelection, and replace helpers support kind=input with native HTMLInputElement setter and newline collapse", () => {
+  const proto = {};
+  Object.defineProperty(proto, "value", {
+    set(value) {
+      this._nativeValue = value;
+      this.value = value;
+    },
+  });
+  const input = makeInput({
+    attrs: { type: "text" },
+    props: {
+      value: "Subject errror line",
+      selectionStart: 8,
+      selectionEnd: 14,
+      setSelectionRange(start, end) {
+        this.selectionStart = start;
+        this.selectionEnd = end;
+      },
+      ownerDocument: {
+        defaultView: { HTMLInputElement: { prototype: proto } },
+      },
+    },
+  });
+
+  const extracted = extractEditableText(input);
+  assert.equal(extracted.kind, "input");
+  assert.equal(extracted.text, "Subject errror line");
+  assert.deepEqual(plain(getSelection(input)), {
+    start: 8,
+    end: 14,
+    text: "errror",
+  });
+
+  assert.equal(replaceEditableRange(input, "input", 8, 14, "error\r\nnow"), true);
+  assert.equal(input._nativeValue, "Subject error now line");
+  assert.equal(input.value, "Subject error now line");
+  assert.equal(input.selectionStart, 17);
+  assert.equal(input.events.length, 1);
+  assert.equal(input.events[0].type, "input");
+
+  assert.equal(replaceEditableText(input, "input", "Line one\n\nLine two"), true);
+  assert.equal(input._nativeValue, "Line one Line two");
+  assert.equal(input.events.length, 2);
+});
+
+test("markPasswordInputs recurses into descendant open shadow roots", () => {
+  const hiddenPw = makeInput({ attrs: { type: "password", name: "f3" } });
+  const nestedShadow = {
+    querySelectorAll: (selector) =>
+      selector.toLowerCase().includes("password") ? [hiddenPw] : [],
+  };
+  const innerHost = { shadowRoot: nestedShadow };
+  const outerShadow = {
+    querySelectorAll: (selector) => (selector === "*" ? [innerHost] : []),
+  };
+  const outerHost = { shadowRoot: outerShadow };
+  const wrapper = {
+    nodeType: 1,
+    tagName: "DIV",
+    querySelectorAll: (selector) => (selector === "*" ? [outerHost] : []),
+  };
+
+  sandbox.__lexiconEditable.markPasswordInputs(wrapper);
+  hiddenPw.getAttribute = (name) =>
+    String(name).toLowerCase() === "type" ? "text" : null;
+  hiddenPw.type = "text";
+  assert.equal(isEditableElement(hiddenPw), false);
+});
+
+test("heuristic accuracy allows Email subject while rejecting email address, trailing digits, banking tokens, and aria-labelledby secrets", () => {
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "subject", placeholder: "Email subject" },
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "title", placeholder: "Email title" },
+      }),
+    ),
+    true,
+  );
+
+  for (const attrs of [
+    { placeholder: "Email address" },
+    { placeholder: "Work email" },
+    { name: "apiKey1" },
+    { name: "pin1" },
+    { name: "otp1" },
+    { name: "pw1" },
+    { name: "pwd1" },
+    { name: "password1" },
+    { name: "card_exp" },
+    { name: "bank_routing" },
+    { name: "acct_num" },
+    { name: "swift_code" },
+    { name: "sort_code" },
+    { name: "last4" },
+  ]) {
+    assert.equal(
+      isEditableElement(makeInput({ attrs: { type: "text", ...attrs } })),
+      false,
+      `expected ${JSON.stringify(attrs)} to be excluded`,
+    );
+  }
+
+  // Labels with Enter your PIN / email / username.
+  for (const labelText of ["Enter your PIN", "Email address", "Username"]) {
+    assert.equal(
+      isEditableElement(
+        makeInput({
+          attrs: { type: "text", name: "f1" },
+          labels: [{ textContent: labelText }],
+        }),
+      ),
+      false,
+      `expected label "${labelText}" to be excluded`,
+    );
+  }
+
+  // aria-labelledby referencing a secret label element.
+  const secretDoc = {
+    getElementById: (id) => (id === "pw-lbl" ? { textContent: "Password" } : null),
+  };
+  assert.equal(
+    isEditableElement(
+      makeInput({
+        attrs: { type: "text", name: "f2", "aria-labelledby": "pw-lbl" },
+        props: { ownerDocument: secretDoc },
+      }),
+    ),
+    false,
+  );
+});
+
+

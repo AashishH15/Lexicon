@@ -421,3 +421,180 @@ test("pointer listeners still activate when __lexiconSuggestions is absent", () 
     { index: 0, pinned: true },
   ]);
 });
+
+function inputField(overrides = {}) {
+  const listeners = new Map();
+  return {
+    tagName: "INPUT",
+    value: "Opening errror and trailing errror",
+    offsetWidth: 260,
+    clientWidth: 258,
+    clientHeight: 36,
+    scrollTop: 0,
+    scrollLeft: 0,
+    listeners,
+    getBoundingClientRect: () => ({
+      top: 100,
+      bottom: 138,
+      left: 20,
+      right: 280,
+      width: 260,
+      height: 38,
+    }),
+    addEventListener(type, handler) {
+      listeners.set(type, handler);
+    },
+    removeEventListener(type) {
+      listeners.delete(type);
+    },
+    ...overrides,
+  };
+}
+
+test("single-line input mirror uses white-space pre, no wrap, and inner-height lineHeight", () => {
+  const api = loadSquiggle({
+    spanRect: { top: 108, bottom: 126, left: 60, right: 110, width: 50, height: 18 },
+  });
+  const field = inputField({ clientHeight: 36 });
+  api.applyFieldSquiggles(field, [{ start: 8, end: 14 }], field.value);
+  const [mirror] = api.__testMirrors();
+  assert.ok(mirror);
+  assert.equal(mirror.style.whiteSpace, "pre");
+  assert.equal(mirror.style.overflowWrap, "normal");
+  assert.equal(mirror.style.wordBreak, "normal");
+  assert.equal(mirror.style.lineHeight, "36px");
+  assert.equal(mirror.style.boxSizing, "border-box");
+  assert.equal(mirror.style.borderStyle, "solid");
+  assert.equal(mirror.style.width, "260px");
+  // Listeners for scroll + input + keyup + mouseup must bind and clean up.
+  for (const type of ["scroll", "input", "keyup", "mouseup"]) {
+    assert.equal(field.listeners.has(type), true, `missing ${type} listener`);
+  }
+  api.clearFieldSquiggles(field);
+  for (const type of ["scroll", "input", "keyup", "mouseup"]) {
+    assert.equal(field.listeners.has(type), false, `leaked ${type} listener`);
+  }
+});
+
+test("single-line input clips squiggles and hit regions to the content box when horizontally scrolled", () => {
+  const rects = [
+    // Fully scrolled off to the left (field.left = 20).
+    { top: 108, bottom: 126, left: -40, right: 10, width: 50, height: 18 },
+    // Partially clipped on the right edge (field.right = 280).
+    { top: 108, bottom: 126, left: 250, right: 310, width: 60, height: 18 },
+  ];
+  const calls = [];
+  const field = inputField({ scrollLeft: 60 });
+  // Patch mirror spans' getBoundingClientRect per span index.
+  let spanIdx = 0;
+  // Build fresh harness returning per-span rects via a custom test wrapper.
+  const customSandbox = {
+    document: {
+      documentElement: {
+        appendChild(el) {
+          if (el.id === "lexicon-squiggle-layer") customSandbox.__layer = el;
+          if (String(el.id || "").startsWith("lexicon-squiggle-mirror")) {
+            customSandbox.__mirror = el;
+          }
+        },
+      },
+      getElementById: () => null,
+      createElement(tag) {
+        const idx = tag === "span" ? spanIdx++ : -1;
+        return {
+          tagName: tag.toUpperCase(),
+          style: {
+            setProperty(k, v) {
+              this[k] = v;
+            },
+          },
+          offsetWidth: 0,
+          children: [],
+          classList: { add() {}, remove() {}, contains: () => false },
+          appendChild(child) {
+            this.children.push(child);
+            return child;
+          },
+          replaceChildren(...children) {
+            this.children = children;
+          },
+          remove() {},
+          addEventListener() {},
+          removeEventListener() {},
+          getBoundingClientRect: () =>
+            idx >= 0
+              ? rects[idx]
+              : { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 },
+        };
+      },
+      createTextNode: (text) => ({ textContent: text }),
+      createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [] }),
+      addEventListener(type, handler) {
+        customSandbox.__docListeners.set(type, handler);
+      },
+      removeEventListener() {},
+    },
+    __docListeners: new Map(),
+    window: { addEventListener() {}, removeEventListener() {}, scrollX: 0, scrollY: 0 },
+    getComputedStyle: () => ({
+      fontSize: "15px",
+      fontFamily: "sans-serif",
+      fontStyle: "normal",
+      fontWeight: "400",
+      letterSpacing: "normal",
+      lineHeight: "20px",
+      whiteSpace: "pre",
+      overflowWrap: "normal",
+      wordBreak: "normal",
+      paddingTop: "4px",
+      paddingRight: "10px",
+      paddingBottom: "4px",
+      paddingLeft: "10px",
+      borderTopWidth: "1px",
+      borderRightWidth: "1px",
+      borderBottomWidth: "1px",
+      borderLeftWidth: "1px",
+    }),
+    requestAnimationFrame: (cb) => cb(),
+    setTimeout,
+    clearTimeout,
+    globalThis: {},
+  };
+  customSandbox.globalThis = customSandbox;
+  vm.createContext(customSandbox);
+  vm.runInContext(source, customSandbox);
+  customSandbox.__lexiconSquiggle.applyFieldSquiggles(
+    field,
+    [
+      { start: 0, end: 6 },
+      { start: 20, end: 26 },
+    ],
+    field.value,
+    { onActivate: (index) => calls.push(index) },
+  );
+
+  // Content box left = 20 + 1 + 10 = 31; right = 280 - 1 - 10 = 269.
+  assert.equal(customSandbox.__layer.children.length, 1);
+  assert.equal(customSandbox.__layer.children[0].style.left, "250px");
+  assert.equal(customSandbox.__layer.children[0].style.width, "19px");
+  // Pointer on clipped-out right overhang must not trigger hit.
+  customSandbox.__docListeners.get("mousedown")({ clientX: 275, clientY: 115 });
+  assert.deepEqual(calls, []);
+  // Pointer inside clipped visible slice triggers hit for index 1.
+  customSandbox.__docListeners.get("mousedown")({ clientX: 260, clientY: 115 });
+  assert.deepEqual(calls, [1]);
+  // Mirror lineHeight matches innerHeight = clientHeight (36) - padT (4) - padB (4) = 28px.
+  assert.equal(customSandbox.__mirror.style.lineHeight, "28px");
+});
+
+test("scrollToMatch adjusts scrollLeft horizontally for single-line inputs", () => {
+  const api = loadSquiggle({
+    spanRect: { top: 108, bottom: 126, left: 320, right: 360, width: 40, height: 18 },
+  });
+  const field = inputField({ scrollLeft: 0 });
+  api.applyFieldSquiggles(field, [{ start: 20, end: 26 }], field.value);
+  assert.equal(api.scrollToMatch(field, 0), true);
+  // spanRect.right (360) > field.right (280) => scrollLeft advances by 84px.
+  assert.equal(field.scrollLeft, 84);
+});
+

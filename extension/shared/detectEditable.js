@@ -6,6 +6,59 @@
 
   // Most fields to track in one frame. Each one costs a grammar check.
   const MAX_FIELDS = 50;
+  // Minimum geometry and length for single-line text inputs so the 26px
+  // badge fits cleanly and short code/OTP/card fields stay excluded.
+  const MIN_INPUT_WIDTH = 200;
+  const MIN_INPUT_HEIGHT = 26;
+  const MIN_INPUT_MAX_LENGTH = 20;
+
+  const EXCLUDED_INPUT_ROLES = new Set(["searchbox", "combobox", "spinbutton"]);
+  const EXCLUDED_ARIA_AUTOCOMPLETE = new Set(["list", "both"]);
+  const EXCLUDED_INPUT_MODES = new Set([
+    "numeric",
+    "decimal",
+    "tel",
+    "email",
+    "url",
+    "search",
+  ]);
+  const AUTOCOMPLETE_PREFIX_HINTS = new Set([
+    "billing",
+    "shipping",
+    "home",
+    "work",
+    "mobile",
+    "fax",
+    "pager",
+  ]);
+  const SENSITIVE_AUTOCOMPLETE_EXACT = new Set([
+    "current-password",
+    "new-password",
+    "one-time-code",
+    "username",
+    "email",
+    "webauthn",
+    "postal-code",
+    "street-address",
+    "url",
+    "impp",
+    "name",
+    "given-name",
+    "additional-name",
+    "family-name",
+  ]);
+  const SENSITIVE_AUTOCOMPLETE_PREFIX =
+    /^(?:cc-|tel(?:-|$)|bday(?:-|$)|address-(?:line|level)\d|transaction-)/;
+  const SENSITIVE_INPUT_ATTR_RE =
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|bankaccount|swift\s*code|sort\s*code|last\s*4|card\s+number|cardnumber|card\s*exp(?:iry|iration)?|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|expiry|expiration|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|token|secret|bearer|jwt|csrf|nonce|oauth|webhook|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|session\s+id|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|captcha|recaptcha|hcaptcha|turnstile|search|query|url|uri|domain|host\s*name|endpoint|slug|permalink|redirect|callback|login|sign\s*in|user\s*name|user\s+id|userid|e\s*mail|coupon|promo|discount\s+code|voucher|gift\s+card|referral\s+code|invite\s+code|zip|postal)\b/;
+  const SENSITIVE_NAME_ID_ONLY_RE = /\bpw\b/;
+  const STRICT_SECRET_LABEL_RE =
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|swift\s*code|sort\s*code|last\s*4|card\s+number|card\s*exp(?:iry|iration)?|credit\s+card|debit\s+card|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|secret|token|bearer|jwt|captcha|recaptcha|hcaptcha|turnstile|one\s+time\s+code|user\s*name|e\s*mail)\b/;
+  const BENIGN_EMAIL_PHRASE_RE = /\be\s*mail\s+(?:subject|title|heading)\b/g;
+
+  // Remember any input ever observed as type="password" so "show password"
+  // toggles cannot trick the extension into proofreading revealed secrets.
+  const seenPasswordInputs = new WeakSet();
 
   const BLOCK_TAGS = new Set([
     "ADDRESS", "ARTICLE", "ASIDE", "BLOCKQUOTE", "DD", "DIV", "DL", "DT",
@@ -37,6 +90,10 @@
     "div.public-DraftEditor-content[contenteditable='true']",
     "[data-lexical-editor='true'][contenteditable='true']",
     "div.ql-editor[contenteditable='true']",
+    // Keep single-line inputs after multi-line editors so they never crowd
+    // them out under MAX_FIELDS.
+    "input[type='text' i]",
+    "input:not([type])",
   ];
 
   function siteForHost(host) {
@@ -82,8 +139,283 @@
     return false;
   }
 
+  function isTextControlField(field) {
+    return Boolean(
+      field && (field.tagName === "TEXTAREA" || field.tagName === "INPUT"),
+    );
+  }
+
+  function isTextControlKind(kind) {
+    return kind === "textarea" || kind === "input";
+  }
+
+  function rawInputType(el) {
+    if (!el || typeof el.getAttribute !== "function") return null;
+    const raw = el.getAttribute("type");
+    return raw === null ? null : String(raw).trim().toLowerCase();
+  }
+
+  function isPasswordInput(el) {
+    if (!el || el.tagName !== "INPUT") return false;
+    if (rawInputType(el) === "password") return true;
+    return (
+      el.type !== undefined &&
+      String(el.type).trim().toLowerCase() === "password"
+    );
+  }
+
+  function recordPasswordInput(el, force = false) {
+    if (!el || el.tagName !== "INPUT") return false;
+    if (force || isPasswordInput(el)) {
+      seenPasswordInputs.add(el);
+      return true;
+    }
+    return false;
+  }
+
+  function markPasswordInputs(root, seen = new WeakSet(), recurseShadow = true) {
+    if (!root || root.nodeType === 3 || seen.has(root)) return 0;
+    seen.add(root);
+    let count = 0;
+    if (root.tagName === "INPUT" && recordPasswordInput(root)) {
+      count += 1;
+    }
+    if (recurseShadow && root.shadowRoot) {
+      count += markPasswordInputs(root.shadowRoot, seen, true);
+    }
+    if (typeof root.querySelectorAll === "function") {
+      let list;
+      try {
+        list = root.querySelectorAll("input[type='password' i]");
+      } catch {
+        list = [];
+      }
+      for (const input of list) {
+        if (recordPasswordInput(input, true)) count += 1;
+      }
+      if (recurseShadow) {
+        let elements;
+        try {
+          elements = root.querySelectorAll("*");
+        } catch {
+          elements = [];
+        }
+        for (const el of elements) {
+          if (el && el.shadowRoot) {
+            count += markPasswordInputs(el.shadowRoot, seen, true);
+          }
+        }
+      }
+    }
+    return count;
+  }
+
+  function normalizeAttrText(value) {
+    return String(value || "")
+      .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+      .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+      .replace(/([a-z])([0-9])/g, "$1 $2")
+      .replace(/[_.\-\[\]/\\]+/g, " ")
+      .toLowerCase()
+      .trim();
+  }
+
+  function scrubBenignEmailPhrases(normalized) {
+    return normalized.replace(BENIGN_EMAIL_PHRASE_RE, " ").trim();
+  }
+
+  function hasSensitiveAutocomplete(el) {
+    const raw = el.getAttribute?.("autocomplete");
+    if (!raw) return false;
+    const tokens = String(raw).trim().toLowerCase().split(/\s+/);
+    for (const token of tokens) {
+      if (!token || AUTOCOMPLETE_PREFIX_HINTS.has(token)) continue;
+      if (token.startsWith("section-")) continue;
+      if (
+        SENSITIVE_AUTOCOMPLETE_EXACT.has(token) ||
+        SENSITIVE_AUTOCOMPLETE_PREFIX.test(token)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function isSensitiveLabelText(rawText) {
+    const normalized = scrubBenignEmailPhrases(normalizeAttrText(rawText || ""));
+    if (!normalized) return false;
+    return STRICT_SECRET_LABEL_RE.test(normalized);
+  }
+
+  function hasSensitiveLabelledBy(el) {
+    const raw = el.getAttribute?.("aria-labelledby");
+    if (!raw) return false;
+    const doc =
+      el.ownerDocument || (typeof document !== "undefined" ? document : null);
+    if (!doc || typeof doc.getElementById !== "function") return false;
+    const root = typeof el.getRootNode === "function" ? el.getRootNode() : doc;
+    for (const id of String(raw).trim().split(/\s+/)) {
+      if (!id) continue;
+      const target =
+        (root &&
+          typeof root.getElementById === "function" &&
+          root.getElementById(id)) ||
+        doc.getElementById(id);
+      if (target && isSensitiveLabelText(target.textContent || "")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function hasSensitiveLabel(el) {
+    const labels = el.labels;
+    if (labels && typeof labels[Symbol.iterator] === "function") {
+      for (const label of labels) {
+        if (isSensitiveLabelText(label?.textContent || "")) {
+          return true;
+        }
+      }
+    }
+    return hasSensitiveLabelledBy(el);
+  }
+
+  function isSmallAuthForm(el) {
+    const form = el.form;
+    if (!form || typeof form.querySelectorAll !== "function") return false;
+    let inputs;
+    try {
+      inputs = form.querySelectorAll("input");
+    } catch {
+      return false;
+    }
+    let hasPassword = false;
+    let visibleCount = 0;
+    for (const input of inputs) {
+      if (!input || input.tagName !== "INPUT") continue;
+      if (seenPasswordInputs.has(input) || isPasswordInput(input)) {
+        hasPassword = true;
+      }
+      const raw = rawInputType(input);
+      const propType =
+        input.type !== undefined ? String(input.type).trim().toLowerCase() : "";
+      const effective = raw !== null ? raw : propType || "text";
+      if (
+        effective === "text" ||
+        effective === "" ||
+        effective === "password" ||
+        effective === "email"
+      ) {
+        visibleCount += 1;
+      }
+    }
+    return hasPassword && visibleCount <= 3;
+  }
+
+  function hasShortMaxLength(el) {
+    if (el.hasAttribute?.("maxlength")) {
+      const raw = el.getAttribute("maxlength");
+      const parsed = raw !== null && raw.trim() !== "" ? Number(raw) : NaN;
+      if (
+        Number.isInteger(parsed) &&
+        parsed >= 0 &&
+        parsed < MIN_INPUT_MAX_LENGTH
+      ) {
+        return true;
+      }
+    }
+    const prop = el.maxLength;
+    return (
+      Number.isInteger(prop) && prop >= 0 && prop < MIN_INPUT_MAX_LENGTH
+    );
+  }
+
+  function isInputSizeEligible(el) {
+    if (!el || el.tagName !== "INPUT") return false;
+    if (typeof el.getBoundingClientRect !== "function") return true;
+    const rect = el.getBoundingClientRect();
+    if (!rect) return true;
+    const width = rect.width ?? (rect.right - rect.left);
+    const height = rect.height ?? (rect.bottom - rect.top);
+    // Keep zero-sized inputs eligible so hidden drawers can still be observed.
+    if (width === 0 && height === 0) return true;
+    return width >= MIN_INPUT_WIDTH && height >= MIN_INPUT_HEIGHT;
+  }
+
+  function isExcludedInput(el) {
+    if (!el || el.tagName !== "INPUT") return true;
+    if (recordPasswordInput(el) || seenPasswordInputs.has(el)) return true;
+    if (el.disabled || el.readOnly) return true;
+    if (
+      String(el.getAttribute?.("aria-hidden") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
+      return true;
+    }
+    if (
+      String(el.getAttribute?.("aria-disabled") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
+      return true;
+    }
+    if (el.hasAttribute?.("list")) return true;
+    const raw = rawInputType(el);
+    if (raw !== null && raw !== "text") return true;
+    if (
+      el.type !== undefined &&
+      String(el.type).trim().toLowerCase() !== "text"
+    ) {
+      return true;
+    }
+    const role = String(el.getAttribute?.("role") || "")
+      .trim()
+      .toLowerCase();
+    if (EXCLUDED_INPUT_ROLES.has(role)) return true;
+    const ariaAc = String(el.getAttribute?.("aria-autocomplete") || "")
+      .trim()
+      .toLowerCase();
+    if (EXCLUDED_ARIA_AUTOCOMPLETE.has(ariaAc)) return true;
+    const inputMode = String(el.getAttribute?.("inputmode") || "")
+      .trim()
+      .toLowerCase();
+    if (EXCLUDED_INPUT_MODES.has(inputMode)) return true;
+    if (hasSensitiveAutocomplete(el)) return true;
+    const nameAttr =
+      el.getAttribute?.("name") ?? (typeof el.name === "string" ? el.name : "");
+    const idAttr =
+      el.getAttribute?.("id") ?? (typeof el.id === "string" ? el.id : "");
+    const ariaLabelAttr = el.getAttribute?.("aria-label") || "";
+    const placeholderAttr =
+      el.getAttribute?.("placeholder") ??
+      (typeof el.placeholder === "string" ? el.placeholder : "");
+    const nameNorm = normalizeAttrText(nameAttr);
+    const idNorm = normalizeAttrText(idAttr);
+    if (
+      SENSITIVE_NAME_ID_ONLY_RE.test(nameNorm) ||
+      SENSITIVE_NAME_ID_ONLY_RE.test(idNorm)
+    ) {
+      return true;
+    }
+    for (const value of [
+      nameNorm,
+      idNorm,
+      normalizeAttrText(ariaLabelAttr),
+      normalizeAttrText(placeholderAttr),
+    ]) {
+      const scrubbed = value ? scrubBenignEmailPhrases(value) : "";
+      if (scrubbed && SENSITIVE_INPUT_ATTR_RE.test(scrubbed)) return true;
+    }
+    if (hasSensitiveLabel(el)) return true;
+    if (isSmallAuthForm(el)) return true;
+    if (hasShortMaxLength(el)) return true;
+    return !isInputSizeEligible(el);
+  }
+
   function isEditableElement(el) {
     if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === "INPUT") return !isExcludedInput(el);
     if (el.getAttribute?.("aria-hidden") === "true") return false;
     if (el.disabled || el.readOnly) return false;
     if (el.tagName === "TEXTAREA") return !isHelperTextarea(el);
@@ -178,6 +510,9 @@
     function scanRoot(root) {
       if (!root || seenRoots.has(root)) return;
       seenRoots.add(root);
+      // Skip "*" here because scanRoot already recurses into shadow roots
+      // only when fewer than MAX_FIELDS have been collected.
+      markPasswordInputs(root, new WeakSet(), false);
       for (const selector of selectors) {
         if (fields.length >= MAX_FIELDS) return;
         let list;
@@ -218,6 +553,10 @@
 
   function normalizeText(text) {
     return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  }
+
+  function normalizeInputText(text) {
+    return normalizeText(text).replace(/\n+/g, " ");
   }
 
   // Map text nodes to character offsets. Line breaks have no node.
@@ -279,6 +618,9 @@
     if (field.tagName === "TEXTAREA") {
       return { kind: "textarea", text: normalizeText(field.value), segments: null };
     }
+    if (field.tagName === "INPUT") {
+      return { kind: "input", text: normalizeText(field.value), segments: null };
+    }
     const { text, segments } = textSegments(field);
     return { kind: "contenteditable", ...normalizeSegments(text, segments) };
   }
@@ -322,7 +664,7 @@
     if (!field) return null;
     const extracted = extractEditableText(field);
 
-    if (field.tagName === "TEXTAREA") {
+    if (isTextControlField(field)) {
       const rawStart = Number(field.selectionStart);
       const rawEnd = Number(field.selectionEnd);
       if (
@@ -584,14 +926,16 @@
     }
   }
 
-  function setTextareaValue(field, value) {
+  function setControlValue(field, value, kind) {
     const view = field.ownerDocument && field.ownerDocument.defaultView;
+    const isInput = kind === "input" || field.tagName === "INPUT";
     const proto =
       view &&
-      view.HTMLTextAreaElement &&
-      view.HTMLTextAreaElement.prototype;
-    const setter =
-      proto && Object.getOwnPropertyDescriptor(proto, "value").set;
+      (isInput
+        ? view.HTMLInputElement && view.HTMLInputElement.prototype
+        : view.HTMLTextAreaElement && view.HTMLTextAreaElement.prototype);
+    const descriptor = proto && Object.getOwnPropertyDescriptor(proto, "value");
+    const setter = descriptor && descriptor.set;
     if (setter) {
       setter.call(field, value);
     } else {
@@ -601,8 +945,10 @@
 
   // Replace field text and fire an input event.
   function replaceEditableText(field, kind, text) {
-    if (kind === "textarea") {
-      setTextareaValue(field, normalizeText(text));
+    if (isTextControlKind(kind)) {
+      const next =
+        kind === "input" ? normalizeInputText(text) : normalizeText(text);
+      setControlValue(field, next, kind);
       const view = field.ownerDocument && field.ownerDocument.defaultView;
       const EventCtor = (view && view.Event) || globalThis.Event;
       field.dispatchEvent(new EventCtor("input", { bubbles: true }));
@@ -619,8 +965,10 @@
 
   // Rebuild field text without execCommand.
   function replaceContentDirect(field, kind, text) {
-    if (kind === "textarea") {
-      setTextareaValue(field, normalizeText(text));
+    if (isTextControlKind(kind)) {
+      const next =
+        kind === "input" ? normalizeInputText(text) : normalizeText(text);
+      setControlValue(field, next, kind);
     } else {
       if (isFrameworkEditor(field)) return false;
       replaceContentBlocks(field, text);
@@ -645,13 +993,15 @@
       return false;
     }
 
-    if (kind === "textarea") {
+    if (isTextControlKind(kind)) {
       const current = normalizeText(field.value);
       if (end > current.length) return false;
-      const next = current.slice(0, start) + text + current.slice(end);
-      setTextareaValue(field, next);
+      const replacement =
+        kind === "input" ? normalizeInputText(text) : text;
+      const next = current.slice(0, start) + replacement + current.slice(end);
+      setControlValue(field, next, kind);
       if (typeof field.setSelectionRange === "function") {
-        const cursor = start + text.length;
+        const cursor = start + replacement.length;
         field.setSelectionRange(cursor, cursor);
       }
       const view = field.ownerDocument && field.ownerDocument.defaultView;
@@ -708,12 +1058,21 @@
 
   globalThis.__lexiconEditable = {
     MAX_FIELDS,
+    MIN_INPUT_WIDTH,
+    MIN_INPUT_HEIGHT,
+    MIN_INPUT_MAX_LENGTH,
     BLOCK_TAGS,
     SITE_SELECTORS,
     GENERIC_SELECTORS,
     siteForHost,
     selectorsForHost,
     isVisible,
+    isTextControlField,
+    isTextControlKind,
+    isInputSizeEligible,
+    isExcludedInput,
+    recordPasswordInput,
+    markPasswordInputs,
     isHelperTextarea,
     isEditableElement,
     deepActiveElement,
@@ -721,6 +1080,7 @@
     detectEditableField,
     detectEditableFields,
     normalizeText,
+    normalizeInputText,
     textSegments,
     normalizeSegments,
     extractEditableText,

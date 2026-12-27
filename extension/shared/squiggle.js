@@ -39,12 +39,62 @@
     return layer;
   }
 
-  function addSquiggle(layer, rect, matchIndex) {
+  const INPUT_SYNC_EVENTS = ["scroll", "input", "keyup", "mouseup"];
+
+  function isMirroredField(field) {
+    return Boolean(
+      field && (field.tagName === "TEXTAREA" || field.tagName === "INPUT"),
+    );
+  }
+
+  function mirroredKind(field) {
+    if (field && field.tagName === "INPUT") return "input";
+    if (field && field.tagName === "TEXTAREA") return "textarea";
+    return "contenteditable";
+  }
+
+  function inputClipRect(field) {
+    if (!field || typeof field.getBoundingClientRect !== "function") return null;
+    const rect = field.getBoundingClientRect();
+    const computed =
+      typeof getComputedStyle === "function" ? getComputedStyle(field) : null;
+    const borderL = parseFloat(computed?.borderLeftWidth) || 0;
+    const borderR = parseFloat(computed?.borderRightWidth) || 0;
+    const borderT = parseFloat(computed?.borderTopWidth) || 0;
+    const borderB = parseFloat(computed?.borderBottomWidth) || 0;
+    const padL = parseFloat(computed?.paddingLeft) || 0;
+    const padR = parseFloat(computed?.paddingRight) || 0;
+    return {
+      left: rect.left + borderL + padL,
+      right: rect.right - borderR - padR,
+      top: rect.top + borderT,
+      bottom: rect.bottom - borderB,
+    };
+  }
+
+  function clipRectToBounds(rect, bounds) {
+    if (!bounds) return rect;
+    const left = Math.max(rect.left, bounds.left);
+    const right = Math.min(rect.right, bounds.right);
+    const top = Math.max(rect.top, bounds.top);
+    const bottom = Math.min(rect.bottom, bounds.bottom);
+    if (right <= left || bottom <= top) return null;
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    };
+  }
+
+  function addSquiggle(layer, rect, matchIndex, clipped = false) {
     const el = document.createElement("div");
     el.className = "lexicon-squiggle";
     el.style.left = `${rect.left}px`;
     el.style.top = `${rect.bottom - 3}px`;
-    el.style.width = `${Math.max(2, rect.width)}px`;
+    el.style.width = `${clipped ? rect.width : Math.max(2, rect.width)}px`;
     if (typeof el.style.setProperty === "function") {
       el.style.setProperty(
         "--lexicon-error-height",
@@ -105,25 +155,31 @@
   }
 
   function mirrorStyle(field, computed) {
+    const isInput = field && field.tagName === "INPUT";
     const fontSize = parseFloat(computed.fontSize) || 12;
-    const lineHeight =
+    const baseLineHeight =
       computed.lineHeight === "normal"
         ? `${Math.round(fontSize * 1.2)}px`
         : computed.lineHeight;
+    const padT = parseFloat(computed.paddingTop) || 0;
+    const padB = parseFloat(computed.paddingBottom) || 0;
+    const innerHeight = Math.max(0, (field.clientHeight || 0) - padT - padB);
+    const lineHeight =
+      isInput && innerHeight > 0 ? `${innerHeight}px` : baseLineHeight;
     const borderL = parseFloat(computed.borderLeftWidth) || 0;
     const borderR = parseFloat(computed.borderRightWidth) || 0;
     const scrollbar = field.offsetWidth - field.clientWidth - borderL - borderR;
     const contentWidth = field.clientWidth - Math.max(0, scrollbar);
-    return {
+    const out = {
       fontSize: computed.fontSize,
       fontFamily: computed.fontFamily,
       fontStyle: computed.fontStyle,
       fontWeight: computed.fontWeight,
       letterSpacing: computed.letterSpacing,
       lineHeight,
-      whiteSpace: computed.whiteSpace || "pre-wrap",
-      overflowWrap: computed.overflowWrap || "break-word",
-      wordBreak: computed.wordBreak || "normal",
+      whiteSpace: isInput ? "pre" : computed.whiteSpace || "pre-wrap",
+      overflowWrap: isInput ? "normal" : computed.overflowWrap || "break-word",
+      wordBreak: isInput ? "normal" : computed.wordBreak || "normal",
       paddingTop: computed.paddingTop,
       paddingRight: computed.paddingRight,
       paddingBottom: computed.paddingBottom,
@@ -134,6 +190,17 @@
       borderLeftWidth: computed.borderLeftWidth,
       contentWidth,
     };
+    if (isInput) {
+      out.textAlign = computed.textAlign || "left";
+      out.direction = computed.direction || "ltr";
+      out.textTransform = computed.textTransform || "none";
+      out.textIndent = computed.textIndent || "0px";
+      out.wordSpacing = computed.wordSpacing || "normal";
+      out.fontVariant = computed.fontVariant || "normal";
+      out.fontStretch = computed.fontStretch || "normal";
+      out.tabSize = computed.tabSize || "8";
+    }
+    return out;
   }
 
   function buildMirror(field, ranges, text, mirrorId = MIRROR_ID) {
@@ -142,7 +209,7 @@
     const mirror = document.createElement("div");
     mirror.id = mirrorId;
     mirror.className = "lexicon-squiggle-mirror";
-    Object.assign(mirror.style, {
+    const mirrorCss = {
       left: "0px",
       top: "0px",
       width: `${style.contentWidth}px`,
@@ -165,7 +232,26 @@
       whiteSpace: style.whiteSpace,
       overflowWrap: style.overflowWrap,
       wordBreak: style.wordBreak,
-    });
+    };
+    if (field.tagName === "INPUT") {
+      const fieldRect =
+        typeof field.getBoundingClientRect === "function"
+          ? field.getBoundingClientRect()
+          : null;
+      mirrorCss.boxSizing = "border-box";
+      mirrorCss.borderStyle = "solid";
+      mirrorCss.width = `${(fieldRect && fieldRect.width) || field.offsetWidth || style.contentWidth}px`;
+      mirrorCss.height = `${(fieldRect && fieldRect.height) || field.offsetHeight || field.clientHeight}px`;
+      mirrorCss.textAlign = style.textAlign;
+      mirrorCss.direction = style.direction;
+      mirrorCss.textTransform = style.textTransform;
+      mirrorCss.textIndent = style.textIndent;
+      mirrorCss.wordSpacing = style.wordSpacing;
+      mirrorCss.fontVariant = style.fontVariant;
+      mirrorCss.fontStretch = style.fontStretch;
+      mirrorCss.tabSize = style.tabSize;
+    }
+    Object.assign(mirror.style, mirrorCss);
 
     const indexed = ranges
       .map((r, index) => ({ ...r, index }))
@@ -192,13 +278,16 @@
   }
 
   function positionTextarea(layer) {
-    const { field, mirror, spans } = state;
+    const { field, mirror, spans, kind } = state;
     const origin = mirrorOrigin(field);
     mirror.style.left = `${origin.left}px`;
     mirror.style.top = `${origin.top}px`;
+    const clip = kind === "input" ? inputClipRect(field) : null;
     for (const item of spans) {
-      const spanRect = item.el.getBoundingClientRect();
-      addSquiggle(layer, spanRect, item.index);
+      const rawRect = item.el.getBoundingClientRect();
+      const spanRect = clip ? clipRectToBounds(rawRect, clip) : rawRect;
+      if (!spanRect) continue;
+      addSquiggle(layer, spanRect, item.index, Boolean(clip));
     }
   }
 
@@ -223,7 +312,7 @@
     const layer = ensureLayer();
     layer.replaceChildren();
     hitRegions = [];
-    if (state.kind === "textarea") positionTextarea(layer);
+    if (state.kind === "textarea" || state.kind === "input") positionTextarea(layer);
     else positionContenteditable(layer);
   }
 
@@ -356,9 +445,13 @@
       passive: true,
     });
     window.addEventListener("resize", scheduleRender);
-    if (state.field.tagName === "TEXTAREA") {
+    if (isMirroredField(state.field)) {
       boundField = state.field;
-      boundField.addEventListener("scroll", scheduleRender, { passive: true });
+      const events =
+        state.field.tagName === "INPUT" ? INPUT_SYNC_EVENTS : ["scroll"];
+      for (const type of events) {
+        boundField.addEventListener(type, scheduleRender, { passive: true });
+      }
     }
   }
 
@@ -366,7 +459,11 @@
     window.removeEventListener("scroll", scheduleRender, { capture: true });
     window.removeEventListener("resize", scheduleRender);
     if (boundField) {
-      boundField.removeEventListener("scroll", scheduleRender);
+      const events =
+        boundField.tagName === "INPUT" ? INPUT_SYNC_EVENTS : ["scroll"];
+      for (const type of events) {
+        boundField.removeEventListener(type, scheduleRender);
+      }
       boundField = null;
     }
   }
@@ -375,10 +472,10 @@
     clearSquiggles();
     if (!field || !ranges || ranges.length === 0 || text == null) return;
     const opts = options || {};
-    if (field.tagName === "TEXTAREA") {
+    if (isMirroredField(field)) {
       const { mirror, spans } = buildMirror(field, ranges, text);
       state = {
-        kind: "textarea",
+        kind: mirroredKind(field),
         field,
         ranges,
         text,
@@ -431,12 +528,12 @@
   let fieldListenersBound = false;
   let fieldActiveState = null;
 
-  function addFieldSquiggle(fieldState, layer, rect, matchIndex) {
+  function addFieldSquiggle(fieldState, layer, rect, matchIndex, clipped = false) {
     const el = document.createElement("div");
     el.className = "lexicon-squiggle";
     el.style.left = `${rect.left}px`;
     el.style.top = `${rect.bottom - 3}px`;
-    el.style.width = `${Math.max(2, rect.width)}px`;
+    el.style.width = `${clipped ? rect.width : Math.max(2, rect.width)}px`;
     if (typeof el.style.setProperty === "function") {
       el.style.setProperty(
         "--lexicon-error-height",
@@ -466,13 +563,16 @@
   }
 
   function positionFieldTextarea(layer, fieldState) {
-    const { field, mirror, spans } = fieldState;
+    const { field, mirror, spans, kind } = fieldState;
     const origin = mirrorOrigin(field);
     mirror.style.left = `${origin.left}px`;
     mirror.style.top = `${origin.top}px`;
+    const clip = kind === "input" ? inputClipRect(field) : null;
     for (const item of spans) {
-      const spanRect = item.el.getBoundingClientRect();
-      addFieldSquiggle(fieldState, layer, spanRect, item.index);
+      const rawRect = item.el.getBoundingClientRect();
+      const spanRect = clip ? clipRectToBounds(rawRect, clip) : rawRect;
+      if (!spanRect) continue;
+      addFieldSquiggle(fieldState, layer, spanRect, item.index, Boolean(clip));
     }
   }
 
@@ -498,7 +598,7 @@
     layer.replaceChildren();
     for (const fieldState of fieldStates.values()) {
       fieldState.hitRegions = [];
-      if (fieldState.kind === "textarea") {
+      if (fieldState.kind === "textarea" || fieldState.kind === "input") {
         positionFieldTextarea(layer, fieldState);
       } else {
         positionFieldContenteditable(layer, fieldState);
@@ -589,23 +689,29 @@
       document.addEventListener("mousedown", onFieldPointerDown, true);
       fieldListenersBound = true;
     }
-    if (fieldState.kind === "textarea" && !fieldState.scrollHandler) {
+    if (
+      (fieldState.kind === "textarea" || fieldState.kind === "input") &&
+      !fieldState.scrollHandler
+    ) {
       fieldState.scrollHandler = scheduleFieldRender;
-      fieldState.field.addEventListener(
-        "scroll",
-        fieldState.scrollHandler,
-        { passive: true },
-      );
+      fieldState.syncEvents =
+        fieldState.kind === "input" ? INPUT_SYNC_EVENTS : ["scroll"];
+      for (const type of fieldState.syncEvents) {
+        fieldState.field.addEventListener(type, fieldState.scrollHandler, {
+          passive: true,
+        });
+      }
     }
   }
 
   function unbindFieldListeners(fieldState) {
     if (fieldState && fieldState.scrollHandler) {
-      fieldState.field.removeEventListener(
-        "scroll",
-        fieldState.scrollHandler,
-      );
+      const events = fieldState.syncEvents || ["scroll"];
+      for (const type of events) {
+        fieldState.field.removeEventListener(type, fieldState.scrollHandler);
+      }
       fieldState.scrollHandler = null;
+      fieldState.syncEvents = null;
     }
     if (fieldStates.size > 0 || !fieldListenersBound) return;
     window.removeEventListener("scroll", scheduleFieldRender, {
@@ -643,7 +749,7 @@
     const range = fieldState.ranges[matchIndex];
     if (!range) return false;
 
-    if (fieldState.kind === "textarea") {
+    if (fieldState.kind === "textarea" || fieldState.kind === "input") {
       const mirrorSpan = fieldState.spans.find(
         (item) => item.index === matchIndex,
       );
@@ -652,17 +758,32 @@
         mirrorSpan?.el?.getBoundingClientRect &&
         typeof field.getBoundingClientRect === "function"
       ) {
-        const fieldRect = field.getBoundingClientRect();
         const spanRect = mirrorSpan.el.getBoundingClientRect();
         mirrorMeasured = true;
-        let delta = 0;
-        if (spanRect.top < fieldRect.top) {
-          delta = spanRect.top - fieldRect.top - 4;
-        } else if (spanRect.bottom > fieldRect.bottom) {
-          delta = spanRect.bottom - fieldRect.bottom + 4;
-        }
-        if (delta && Number.isFinite(field.scrollTop)) {
-          field.scrollTop += delta;
+        if (fieldState.kind === "input") {
+          const clip = inputClipRect(field);
+          let deltaX = 0;
+          if (clip) {
+            if (spanRect.left < clip.left) {
+              deltaX = spanRect.left - clip.left - 4;
+            } else if (spanRect.right > clip.right) {
+              deltaX = spanRect.right - clip.right + 4;
+            }
+          }
+          if (deltaX && Number.isFinite(field.scrollLeft)) {
+            field.scrollLeft = Math.max(0, field.scrollLeft + deltaX);
+          }
+        } else {
+          const fieldRect = field.getBoundingClientRect();
+          let delta = 0;
+          if (spanRect.top < fieldRect.top) {
+            delta = spanRect.top - fieldRect.top - 4;
+          } else if (spanRect.bottom > fieldRect.bottom) {
+            delta = spanRect.bottom - fieldRect.bottom + 4;
+          }
+          if (delta && Number.isFinite(field.scrollTop)) {
+            field.scrollTop += delta;
+          }
         }
       }
 
@@ -732,9 +853,10 @@
     clearFieldSquiggles(field);
     if (!field || !ranges || ranges.length === 0 || text == null) return;
     const opts = options || {};
+    const kind = mirroredKind(field);
     const fieldState = {
       field,
-      kind: field.tagName === "TEXTAREA" ? "textarea" : "contenteditable",
+      kind,
       ranges,
       text,
       mirror: null,
@@ -746,9 +868,10 @@
       flashToken: 0,
       flashTimer: null,
       scrollHandler: null,
+      syncEvents: null,
     };
     fieldStates.set(field, fieldState);
-    if (fieldState.kind === "textarea") {
+    if (kind === "textarea" || kind === "input") {
       const mirrorId = `${MIRROR_ID}-${fieldMirrorCounter++}`;
       const mirrorData = buildMirror(field, ranges, text, mirrorId);
       fieldState.mirror = mirrorData.mirror;

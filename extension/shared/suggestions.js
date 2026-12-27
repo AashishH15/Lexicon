@@ -44,6 +44,7 @@
 
   const BADGE_SIZE = 26;
   const BADGE_COUNT_OVERHANG = 4; // Matches .issue-count right/bottom overhang.
+  const SINGLE_LINE_RIGHT_INSET = 6; // Keeps count overhang inside the right border.
   const RESIZE_CLEARANCE = 20; // Free corner kept for the native resize grip.
   const CLIP_OVERFLOW_VALUES = new Set(["auto", "scroll", "hidden", "clip"]);
   const PANEL_WIDTH = 320;
@@ -76,6 +77,18 @@
     "Persuasive",
     "Humorous",
   ];
+
+  const MULTILINE_TONE_TOOLS = new Set([
+    "Summary",
+    "Key Points",
+    "List",
+    "Table",
+  ]);
+
+  function toolsForField(fieldKind) {
+    if (fieldKind !== "input") return TONE_TOOLS;
+    return TONE_TOOLS.filter((tool) => !MULTILINE_TONE_TOOLS.has(tool));
+  }
 
   // Tone order for Express results. Match shared/expressParser.js.
   const EXPRESS_TONE_ORDER = [
@@ -609,14 +622,21 @@
       vp.bottom - 8,
     );
     const clearance = fieldAllowsResize(field) ? RESIZE_CLEARANCE : 0;
+    const isSingleLineInput = field?.tagName === "INPUT";
+    const targetLeft = isSingleLineInput
+      ? fieldRect.right - BADGE_SIZE - SINGLE_LINE_RIGHT_INSET
+      : fieldRect.right - BADGE_SIZE - clearance;
+    const targetTop = isSingleLineInput
+      ? fieldRect.top + (fieldHeight - BADGE_SIZE) / 2
+      : fieldRect.bottom - BADGE_SIZE;
     return {
       left: Math.max(
         visibleRect.left,
-        Math.min(fieldRect.right - BADGE_SIZE - clearance, maxRight - BADGE_SIZE),
+        Math.min(targetLeft, maxRight - BADGE_SIZE),
       ),
       top: Math.max(
         visibleRect.top,
-        Math.min(fieldRect.bottom - BADGE_SIZE, maxBottom - BADGE_SIZE),
+        Math.min(targetTop, maxBottom - BADGE_SIZE),
       ),
     };
   }
@@ -640,10 +660,10 @@
       }
     }
 
-    // For short fields, move the panel so it does not cover the text.
+    // For short fields, move the panel so it does not cover the text or crowd the top border.
     if (fieldRect && fieldRect.height < PANEL_MAX_HEIGHT) {
       const overlapsField =
-        top < fieldRect.bottom && top + height > fieldRect.top;
+        top < fieldRect.bottom && top + height > fieldRect.top - PANEL_GAP;
       if (overlapsField) {
         const aboveField = fieldRect.top - PANEL_GAP - height;
         if (aboveField >= 8) {
@@ -1611,7 +1631,10 @@
       }
       fieldRepositionBound = true;
     }
-    if (state.field.tagName === "TEXTAREA" && !state.scrollHandler) {
+    if (
+      (state.field.tagName === "TEXTAREA" || state.field.tagName === "INPUT") &&
+      !state.scrollHandler
+    ) {
       state.scrollHandler = schedulePositionFields;
       state.field.addEventListener("scroll", state.scrollHandler, {
         passive: true,
@@ -1884,15 +1907,18 @@
     controls.className = "ai-controls";
     const select = document.createElement("select");
     select.setAttribute("aria-label", "AI tool");
-    for (const tool of TONE_TOOLS) {
+    const tools = toolsForField(state.fieldKind);
+    for (const tool of tools) {
       const option = document.createElement("option");
       option.value = tool;
       option.textContent = tool;
       select.appendChild(option);
     }
-    select.value = TONE_TOOLS.includes(state.aiTool)
+    select.value = tools.includes(state.aiTool)
       ? state.aiTool
-      : "Friendly";
+      : tools.includes("Friendly")
+        ? "Friendly"
+        : tools[0] || "";
     select.addEventListener("change", () => {
       state.aiTool = select.value;
     });
@@ -2297,6 +2323,7 @@
       ensureFieldHost();
       state = {
         field,
+        fieldKind: opts.fieldKind || "",
         matches: matches || [],
         checking: Boolean(opts.checking),
         offline: Boolean(opts.offline),
@@ -2398,6 +2425,9 @@
       ) {
         state.deepError = "";
       }
+      if (opts.fieldKind !== undefined) {
+        state.fieldKind = opts.fieldKind;
+      }
       if (opts.aiBusy !== undefined) state.aiBusy = Boolean(opts.aiBusy);
       if (opts.aiError !== undefined) {
         state.aiError = String(opts.aiError || "");
@@ -2427,6 +2457,9 @@
       state.deepOffer = opts.deepOffer || "none";
       state.deepRunning = Boolean(opts.deepRunning);
       state.deepEmptyNote = Boolean(opts.deepEmptyNote);
+      if (opts.fieldKind !== undefined) {
+        state.fieldKind = opts.fieldKind;
+      }
       if (opts.aiBusy !== undefined) state.aiBusy = Boolean(opts.aiBusy);
       if (opts.aiError !== undefined) state.aiError = String(opts.aiError || "");
       state.panelOpen = keepOpen;
