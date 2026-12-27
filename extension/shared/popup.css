@@ -83,6 +83,10 @@ h1 {
   color: #5f5e5b;
 }
 
+.lex-status.pairing-required .status {
+  color: #956400;
+}
+
 @keyframes lex-status-pulse {
   0%,
   100% {

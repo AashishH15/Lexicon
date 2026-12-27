@@ -383,6 +383,50 @@ test("401 on a paired token clears the revoked pairing", async () => {
   }
 });
 
+test("unpaired Firefox skips /auth/handshake and protected API polling", async () => {
+  const previousFetch = globalThis.fetch;
+  const previousBrowser = globalThis.browser;
+  const calls = [];
+  globalThis.browser = {
+    runtime: {
+      getURL: (path = "") => `moz-extension://9a08d798-af1b-4572-95ab-9d6866517ade/${path}`,
+    },
+    storage: {
+      local: {
+        async get() {
+          return {};
+        },
+        async set() {},
+        async remove() {},
+      },
+    },
+  };
+  globalThis.fetch = async (url) => {
+    calls.push(url);
+    if (url.endsWith("/extension/ping")) {
+      return {
+        ok: true,
+        async json() {
+          return { ok: true, app: "lexicon" };
+        },
+      };
+    }
+    throw new Error(`Unexpected unauthenticated Firefox request: ${url}`);
+  };
+  try {
+    const firefoxApi = await import("../shared/api.js?firefox-unpaired");
+    assert.equal(await firefoxApi.discoverBackend(), "http://127.0.0.1:18000");
+    assert.equal(firefoxApi.getAuthToken(), null);
+    await assert.rejects(firefoxApi.getDictionary(), /pairing_required/);
+    await assert.rejects(firefoxApi.getAiStatusLite(), /pairing_required/);
+    assert.deepEqual(calls, ["http://127.0.0.1:18000/extension/ping"]);
+  } finally {
+    globalThis.fetch = previousFetch;
+    if (previousBrowser === undefined) delete globalThis.browser;
+    else globalThis.browser = previousBrowser;
+  }
+});
+
 test("transform request matches the desktop app shape (no model_key/backend keys)", () => {
   const body = buildTransformRequest("Rewrite this", "teh cat");
   assert.deepEqual(body, { prompt: "Rewrite this", text: "teh cat" });

@@ -65,14 +65,30 @@ export async function runPopupAndPairingSuite(env) {
   const { browser, daemon, proxy, extensionUuid, context } = env;
   const invariantIssues = [];
 
-  // 1. Invalid pairing code fails cleanly without marking paired.
+  // 1. Unpaired popup shows "Pairing required" with no 401/403 polling spam;
+  //    invalid pairing code fails cleanly without marking paired.
   await daemon.revokePairing();
+  proxy.reset();
   await inChrome(browser, async () => {
     const popup = await openToolbarPopup(
       browser,
-      (s) => Boolean(s.codeCenter && s.buttonCenter),
+      (s) => Boolean(s.codeCenter && s.buttonCenter) && s.connection === "pairing-required",
     );
+    assert.equal(popup.statusText, "Pairing required");
+    assert.equal(popup.engineText, "");
     await assertPopupInvariants(browser, "unpaired-form", invariantIssues);
+    await new Promise((r) => setTimeout(r, 300));
+    const authNoise = proxy.daemonRequests.filter(
+      (r) =>
+        r.path === "/auth/handshake" ||
+        ((r.path === "/dictionary" || r.path.startsWith("/ai/status")) &&
+          (r.status === 401 || r.status === 403)),
+    );
+    assert.equal(
+      authNoise.length,
+      0,
+      `Unpaired Firefox must not poll handshake/protected endpoints: ${JSON.stringify(authNoise)}`,
+    );
     await evalPopup(
       browser,
       `(doc) => {
@@ -103,6 +119,8 @@ export async function runPopupAndPairingSuite(env) {
       (s) => s.connection === "idle",
     );
     assert.equal(popup.connection, "idle");
+    assert.equal(popup.statusText, "Lex is ready.");
+    assert.match(popup.engineText, /Standard/);
     assert.match(popup.message, /^Paired\b/);
     assert.match(popup.proofreadLanguage, /en-US/);
     await assertPopupInvariants(browser, "paired-idle", invariantIssues);
@@ -125,7 +143,12 @@ export async function runPopupAndPairingSuite(env) {
     const popup = await openToolbarPopup(browser, (s) => !s.pairingHidden);
     await waitForCondition(async () => {
       const s = await readPopup(browser);
-      return s && s.connection === "no-connection" || /Pairing ended|Connect|not paired/i.test(s?.message || "");
+      return (
+        s &&
+        (s.connection === "pairing-required" ||
+          s.connection === "no-connection" ||
+          /Pairing ended|Connect|not paired/i.test(s?.message || ""))
+      );
     }, "popup to reflect revoked pairing");
     await closeToolbarPopup(browser);
   });

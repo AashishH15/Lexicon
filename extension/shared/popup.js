@@ -91,6 +91,7 @@ let currentSite = "";
 let monitorState = "checking";
 let settingsLoaded = false;
 let extensionPaired = false;
+let pairingStatusLoaded = !isFirefoxExtension;
 let aiSetupBusy = false;
 let operationStatus = null;
 let aiStatusSettled = false;
@@ -122,8 +123,12 @@ function setActionsEnabled(enabled) {
   rewriteBtn.disabled = !enabled;
 }
 
+function isPairingRequired() {
+  return isFirefoxExtension && pairingStatusLoaded && !extensionPaired;
+}
+
 function refreshActions() {
-  const connected = monitor.state === "connected";
+  const connected = monitor.state === "connected" && !isPairingRequired();
   const ready = fieldReady && fieldText.trim().length > 0;
   proofreadBtn.disabled =
     !connected || !ready || settings.paused || settings.siteDisabled;
@@ -167,12 +172,32 @@ function setOperationStatus(status, options = {}) {
 
 function renderLexStatus() {
   if (!lexStatusApi || !lexStatusEl || !statusIconEl) return;
+  const waitingForPairingStatus =
+    isFirefoxExtension && !pairingStatusLoaded && monitorState === "connected";
+  if (monitorState === "connected" && isPairingRequired()) {
+    lexStatusEl.className = "lex-status pairing-required";
+    lexStatusEl.dataset.lexStatus = "pairing-required";
+    lexStatusEl.setAttribute(
+      "aria-label",
+      "Pairing required. Enter a pairing code from Lexicon Settings.",
+    );
+    lexStatusEl.setAttribute("aria-busy", "false");
+    statusIconEl.src = lexStatusApi.iconUrl(lexStatusApi.LEX_STATUS.DISABLED);
+    statusIconEl.alt = "";
+    statusEl.textContent = "Pairing required";
+    if (engineEl) {
+      engineEl.textContent = "";
+      engineEl.hidden = true;
+    }
+    return;
+  }
   // One checking phase until both probes settle. Showing "ready" before
   // the engine and language arrive reads as finished while nothing is
   // usable yet, so stay checking instead.
   const baseStatus = lexStatusApi.resolveLexStatus({
     checking:
       monitorState === "checking" ||
+      waitingForPairingStatus ||
       (monitorState === "connected" && !aiStatusSettled),
     offline: monitorState === "offline",
     disabled: settings.paused || settings.siteDisabled,
@@ -305,17 +330,29 @@ async function loadPairingStatus() {
     if (!response?.ok) return;
     const wasPaired = extensionPaired;
     extensionPaired = Boolean(response.paired);
+    pairingStatusLoaded = true;
     if (pairingStatusEl && !pairingStatusEl.classList.contains("error")) {
       setPairingStatus(extensionPaired ? "Paired with Lexicon." : "");
     }
     if (wasPaired && !extensionPaired) {
+      settings.aiConfigured = null;
+      settings.engine = "";
+      settings.proofreadLanguage = "";
+      aiStatusSettled = false;
       setPairingStatus(
         "Pairing ended. Enter a new code from Lexicon Settings.",
         true,
       );
     }
     renderPairing();
+    renderSettings();
+    if (extensionPaired && !wasPaired && monitorState === "connected") {
+      syncDictionaryFromPopup();
+      loadAiStatus();
+    }
   } catch {
+    pairingStatusLoaded = true;
+    renderSettings();
     // Pairing status is optional if the background page is unavailable.
   }
 }
@@ -340,7 +377,10 @@ async function pairExtensionFromPopup() {
     }
     pairingCodeEl.value = "";
     extensionPaired = true;
+    pairingStatusLoaded = true;
+    aiStatusSettled = false;
     setPairingStatus("Paired. Lexicon will remember this browser.");
+    renderSettings();
     monitor.start();
   } catch (error) {
     const message =
@@ -369,6 +409,7 @@ function renderSettings() {
   fieldSelectEl.disabled = Boolean(settings.siteDisabled);
   const showAiSetupNotice =
     monitorState === "connected" &&
+    !isPairingRequired() &&
     !settings.siteDisabled &&
     !settings.paused &&
     settings.aiConfigured === false;
@@ -727,8 +768,10 @@ function renderStatus(state) {
   monitorState = state;
   renderLexStatus();
   renderSettings();
-  if (state === "connected") syncDictionaryFromPopup();
-  if (state === "connected") loadAiStatus();
+  if (state === "connected" && pairingStatusLoaded && !isPairingRequired()) {
+    syncDictionaryFromPopup();
+    loadAiStatus();
+  }
   refreshField();
 }
 
@@ -738,7 +781,9 @@ const monitor = createBackendStatus({
 });
 
 async function loadAiStatus() {
-  if (monitorState !== "connected") return;
+  if (monitorState !== "connected" || !pairingStatusLoaded || isPairingRequired()) {
+    return;
+  }
   try {
     const response = await browser.runtime.sendMessage({
       type: "lexicon:get-ai-status",
