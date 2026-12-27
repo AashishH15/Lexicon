@@ -217,29 +217,34 @@
   }
 
   // Returns undefined when bounds cannot be measured, null when completely clipped.
+  // Keeps own field bounds separate from ancestor scroll-container bounds so
+  // compact textareas still underline visible wrapped text while overflow
+  // ancestors never leave orphaned underlines pinned to their borders.
   function fieldVisibleClipRect(field) {
     if (!field || typeof field.getBoundingClientRect !== "function") {
       return undefined;
     }
     const kind = mirroredKind(field);
-    const base =
+    const own =
       kind === "input"
         ? inputClipRect(field)
         : kind === "textarea"
           ? textareaClipRect(field)
           : field.getBoundingClientRect();
-    let left = base.left;
-    let top = base.top;
-    let right = base.right;
-    let bottom = base.bottom;
+    let ancLeft = -Infinity;
+    let ancTop = -Infinity;
+    let ancRight = Infinity;
+    let ancBottom = Infinity;
+    let hasAncestorClip = false;
     const doc =
       field.ownerDocument || (typeof document !== "undefined" ? document : null);
     const vp = viewportRect(doc);
     if (vp) {
-      left = Math.max(left, vp.left);
-      top = Math.max(top, vp.top);
-      right = Math.min(right, vp.right);
-      bottom = Math.min(bottom, vp.bottom);
+      ancLeft = Math.max(ancLeft, vp.left);
+      ancTop = Math.max(ancTop, vp.top);
+      ancRight = Math.min(ancRight, vp.right);
+      ancBottom = Math.min(ancBottom, vp.bottom);
+      hasAncestorClip = true;
     }
 
     if (typeof getComputedStyle === "function") {
@@ -260,13 +265,14 @@
             !hasBoxContainment(style);
           const clip = skipBodyClip ? null : clipRectForAncestor(el, style);
           if (clip) {
+            hasAncestorClip = true;
             if (clip.clipX) {
-              left = Math.max(left, clip.left);
-              right = Math.min(right, clip.right);
+              ancLeft = Math.max(ancLeft, clip.left);
+              ancRight = Math.min(ancRight, clip.right);
             }
             if (clip.clipY) {
-              top = Math.max(top, clip.top);
-              bottom = Math.min(bottom, clip.bottom);
+              ancTop = Math.max(ancTop, clip.top);
+              ancBottom = Math.min(ancBottom, clip.bottom);
             }
           }
           if (currentPos === "fixed") {
@@ -279,8 +285,20 @@
       }
     }
 
+    const left = Math.max(own.left, ancLeft);
+    const top = Math.max(own.top, ancTop);
+    const right = Math.min(own.right, ancRight);
+    const bottom = Math.min(own.bottom, ancBottom);
     if (right <= left || bottom <= top) return null;
-    return { left, top, right, bottom };
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      ancestor: hasAncestorClip
+        ? { left: ancLeft, top: ancTop, right: ancRight, bottom: ancBottom }
+        : null,
+    };
   }
 
   function clipRectToBounds(rect, bounds) {
@@ -303,10 +321,18 @@
   function clipSquiggleRect(rect, clip) {
     if (clip === undefined) return rect;
     if (clip === null) return null;
-    // Hide the underline when its baseline leaves the clip box so partial
-    // vertical clipping never pins an orphaned line to a container border.
     const lineTop = rect.bottom - 3;
-    if (lineTop < clip.top || lineTop > clip.bottom) return null;
+    // Hide the underline once its baseline leaves an overflow ancestor or
+    // viewport so partial vertical clipping never pins a line to a border.
+    if (
+      clip.ancestor &&
+      (lineTop < clip.ancestor.top || lineTop > clip.ancestor.bottom)
+    ) {
+      return null;
+    }
+    if (rect.bottom - 3 < clip.top || rect.top >= clip.bottom) {
+      return null;
+    }
     return clipRectToBounds(rect, clip);
   }
 
