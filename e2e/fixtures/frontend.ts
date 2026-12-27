@@ -86,6 +86,7 @@ export async function installBackendMocks(
     quality: false,
   };
   let dictionaryWords = [...(options.dictionaryWords ?? [])];
+  let dictionaryRevision = 1;
   let proofreadingLanguage = "en-US";
   const requests: RecordedRequest[] = [];
   // Simulated GGUF downloads. POST /model/download holds until the bytes finish
@@ -291,19 +292,25 @@ export async function installBackendMocks(
         return;
       }
       if (path === "/dictionary") {
-        await json({ words: dictionaryWords, revision: 1 });
+        await json({ words: dictionaryWords, revision: dictionaryRevision });
         return;
       }
       if (path === "/dictionary/add") {
         const w = String(body?.word || "").trim();
-        if (w && !dictionaryWords.includes(w)) dictionaryWords.push(w);
-        await json({ ok: true, words: dictionaryWords, revision: 2 });
+        if (w && !dictionaryWords.includes(w)) {
+          dictionaryWords.push(w);
+          dictionaryRevision += 1;
+        }
+        await json({ ok: true, words: dictionaryWords, revision: dictionaryRevision });
         return;
       }
       if (path === "/dictionary/remove") {
         const w = String(body?.word || "").trim();
-        dictionaryWords = dictionaryWords.filter((item) => item !== w);
-        await json({ ok: true, words: dictionaryWords, revision: 3 });
+        if (dictionaryWords.includes(w)) {
+          dictionaryWords = dictionaryWords.filter((item) => item !== w);
+          dictionaryRevision += 1;
+        }
+        await json({ ok: true, words: dictionaryWords, revision: dictionaryRevision });
         return;
       }
       if (path === "/grammar/check") {

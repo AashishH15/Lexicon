@@ -241,6 +241,37 @@ test.describe("Extension Popup Status & Site Controls", () => {
     await expect(popup.locator("#dictionary-list")).toContainText(
       "customlexword",
     );
+    // Wait for /dictionary/add to settle so the sync queue does not coalesce add+remove into a no-op.
+    await expect
+      .poll(() =>
+        extensionBackend.requests.some(
+          (req) =>
+            req.method === "POST" &&
+            req.path === "/dictionary/add" &&
+            req.body?.word === "customlexword",
+        ),
+      )
+      .toBe(true);
+
+    // Dictionary remove through popup persists via /dictionary/remove
+    await popup
+      .locator("#dictionary-list li")
+      .filter({ hasText: "customlexword" })
+      .locator(".dictionary-remove")
+      .click();
+    await expect(popup.locator("#dictionary-list")).not.toContainText(
+      "customlexword",
+    );
+    await expect
+      .poll(() =>
+        extensionBackend.requests.some(
+          (req) =>
+            req.method === "POST" &&
+            req.path === "/dictionary/remove" &&
+            req.body?.word === "customlexword",
+        ),
+      )
+      .toBe(true);
 
     // Site-disable toggle -> suppresses squiggles on the target page
     const disableSite = popup.locator("#disable-site");

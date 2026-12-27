@@ -1667,7 +1667,7 @@ const SECRET_TEXT = "secret-draft-marker";
 const oversizedText = () => SECRET_TEXT.padEnd(MAX_TEXT_CHARS + 1, "x");
 
 // Answers every sidecar route and records the requests.
-async function withSidecar(run, { onCheck } = {}) {
+async function withSidecar(run, { onCheck, checkMatches = [] } = {}) {
   const previousFetch = globalThis.fetch;
   const requests = [];
   storedSettings = { ...guardSettings(), userDictionary: [], dictionaryMigrated: true };
@@ -1682,7 +1682,7 @@ async function withSidecar(run, { onCheck } = {}) {
       "/dictionary": { ok: true, words: [], revision: 1 },
       "/ai/status": languageStatusPayload("en-US"),
       "/ai/status/lite": languageStatusPayload("en-US"),
-      "/grammar/check": { matches: [] },
+      "/grammar/check": { matches: checkMatches },
       "/transform": { text: "[]" },
     }[path];
     if (!body) throw new Error(`unexpected request: ${url}`);
@@ -1769,6 +1769,42 @@ test("the shortcut still stops when proofreading is paused", async () => {
   });
   assert.ok(!requests.some((request) => request.path === "/grammar/check"));
   assert.ok(!sentMessages.some(({ message }) => message.type === "lexicon:get-text"));
+});
+
+test("the shortcut checks and highlights a short single-line input below 10 chars", async () => {
+  const typo = {
+    offset: 0,
+    length: 6,
+    message: "Possible spelling mistake found.",
+    replacements: ["error"],
+    category: "TYPOS",
+    token: "errror",
+  };
+  const { requests } = await withSidecar(
+    () =>
+      withTab(
+        { id: 123, url: "https://top.test/" },
+        (message) =>
+          message.type === "lexicon:get-text"
+            ? { ok: true, kind: "input", text: "errror" }
+            : { ok: true },
+        () => commandHandler("lexicon-proofread"),
+      ),
+    { checkMatches: [typo] },
+  );
+  const checkReq = requests.find((request) => request.path === "/grammar/check");
+  assert.equal(checkReq?.body?.text, "errror");
+  assert.deepEqual(
+    sentMessages
+      .map(({ message }) => message.type)
+      .filter((type) => type === "lexicon:get-text" || type === "lexicon:highlight"),
+    ["lexicon:get-text", "lexicon:highlight"],
+  );
+  const highlight = sentMessages.find(({ message }) => message.type === "lexicon:highlight");
+  assert.equal(highlight.message.matches.length, 1);
+  assert.equal(highlight.message.matches[0].offset, 0);
+  assert.equal(highlight.message.matches[0].length, 6);
+  assert.deepEqual(highlight.message.matches[0].replacements, ["error"]);
 });
 
 test("dictionary words over the sidecar limit are never queued", async () => {

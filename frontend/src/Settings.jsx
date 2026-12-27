@@ -1346,7 +1346,7 @@ export default function Settings({
                       );
                     }
                   }}
-                  className="w-full rounded-lg border border-hairline bg-canvas py-1.5 pl-8 pr-2 font-sans text-xs text-ink placeholder-muted outline-none transition-colors focus:border-pale-blue-text"
+                  className="w-full rounded-lg border lex-input-border bg-canvas py-1.5 pl-8 pr-2 font-sans text-xs text-ink placeholder-muted outline-none transition-colors focus:border-pale-blue-text"
                 />
                 {searchFocused &&
                   searchQuery.trim() &&
@@ -1546,7 +1546,7 @@ export default function Settings({
                       }
                       placeholder="Lex"
                       aria-label="Default author / reviewer name"
-                      className="mt-3 w-full rounded border border-hairline bg-canvas px-3 py-2 font-sans text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-muted"
+                      className="mt-3 w-full rounded border lex-input-border bg-canvas px-3 py-2 font-sans text-sm text-ink outline-none transition-colors placeholder:text-muted focus:border-muted"
                     />
                   </div>
 
@@ -1983,7 +1983,7 @@ export default function Settings({
                         }}
                         placeholder="Add a word…"
                         aria-label="Add a word to the dictionary"
-                        className="min-w-0 flex-1 rounded border border-hairline bg-canvas px-3 py-2 font-sans text-sm text-ink outline-none focus:border-muted"
+                        className="min-w-0 flex-1 rounded border lex-input-border bg-canvas px-3 py-2 font-sans text-sm text-ink outline-none focus:border-muted"
                       />
                       <button
                         type="button"

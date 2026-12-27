@@ -26,3 +26,13 @@ def isolate_auth_token_path(tmp_path):
         patch.object(auth, "get_extension_pairing_path", return_value=pairing_path),
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def isolate_gpu_backend_prefs(tmp_path, monkeypatch):
+    """Point GPU backend preferences at a temporary directory for each test."""
+    import gpu_manager
+
+    monkeypatch.setenv("LEXICON_BACKENDS_DIR", str(tmp_path / "backends"))
+    monkeypatch.setattr(gpu_manager, "_PREFERRED_BACKEND", None)
+    yield

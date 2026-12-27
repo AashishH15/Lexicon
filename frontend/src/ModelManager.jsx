@@ -1397,7 +1397,7 @@ export default function ModelManager({
             )}
           </div>
           {status.models_ready?.[savedTierKey] && (
-            <p className="font-sans text-[10px] text-muted/80">
+            <p className="font-sans text-[10px] text-muted">
               Active models automatically unload after 5 minutes of inactivity to free GPU and system RAM. You can also unload anytime.
             </p>
           )}
