@@ -2632,3 +2632,39 @@ test("sync-dictionary returns settings-unavailable when storage read fails", asy
     globalThis.browser.storage.local.get = previousGet;
   }
 });
+
+test("content-command stops without falling back to top frame when active subframe reports site-disabled", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(610, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(610, 2, "https://embed.test/"),
+  );
+
+  sentMessages.length = 0;
+  const result = await withTab(
+    { id: 610, url: "https://top.test/" },
+    (message, frameId) =>
+      frameId === 2
+        ? { ok: false, error: "site-disabled" }
+        : { ok: true, text: `frame ${frameId}` },
+    () =>
+      messageHandler(
+        {
+          type: "lexicon:content-command",
+          tabId: 610,
+          message: { type: "lexicon:get-text" },
+        },
+        POPUP_SENDER,
+      ),
+  );
+
+  assert.deepEqual(result, { ok: false, error: "site-disabled" });
+  assert.deepEqual(
+    sentMessages.map(({ options }) => options?.frameId),
+    [2],
+  );
+});

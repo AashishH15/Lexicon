@@ -59,6 +59,7 @@ function createHarness(options = {}) {
   let deepRequestCount = 0;
   const checkRequests = [];
   const sandbox = {
+    URL,
     document: {
       documentElement: {},
       contains: (node) => fields.includes(node) && node.isConnected,
@@ -849,6 +850,7 @@ function createInputHarness(options = {}) {
   };
   const timers = [];
   const sandbox = {
+    URL,
     document: {
       documentElement: {},
       contains: (node) => node === field && field.isConnected,
@@ -1146,6 +1148,7 @@ function createDeferredInputHarness(options = {}) {
   };
   const timers = [];
   const sandbox = {
+    URL,
     document: {
       documentElement: options.documentElement || {},
       contains: (node) => node === field && field.isConnected,
@@ -1432,6 +1435,7 @@ function createControlledContentHarness({
     },
   };
   const sandbox = {
+    URL,
     document: {
       documentElement: {},
       contains: (node) => node === field && field.isConnected,
@@ -1666,5 +1670,200 @@ for (const [label, tagName, kind] of [
     assert.ok(h4.hiddenFields.includes(h4.field));
   });
 }
+
+test("stale siteDisabled false cannot override a matching disabledSites entry including normalized URL forms", async () => {
+  const h = createControlledContentHarness({ hostname: "example.test" });
+  await flushDeep();
+  h.messageHandler({
+    type: "lexicon:highlight",
+    matches: [{ offset: 8, length: 6, message: "Typo", replacements: ["error"] }],
+  });
+  h.clearedSquiggles.length = 0;
+  h.hiddenFields.length = 0;
+
+  h.messageHandler({
+    type: "lexicon:settings-changed",
+    settings: {
+      paused: false,
+      siteDisabled: false,
+      disabledSites: ["https://EXAMPLE.TEST./login"],
+      userDictionary: [],
+    },
+  });
+
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+  assert.equal(h.messageHandler({ type: "lexicon:list-fields" }).error, "site-disabled");
+  assert.ok(h.clearedSquiggles.includes(h.field));
+  assert.ok(h.hiddenFields.includes(h.field));
+
+  // Subdomain and non-http entries follow exact settings.js matching semantics.
+  h.messageHandler({
+    type: "lexicon:settings-changed",
+    settings: {
+      paused: false,
+      siteDisabled: false,
+      disabledSites: ["sub.example.test", "ftp://example.test"],
+      userDictionary: [],
+    },
+  });
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).ok, true);
+
+  // Explicit fail-closed siteDisabled: true still disables an allowed hostname.
+  h.messageHandler({
+    type: "lexicon:settings-changed",
+    settings: {
+      paused: true,
+      siteDisabled: true,
+      disabledSites: [],
+      userDictionary: [],
+    },
+  });
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+});
+
+test("empty hostname about:blank frame still honors explicit siteDisabled false and fails closed when omitted", async () => {
+  const h = createControlledContentHarness({ hostname: "", deferSettings: true });
+  h.resolveSettings({
+    paused: false,
+    siteDisabled: false,
+    disabledSites: ["blocked.test"],
+    userDictionary: [],
+  });
+  await flushDeep();
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).ok, true);
+
+  h.messageHandler({
+    type: "lexicon:settings-changed",
+    settings: {
+      paused: false,
+      disabledSites: ["blocked.test"],
+      userDictionary: [],
+    },
+  });
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+});
+
+test("early settings-changed before loadSettings keeps settings-not-ready and triggers a refetch", async () => {
+  const resolvers = [];
+  let getSettingsCalls = 0;
+  let messageHandler = null;
+  const field = {
+    tagName: "TEXTAREA",
+    isConnected: true,
+    value: "Subject errror line",
+    readOnly: false,
+    disabled: false,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 100, bottom: 180, left: 50, right: 400, width: 350, height: 80 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const sandbox = {
+    URL,
+    document: { documentElement: {}, contains: (n) => n === field, addEventListener() {} },
+    window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    location: { hostname: "blocked.test" },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    browser: {
+      runtime: {
+        sendMessage(message) {
+          if (message.type === "lexicon:get-settings") {
+            getSettingsCalls += 1;
+            return new Promise((resolve, reject) => resolvers.push({ resolve, reject }));
+          }
+          return { ok: true };
+        },
+        onMessage: { addListener(handler) { messageHandler = handler; } },
+      },
+    },
+    __lexiconEditable: {
+      MAX_FIELDS: 50,
+      detectEditableFields: () => [field],
+      detectEditableField: () => field,
+      isVisible: () => true,
+      isEditableElement: () => true,
+      extractEditableText: (target) => ({ kind: "textarea", text: target.value, segments: null }),
+      normalizeText: (text) => String(text).replace(/\r\n?/g, "\n"),
+      getSelection: () => null,
+      isNotionEditor: () => false,
+      isYoutubeEditor: () => false,
+      isFrameworkEditor: () => false,
+      editableFromNode: (n) => (n === field ? field : null),
+    },
+    __lexiconSquiggle: {
+      applyFieldSquiggles() {},
+      clearFieldSquiggles() {},
+      scrollToMatch: () => true,
+    },
+    __lexiconSuggestions: {
+      fieldInViewport: () => true,
+      isSuggestionUiFocus: () => false,
+      showField() {},
+      hideField() {},
+      hideFieldMatchTooltip() {},
+      showFieldMatchTooltip() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+
+  assert.equal(getSettingsCalls, 1);
+  // Early broadcast with stale siteDisabled: false must not unlock before loadSettings resolves.
+  assert.deepEqual(
+    plain(
+      messageHandler({
+        type: "lexicon:settings-changed",
+        settings: {
+          paused: false,
+          siteDisabled: false,
+          disabledSites: ["blocked.test"],
+          userDictionary: [],
+        },
+      }),
+    ),
+    { ok: true },
+  );
+  assert.equal(messageHandler({ type: "lexicon:get-text" }).error, "settings-not-ready");
+
+  // Initial stale snapshot resolves -> triggers one refetch instead of applying stale state.
+  resolvers.shift().resolve({
+    paused: false,
+    siteDisabled: false,
+    disabledSites: [],
+    userDictionary: [],
+  });
+  await flushDeep();
+  assert.equal(getSettingsCalls, 2);
+  assert.equal(messageHandler({ type: "lexicon:get-text" }).error, "settings-not-ready");
+
+  resolvers.shift().resolve({
+    paused: false,
+    siteDisabled: true,
+    disabledSites: ["blocked.test"],
+    userDictionary: [],
+  });
+  await flushDeep();
+  assert.equal(messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+
+  // If loadSettings rejects after an early broadcast, the frame still fails closed.
+  const failing = createControlledContentHarness({
+    hostname: "example.test",
+    rejectSettings: true,
+  });
+  failing.messageHandler({
+    type: "lexicon:settings-changed",
+    settings: {
+      paused: false,
+      siteDisabled: false,
+      disabledSites: [],
+      userDictionary: [],
+    },
+  });
+  assert.equal(failing.messageHandler({ type: "lexicon:get-text" }).error, "settings-not-ready");
+  await flushDeep();
+  assert.equal(failing.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+});
 
 

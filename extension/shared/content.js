@@ -26,6 +26,7 @@
   let activeChecks = 0;
   let intersectionObserver = null;
   let settingsReady = false;
+  let settingsChangedDuringLoad = false;
   let proofreadingPaused = false;
   let siteDisabled = false;
   let deepAutoRun = false;
@@ -80,19 +81,41 @@
     return state.kind === "input" && String(text || "").trim().length < MIN_INPUT_TEXT_CHARS;
   }
 
+  // Mirror normalizeSite/isSiteDisabled in settings.js. This classic script
+  // cannot import that module.
+  function normalizeSite(value) {
+    const raw = String(value ?? "").trim().toLowerCase();
+    if (!raw) return "";
+    try {
+      const url = raw.includes("://")
+        ? new URL(raw)
+        : new URL(`https://${raw}`);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      return url.hostname.toLowerCase().replace(/\.$/, "");
+    } catch {
+      return "";
+    }
+  }
+
   function currentSite() {
-    return String(location.hostname || "").toLowerCase().replace(/\.$/, "");
+    return normalizeSite(location.hostname || "");
   }
 
   function isSiteDisabledBySettings(nextSettings) {
+    const site = currentSite();
+    const disabledSites = Array.isArray(nextSettings?.disabledSites)
+      ? nextSettings.disabledSites.map(normalizeSite).filter(Boolean)
+      : [];
+    // Background frameSitesByTab can lag behind subframe navigation until the
+    // new frame sends a message, so ignore stale siteDisabled: false when the
+    // current hostname matches disabledSites.
+    if (site && disabledSites.includes(site)) {
+      return true;
+    }
     if (typeof nextSettings?.siteDisabled === "boolean") {
       return nextSettings.siteDisabled;
     }
-    const disabledSites = Array.isArray(nextSettings?.disabledSites)
-      ? nextSettings.disabledSites
-      : [];
-    const site = currentSite();
-    return site ? disabledSites.includes(site) : true;
+    return site ? false : true;
   }
 
   function isSiteEnabled() {
@@ -1630,6 +1653,10 @@
     try {
       switch (msg?.type) {
         case "lexicon:settings-changed": {
+          if (!settingsReady) {
+            settingsChangedDuringLoad = true;
+            return { ok: true };
+          }
           applySettings(msg.settings || {});
           return { ok: true };
         }
@@ -1915,9 +1942,14 @@
   browser.runtime.onMessage.addListener(onMessage);
   async function loadSettings() {
     try {
-      const response = await browser.runtime.sendMessage({
-        type: "lexicon:get-settings",
-      });
+      let response;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        settingsChangedDuringLoad = false;
+        response = await browser.runtime.sendMessage({
+          type: "lexicon:get-settings",
+        });
+        if (!settingsChangedDuringLoad) break;
+      }
       applySettings(response || {});
     } catch {
       applySettings({ paused: true, siteDisabled: true, disabledSites: [] });

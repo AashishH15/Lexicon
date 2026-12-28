@@ -475,7 +475,9 @@ async function sendToActiveFrame(tab, settings, message) {
   if (Number.isInteger(activeFrame)) {
     if (!isSiteDisabled(settings, siteForFrame(tab, activeFrame))) {
       response = await sendToFrame(tabId, activeFrame, message);
-      if (response?.ok === true) return response;
+      if (response?.ok === true || response?.error === "site-disabled") {
+        return response;
+      }
     }
   }
   // Fall back to the top frame only if it is allowed.
