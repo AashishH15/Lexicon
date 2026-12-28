@@ -12,6 +12,9 @@ const REMOTE_CSS = [
   `body { background: \\\\75 rl(https://${BLOCKED_HOST}/double-escaped.png); }`,
   `p { content: "\n; background: image-set("https://${BLOCKED_HOST}/newline.png" 1x); }`,
   `p::before { content: "x"; background: image-set/**/("https://${BLOCKED_HOST}/image-set.png" 1x); }`,
+  `h4 { background: src("https://${BLOCKED_HOST}/src-fn.png"); }`,
+  `h5 { background: src\\28"https://${BLOCKED_HOST}/src-esc.png"\\29; }`,
+  `h6 { background: \\73 rc("https://${BLOCKED_HOST}/src-hex.png"); }`,
   `p::after { content: "/* keep */"; color: navy; }`,
   `main, body > p { background: url(https://${BLOCKED_HOST}/unclosed.png`,
 ].join("\n");

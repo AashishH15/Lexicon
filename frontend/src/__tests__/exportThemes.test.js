@@ -326,6 +326,55 @@ describe("buildExportHtml", () => {
       "unclosed escaped url at EOF",
       "p{background:url\\28https://evil.example/eof",
     ],
+    [
+      "src function double quotes",
+      'p{background:src("https://evil.example/src-dq.png")}',
+    ],
+    [
+      "src function single quotes",
+      "p{background:src('https://evil.example/src-sq.png')}",
+    ],
+    [
+      "uppercase SRC function",
+      'p{background:SRC("https://evil.example/src-upper.png")}',
+    ],
+    [
+      "hex-escaped src name",
+      'p{background:\\73 rc("https://evil.example/src-hex.png")}',
+    ],
+    [
+      "src with a comment",
+      'p{background:src/**/("https://evil.example/src-comment.png")}',
+    ],
+    [
+      "escaped src opening paren",
+      'p{background:src\\28"https://evil.example/src-esc.png"\\29}',
+    ],
+    [
+      "escaped src paren with escaped space",
+      'p{background:src\\20\\28"https://evil.example/src-esc-space.png"\\29}',
+    ],
+    [
+      "fully hex-escaped src call",
+      'p{background:\\73\\72\\63\\28\\22https://evil.example/src-all-esc.png\\22\\29}',
+    ],
+    [
+      "src with escaped quotes wrapping closing paren",
+      'p{background:src\\28 \\22)\\22 https://evil.example/src-qp.png\\29}',
+    ],
+    ["unclosed src at EOF", 'p{background:src("https://evil.example/src-eof'],
+    [
+      "unclosed escaped src at EOF",
+      'p{background:src\\28"https://evil.example/src-esc-eof',
+    ],
+    [
+      "@font-face src property using src() function",
+      '@font-face{font-family:X;src:src("https://evil.example/font.woff2")}',
+    ],
+    [
+      "@import with escaped src paren and semicolon",
+      '@import src\\28 \\22 https://evil.example/a;b\\22 \\29;p{color:navy}',
+    ],
   ])("removes the remote target: %s", async (_name, css) => {
     expect(await exportedCss(css)).not.toContain("evil.example");
     expect(await printedCss(css)).not.toContain("evil.example");
@@ -335,6 +384,9 @@ describe("buildExportHtml", () => {
     expect(
       await exportedCss("p{background:\\\\75 rl(https://evil.example/a)}")
     ).toBe("p{background:\\5c 75 rl(https://evil.example/a)}");
+    expect(
+      await exportedCss('p{background:\\\\73 rc("https://evil.example/a")}')
+    ).toBe('p{background:\\5c 73 rc("https://evil.example/a")}');
     expect(await exportedCss("@\\\\69mport 'https://evil.example/a';")).toBe(
       "@\\5c 69mport 'https://evil.example/a';"
     );
@@ -368,11 +420,25 @@ describe("buildExportHtml", () => {
     expect(
       await exportedCss("@import url(https://evil.example/a;b);p{color:navy}")
     ).toBe(" p{color:navy}");
+    expect(
+      await exportedCss(
+        '@import src\\28 \\22 https://evil.example/a;b\\22 \\29;p{color:navy}'
+      )
+    ).toBe(" p{color:navy}");
   });
 
   it.each([
     ["comment markers in a string", 'p::before{content:"/* keep */"}'],
     ["url and import text in a string", 'p::before{content:"url(x) @import y";color:red}'],
+    [
+      "src text and escape in a string",
+      'p::before{content:"src(\'x\') src\\28 y\\29 ";color:red}',
+    ],
+    ["custom identifier ending in src", 'p{background:my-src("x")}'],
+    [
+      "@font-face src descriptor",
+      '@font-face{font-family:Demo;src:url() format("woff2")}',
+    ],
     ["quote and newline escapes", 'p::before{content:"\\22 hi\\27 \\a \\5c "}'],
     [
       "unicode bullet inside quoted string",

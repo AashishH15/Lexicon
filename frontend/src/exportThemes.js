@@ -380,12 +380,14 @@ function matchCssUrl(css, index, allowKatexFonts) {
   };
 }
 
+// CSS Values Level 4 `src()` fetches quoted URLs like `image()` and `image-set()`.
+const CSS_URL_FUNCTIONS = ["-webkit-image-set", "image-set", "image", "src"];
+
 function matchCssImageFunction(css, index) {
   if (index > 0 && isCssIdentChar(css[index - 1])) return null;
-  const names = ["-webkit-image-set", "image-set", "image"];
   // Longest name is `-webkit-image-set` (17). A bounded slice keeps matching O(n).
   const slice = css.slice(index, index + 18).toLowerCase();
-  for (const name of names) {
+  for (const name of CSS_URL_FUNCTIONS) {
     if (!slice.startsWith(name)) continue;
     const afterName = index + name.length;
     if (afterName < css.length && isCssIdentChar(css[afterName])) continue;
@@ -423,6 +425,8 @@ function matchCssImport(css, index) {
     i =
       matchCssUrl(css, i, false)?.end ??
       matchEscapedCssUrl(css, i)?.end ??
+      matchCssImageFunction(css, i)?.end ??
+      matchEscapedCssImageFunction(css, i)?.end ??
       i + 1;
   }
   // The space keeps the text on both sides from joining into a new token.
@@ -524,9 +528,8 @@ function matchEscapedCssUrl(css, index) {
 
 function matchEscapedCssImageFunction(css, index) {
   if (index > 0 && isCssIdentChar(css[index - 1])) return null;
-  const names = ["-webkit-image-set", "image-set", "image"];
   const slice = css.slice(index, index + 18).toLowerCase();
-  for (const name of names) {
+  for (const name of CSS_URL_FUNCTIONS) {
     if (!slice.startsWith(name)) continue;
     const afterName = index + name.length;
     if (afterName < css.length && isCssIdentChar(css[afterName])) continue;
@@ -561,6 +564,8 @@ function matchEscapedCssImport(css, index) {
     i =
       matchCssUrl(css, i, false)?.end ??
       matchEscapedCssUrl(css, i)?.end ??
+      matchCssImageFunction(css, i)?.end ??
+      matchEscapedCssImageFunction(css, i)?.end ??
       i + 1;
   }
   return { end: i, replacement: " " };
