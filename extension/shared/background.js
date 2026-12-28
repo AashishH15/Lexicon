@@ -108,21 +108,33 @@ async function sendToFrame(tabId, frameId, message) {
   }
 }
 
+// Track settings reads that failed so read paths fail closed while writes
+// abort instead of overwriting stored settings.
+const failedSettingsReads = new WeakSet();
+
+async function readSettingsStrict() {
+  const stored = await browser.storage.local.get(SETTINGS_STORAGE_KEY);
+  return normalizeSettings(stored?.[SETTINGS_STORAGE_KEY] ?? DEFAULT_SETTINGS);
+}
+
 async function readSettings() {
   try {
-    const stored = await browser.storage.local.get(SETTINGS_STORAGE_KEY);
-    return normalizeSettings(stored?.[SETTINGS_STORAGE_KEY] ?? DEFAULT_SETTINGS);
+    return await readSettingsStrict();
   } catch {
-    return normalizeSettings(DEFAULT_SETTINGS);
+    const fallback = normalizeSettings({ ...DEFAULT_SETTINGS, paused: true });
+    failedSettingsReads.add(fallback);
+    return fallback;
   }
 }
 
 function settingsForSite(settings, site) {
   const normalizedSite = normalizeSite(site);
+  const readFailed = failedSettingsReads.has(settings);
   return {
     ...settings,
     site: normalizedSite,
-    siteDisabled: isSiteDisabled(settings, normalizedSite),
+    paused: readFailed ? true : settings.paused,
+    siteDisabled: readFailed ? true : isSiteDisabled(settings, normalizedSite),
   };
 }
 
@@ -140,9 +152,12 @@ function senderSite(sender) {
 // Returns an empty string when the site of the frame is unknown.
 function siteForFrame(tab, frameId) {
   const frameSites = frameSitesByTab.get(tab.id);
-  // The browser can restore a page from history without a new message.
-  // The recorded top site is then old, so the tab URL has priority.
-  const topSite = normalizeSite(tab.url) || frameSites?.get(0) || "";
+  // Only fall back to the recorded top site when tab.url is absent. If
+  // tab.url is a non-http(s) URL (such as chrome://), return empty string.
+  const hasTabUrl = typeof tab?.url === "string" && tab.url.trim().length > 0;
+  const topSite = hasTabUrl
+    ? normalizeSite(tab.url)
+    : frameSites?.get(0) || "";
   if (frameId === 0) return topSite;
   const site = frameSites?.get(frameId);
   return site === "" ? topSite : site || "";
@@ -200,15 +215,12 @@ async function saveSettings(settings, tabId) {
         await Promise.all(
           [...frameIds].map((frameId) => {
             const site = siteForFrame(tab, frameId);
-            // Without siteDisabled, the content script uses its own host name.
             return sendToFrame(tab.id, frameId, {
               type: "lexicon:settings-changed",
-              settings: site
-                ? {
-                    ...normalized,
-                    siteDisabled: isSiteDisabled(normalized, site),
-                  }
-                : normalized,
+              settings: {
+                ...normalized,
+                siteDisabled: isSiteDisabled(normalized, site),
+              },
             });
           }),
         );
@@ -334,6 +346,9 @@ function synchronizeDictionary({ force = false } = {}) {
 
   const syncPromise = scheduleSettingsTask(async () => {
     const cached = await readSettings();
+    if (failedSettingsReads.has(cached)) {
+      return cached;
+    }
     try {
       const result = await synchronizeDictionaryCore(cached);
       if (result.synced) dictionaryLastSyncAt = Date.now();
@@ -363,7 +378,12 @@ async function mutateDictionary(op, value) {
   }
 
   return scheduleSettingsTask(async () => {
-    let settings = await readSettings();
+    let settings;
+    try {
+      settings = await readSettingsStrict();
+    } catch {
+      return { ok: false, error: "settings-unavailable" };
+    }
     const currentWords = normalizeDictionary(settings.userDictionary);
     const key = word.toLowerCase();
     const existing = currentWords.find((item) => item.toLowerCase() === key);
@@ -416,26 +436,51 @@ async function mutateDictionary(op, value) {
   });
 }
 
-async function sendToActiveFrame(tabId, message) {
-  const frameId = activeFrameByTab.get(tabId);
-  let response;
-  if (Number.isInteger(frameId)) {
-    response = await sendToFrame(tabId, frameId, message);
-    if (response?.ok === true) return response;
+async function resolveRequestSite(msg, sender, fromExtensionPage) {
+  if (!fromExtensionPage) {
+    return senderSite(sender);
   }
-  // Fall back to the top frame if the stored frame is stale.
-  if (frameId !== 0) {
+  const tabId = msg?.tabId;
+  if (!Number.isInteger(tabId)) return "";
+  let tab;
+  try {
+    tab = await browser.tabs.get(tabId);
+  } catch {
+    return "";
+  }
+  if (!tab) return "";
+  const frameId = Number.isInteger(msg.frameId) ? msg.frameId : 0;
+  return siteForFrame(tab, frameId);
+}
+
+async function sendToActiveFrame(tab, settings, message) {
+  const tabId = tab.id;
+  const activeFrame = activeFrameByTab.get(tabId);
+  let response;
+  if (Number.isInteger(activeFrame)) {
+    if (!isSiteDisabled(settings, siteForFrame(tab, activeFrame))) {
+      response = await sendToFrame(tabId, activeFrame, message);
+      if (response?.ok === true) return response;
+    }
+  }
+  // Fall back to the top frame only if it is allowed.
+  if (activeFrame !== 0 && !isSiteDisabled(settings, siteForFrame(tab, 0))) {
     const topResponse = await sendToFrame(tabId, 0, message);
     if (topResponse?.ok === true || response == null) return topResponse;
     response = topResponse;
   }
-  return response;
+  return response ?? { ok: false, error: "site-disabled" };
 }
 
-async function listFieldsInFrames(tabId) {
-  const frameIds = new Set([0, ...(frameSitesByTab.get(tabId)?.keys() || [])]);
+async function listFieldsInFrames(tab, settings) {
+  const tabId = tab.id;
+  const frameIds = [...new Set([0, ...(frameSitesByTab.get(tabId)?.keys() || [])])]
+    .filter((frameId) => !isSiteDisabled(settings, siteForFrame(tab, frameId)));
+  if (frameIds.length === 0) {
+    return { ok: false, error: "site-disabled", fields: [] };
+  }
   const results = await Promise.all(
-    [...frameIds].map(async (frameId) => ({
+    frameIds.map(async (frameId) => ({
       frameId,
       response: await sendToFrame(tabId, frameId, {
         type: "lexicon:list-fields",
@@ -454,6 +499,12 @@ async function listFieldsInFrames(tabId) {
   const empty = results.find(({ response }) => response?.ok === true);
   if (empty) {
     return { ...empty.response, frameId: empty.frameId };
+  }
+  const notReady = results.find(
+    ({ response }) => response?.error === "settings-not-ready",
+  );
+  if (notReady) {
+    return { ok: false, error: "settings-not-ready", fields: [] };
   }
   return { ok: false, error: "no-content-script", fields: [] };
 }
@@ -602,6 +653,26 @@ if (browser.tabs.onRemoved) {
   });
 }
 
+if (browser.tabs.onUpdated) {
+  browser.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo?.status === "loading") {
+      // Clear unconditionally because navigating to chrome:// without tabs
+      // permission omits changeInfo.url.
+      activeFrameByTab.delete(tabId);
+      frameSitesByTab.delete(tabId);
+      return;
+    }
+    if (typeof changeInfo?.url === "string") {
+      const nextSite = normalizeSite(changeInfo.url);
+      const currentTopSite = frameSitesByTab.get(tabId)?.get(0);
+      if (!nextSite || nextSite !== currentTopSite) {
+        activeFrameByTab.delete(tabId);
+        frameSitesByTab.delete(tabId);
+      }
+    }
+  });
+}
+
 async function proofreadTab(tabId) {
   let tab;
   try {
@@ -610,7 +681,7 @@ async function proofreadTab(tabId) {
     return;
   }
   const settings = await readSettings();
-  if (settings.paused) return;
+  if (failedSettingsReads.has(settings) || settings.paused) return;
 
   // Read the top frame only when the active frame has no text to check.
   // A disabled site stops the command, so it never reads a different frame.
@@ -666,7 +737,7 @@ browser.commands.onCommand.addListener(async (command) => {
 function updateSettingsQueued(msg, sender, buildNextSettings, siteOverride) {
   return scheduleSettingsTask(async () => {
     try {
-      const settings = await readSettings();
+      const settings = await readSettingsStrict();
       const saved = await saveSettings(
         buildNextSettings(settings),
         Number.isInteger(msg.tabId) ? msg.tabId : undefined,
@@ -803,9 +874,24 @@ browser.runtime.onMessage.addListener((msg, sender) => {
 
   if (msg?.type === "lexicon:get-settings") {
     const requestedSite = fromExtensionPage ? msg.site : "";
-    return synchronizeDictionary().then((settings) =>
-      settingsForSite(settings, requestedSite || senderSite(sender)),
-    );
+    return (async () => {
+      const settings = await synchronizeDictionary();
+      const fallbackSite =
+        !requestedSite &&
+        fromExtensionPage &&
+        !sender?.tab &&
+        Number.isInteger(msg.tabId)
+          ? await resolveRequestSite(
+              { tabId: msg.tabId, frameId: 0 },
+              sender,
+              true,
+            )
+          : "";
+      return settingsForSite(
+        settings,
+        requestedSite || fallbackSite || senderSite(sender),
+      );
+    })();
   }
 
   if (msg?.type === "lexicon:frame-ready") {
@@ -877,18 +963,44 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     if (!Number.isInteger(tabId) || !msg.message) {
       return { ok: false, error: "invalid-content-command" };
     }
-    if (msg.message.type === "lexicon:list-fields") {
-      return listFieldsInFrames(tabId);
+    if (msg.message.type === "lexicon:clear-highlights") {
+      if (Number.isInteger(msg.frameId)) {
+        return sendToFrame(tabId, msg.frameId, msg.message);
+      }
+      const targetFrameId = activeFrameByTab.get(tabId) ?? 0;
+      return sendToFrame(tabId, targetFrameId, msg.message);
     }
-    if (Number.isInteger(msg.frameId)) {
-      return sendToFrame(tabId, msg.frameId, msg.message);
-    }
-    return sendToActiveFrame(tabId, msg.message);
+    return (async () => {
+      let tab;
+      try {
+        tab = await browser.tabs.get(tabId);
+      } catch {
+        return { ok: false, error: "site-disabled" };
+      }
+      if (!tab) return { ok: false, error: "site-disabled" };
+      const settings = await readSettings();
+      if (failedSettingsReads.has(settings)) {
+        return msg.message.type === "lexicon:list-fields"
+          ? { ok: false, error: "site-disabled", fields: [] }
+          : { ok: false, error: "site-disabled" };
+      }
+      if (msg.message.type === "lexicon:list-fields") {
+        return listFieldsInFrames(tab, settings);
+      }
+      if (Number.isInteger(msg.frameId)) {
+        if (isSiteDisabled(settings, siteForFrame(tab, msg.frameId))) {
+          return { ok: false, error: "site-disabled" };
+        }
+        return sendToFrame(tabId, msg.frameId, msg.message);
+      }
+      return sendToActiveFrame(tab, settings, msg.message);
+    })();
   }
 
   if (msg?.type === "lexicon:transform-text") {
     return (async () => {
-      const settings = await getSettingsForSite(senderSite(sender));
+      const site = await resolveRequestSite(msg, sender, fromExtensionPage);
+      const settings = await getSettingsForSite(site);
       if (settings.siteDisabled) {
         return { ok: false, error: "site-disabled" };
       }
@@ -1049,10 +1161,16 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   if (typeof msg.text === "string" && msg.text.length > MAX_TEXT_CHARS) {
     return Promise.resolve({ ok: false, error: "text-too-long", matches: [] });
   }
-  return runTabCheck(sender?.tab?.id, async () => {
+  const checkTabId = fromExtensionPage
+    ? Number.isInteger(msg.tabId)
+      ? msg.tabId
+      : undefined
+    : sender?.tab?.id;
+  return runTabCheck(checkTabId, async () => {
+    const site = await resolveRequestSite(msg, sender, fromExtensionPage);
     const settings = settingsForSite(
       await synchronizeDictionary(),
-      senderSite(sender),
+      site,
     );
     if (settings.siteDisabled) {
       return { ok: false, error: "site-disabled", matches: [] };

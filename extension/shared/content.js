@@ -92,7 +92,7 @@
       ? nextSettings.disabledSites
       : [];
     const site = currentSite();
-    return site ? disabledSites.includes(site) : siteDisabled;
+    return site ? disabledSites.includes(site) : true;
   }
 
   function isSiteEnabled() {
@@ -486,6 +486,9 @@
     invalidateCheck(state);
     detachInputWatch(state);
     hideStateVisuals(state);
+    if (typeof suggestions.hideFieldMatchTooltip === "function") {
+      suggestions.hideFieldMatchTooltip();
+    }
     if (state.programmaticClearTimer) {
       clearTimeout(state.programmaticClearTimer);
       state.programmaticClearTimer = null;
@@ -524,9 +527,9 @@
     ) {
       return;
     }
-    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+    if (!isFieldStillEditable(state.field)) {
       unobserveCandidate(state.field);
-      removeState(state);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return;
     }
     refreshStateText(state);
@@ -811,9 +814,9 @@
     if (!state.visible || !fieldIsAttached(state.field)) {
       return { ok: false, error: "The field is no longer visible." };
     }
-    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+    if (!isFieldStillEditable(state.field)) {
       unobserveCandidate(state.field);
-      removeState(state);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return { ok: false, error: "The field is no longer eligible." };
     }
     const current = editable.extractEditableText(state.field);
@@ -925,9 +928,9 @@
     if (!state.visible || !fieldIsAttached(state.field)) {
       return { ok: false, error: "The field is no longer visible." };
     }
-    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+    if (!isFieldStillEditable(state.field)) {
       unobserveCandidate(state.field);
-      removeState(state);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return { ok: false, error: "The field is no longer eligible." };
     }
     const current = editable.extractEditableText(state.field);
@@ -1217,9 +1220,9 @@
     ) {
       return;
     }
-    if (state.kind === "input" && !isFieldStillEditable(state.field)) {
+    if (!isFieldStillEditable(state.field)) {
       unobserveCandidate(state.field);
-      removeState(state);
+      if (fieldStates.get(state.field) === state) removeState(state);
       return;
     }
     const current = editable.extractEditableText(state.field);
@@ -1631,6 +1634,9 @@
           return { ok: true };
         }
         case "lexicon:list-fields": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready", fields: [] };
+          }
           if (siteDisabled) {
             return { ok: false, error: "site-disabled", fields: [] };
           }
@@ -1643,6 +1649,9 @@
           };
         }
         case "lexicon:select-field": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready" };
+          }
           if (siteDisabled) {
             return { ok: false, error: "site-disabled" };
           }
@@ -1658,6 +1667,9 @@
           const selected = setActiveField(state.field);
           if (!selected) return { ok: false, error: "field-not-available" };
           refreshStateText(selected);
+          if (selected.text.length > MAX_TEXT_CHARS) {
+            return { ok: false, error: "text-too-long" };
+          }
           const selection = selectionForState(selected);
           return {
             ok: true,
@@ -1674,10 +1686,16 @@
           };
         }
         case "lexicon:get-text": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready" };
+          }
           if (siteDisabled) return { ok: false, error: "site-disabled" };
           const state = resolveActiveField(msg.fieldId);
           if (!state) return { ok: false, error: "no-editable-field" };
           refreshStateText(state);
+          if (state.text.length > MAX_TEXT_CHARS) {
+            return { ok: false, error: "text-too-long" };
+          }
           rememberField(state.field, state.kind, state.text, state.segments);
           const selection = selectionForState(state);
           return {
@@ -1694,6 +1712,9 @@
           };
         }
         case "lexicon:highlight": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready" };
+          }
           if (siteDisabled) {
             return { ok: false, error: "site-disabled" };
           }
@@ -1720,6 +1741,9 @@
           return { ok: true };
         }
         case "lexicon:replace-text": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready" };
+          }
           if (siteDisabled) return { ok: false, error: "site-disabled" };
           const state = resolveActiveField(msg.fieldId);
           if (!state || typeof msg.text !== "string") {
@@ -1745,6 +1769,9 @@
           return { ok: true };
         }
         case "lexicon:replace-selection": {
+          if (!settingsReady) {
+            return { ok: false, error: "settings-not-ready" };
+          }
           if (siteDisabled || typeof msg.text !== "string") {
             return {
               ok: false,
@@ -1893,7 +1920,7 @@
       });
       applySettings(response || {});
     } catch {
-      applySettings({ paused: false, disabledSites: [] });
+      applySettings({ paused: true, siteDisabled: true, disabledSites: [] });
     }
   }
   sendRuntimeMessage({ type: "lexicon:frame-ready" });

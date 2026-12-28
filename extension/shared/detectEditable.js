@@ -54,6 +54,10 @@
   const SENSITIVE_NAME_ID_ONLY_RE = /\bpw\b/;
   const STRICT_SECRET_LABEL_RE =
     /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|swift\s*code|sort\s*code|last\s*4|card\s+number|card\s*exp(?:iry|iration)?|credit\s+card|debit\s+card|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|mnemonic|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|secret|token|bearer|jwt|captcha|recaptcha|hcaptcha|turnstile|one\s+time\s+code|user\s*name|e\s*mail)\b/;
+  // Excludes generic words (email, username, url, search, query, endpoint) so
+  // multiline prose fields stay editable while secret-entry fields stay blocked.
+  const MULTILINE_SECRET_RE =
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|bankaccount|swift\s*code|sort\s*code|card\s+number|cardnumber|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|recovery\s+phrase|mnemonic|bearer|jwt|token|secret|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|one\s+time\s+code|captcha|recaptcha|hcaptcha|turnstile)\b/;
   const BENIGN_EMAIL_PHRASE_RE = /\be\s*mail\s+(?:subject|title|heading)\b/g;
 
   // Remember any input ever observed as type="password" so "show password"
@@ -241,13 +245,13 @@
     return false;
   }
 
-  function isSensitiveLabelText(rawText) {
+  function isSensitiveLabelText(rawText, pattern = STRICT_SECRET_LABEL_RE) {
     const normalized = scrubBenignEmailPhrases(normalizeAttrText(rawText || ""));
     if (!normalized) return false;
-    return STRICT_SECRET_LABEL_RE.test(normalized);
+    return pattern.test(normalized);
   }
 
-  function hasSensitiveLabelledBy(el) {
+  function hasSensitiveLabelledBy(el, pattern = STRICT_SECRET_LABEL_RE) {
     const raw = el.getAttribute?.("aria-labelledby");
     if (!raw) return false;
     const doc =
@@ -261,23 +265,23 @@
           typeof root.getElementById === "function" &&
           root.getElementById(id)) ||
         doc.getElementById(id);
-      if (target && isSensitiveLabelText(target.textContent || "")) {
+      if (target && isSensitiveLabelText(target.textContent || "", pattern)) {
         return true;
       }
     }
     return false;
   }
 
-  function hasSensitiveLabel(el) {
+  function hasSensitiveLabel(el, pattern = STRICT_SECRET_LABEL_RE) {
     const labels = el.labels;
     if (labels && typeof labels[Symbol.iterator] === "function") {
       for (const label of labels) {
-        if (isSensitiveLabelText(label?.textContent || "")) {
+        if (isSensitiveLabelText(label?.textContent || "", pattern)) {
           return true;
         }
       }
     }
-    return hasSensitiveLabelledBy(el);
+    return hasSensitiveLabelledBy(el, pattern);
   }
 
   function isSmallAuthForm(el) {
@@ -413,19 +417,59 @@
     return !isInputSizeEligible(el);
   }
 
+  function hasExcludedMultilineAttrs(el) {
+    if (
+      String(el.getAttribute?.("aria-disabled") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
+      return true;
+    }
+    if (hasSensitiveAutocomplete(el)) return true;
+    const nameAttr =
+      el.getAttribute?.("name") ?? (typeof el.name === "string" ? el.name : "");
+    const idAttr =
+      el.getAttribute?.("id") ?? (typeof el.id === "string" ? el.id : "");
+    const ariaLabelAttr = el.getAttribute?.("aria-label") || "";
+    const placeholderAttr =
+      el.getAttribute?.("placeholder") ??
+      (typeof el.placeholder === "string" ? el.placeholder : "");
+    const nameNorm = normalizeAttrText(nameAttr);
+    const idNorm = normalizeAttrText(idAttr);
+    if (
+      SENSITIVE_NAME_ID_ONLY_RE.test(nameNorm) ||
+      SENSITIVE_NAME_ID_ONLY_RE.test(idNorm)
+    ) {
+      return true;
+    }
+    for (const value of [
+      nameNorm,
+      idNorm,
+      normalizeAttrText(ariaLabelAttr),
+      normalizeAttrText(placeholderAttr),
+    ]) {
+      if (value && MULTILINE_SECRET_RE.test(value)) return true;
+    }
+    return hasSensitiveLabel(el, MULTILINE_SECRET_RE);
+  }
+
   function isEditableElement(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.tagName === "INPUT") return !isExcludedInput(el);
     if (el.getAttribute?.("aria-hidden") === "true") return false;
     if (el.disabled || el.readOnly) return false;
-    if (el.tagName === "TEXTAREA") return !isHelperTextarea(el);
+    if (el.tagName === "TEXTAREA") {
+      return !isHelperTextarea(el) && !hasExcludedMultilineAttrs(el);
+    }
     const attribute = el.getAttribute("contenteditable");
-    if (attribute !== null && attribute.toLowerCase() !== "false") return true;
     // Use the editable root, not a focused child.
-    return Boolean(
-      el.isContentEditable &&
-        (!el.parentElement || !el.parentElement.isContentEditable),
-    );
+    const editableContent =
+      (attribute !== null && attribute.toLowerCase() !== "false") ||
+      Boolean(
+        el.isContentEditable &&
+          (!el.parentElement || !el.parentElement.isContentEditable),
+      );
+    return editableContent && !hasExcludedMultilineAttrs(el);
   }
 
   // Follow focus into open shadow roots.
