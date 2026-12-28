@@ -53,34 +53,61 @@ function validateMarkdownImportDepth(markdown) {
     if (activeFence) continue;
 
     let pos = 0;
+    let col = 0;
     let quoteDepth = 0;
+    let sawListMarker = false;
     while (pos < rawLine.length) {
-      const afterSpaces = rawLine.slice(pos).match(/^[ \t]*/)[0].length;
-      if (rawLine[pos + afterSpaces] !== ">") break;
-      quoteDepth += 1;
-      if (quoteDepth > MAX_MARKDOWN_DEPTH) {
-        throw new Error("This Markdown file is nested too deeply to import.");
+      let wsPos = pos;
+      let wsCol = col;
+      while (wsPos < rawLine.length) {
+        const ch = rawLine[wsPos];
+        if (ch === " ") {
+          wsCol += 1;
+          wsPos += 1;
+        } else if (ch === "\t") {
+          wsCol += 4 - (wsCol % 4);
+          wsPos += 1;
+        } else {
+          break;
+        }
       }
-      pos += afterSpaces + 1;
+      if (rawLine[wsPos] === ">") {
+        quoteDepth += 1;
+        if (quoteDepth + listIndents.length > MAX_MARKDOWN_DEPTH) {
+          throw new Error("This Markdown file is nested too deeply to import.");
+        }
+        pos = wsPos + 1;
+        col = wsCol + 1;
+        continue;
+      }
+      const listMatch = rawLine
+        .slice(wsPos)
+        .match(/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
+      if (listMatch) {
+        sawListMarker = true;
+        while (listIndents.length > 0 && listIndents[listIndents.length - 1] >= wsCol) {
+          listIndents.pop();
+        }
+        listIndents.push(wsCol);
+        if (quoteDepth + listIndents.length > MAX_MARKDOWN_DEPTH) {
+          throw new Error("This Markdown file is nested too deeply to import.");
+        }
+        const matched = listMatch[0];
+        col = wsCol;
+        for (const ch of matched) {
+          col += ch === "\t" ? 4 - (col % 4) : 1;
+        }
+        pos = wsPos + matched.length;
+        continue;
+      }
+      break;
     }
 
-    const rest = rawLine.slice(pos);
-    const listMatch = rest.match(/^([ \t]*)(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
-    if (!listMatch) {
+    if (!sawListMarker) {
+      const rest = rawLine.slice(pos);
       if (rest.trim() === "") continue;
       const leading = rest.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
       if (leading === 0) listIndents.length = 0;
-      continue;
-    }
-    const indent = listMatch[1].replace(/\t/g, "    ").length;
-    while (listIndents.length > 0 && indent < listIndents[listIndents.length - 1]) {
-      listIndents.pop();
-    }
-    if (listIndents.length === 0 || indent > listIndents[listIndents.length - 1]) {
-      listIndents.push(indent);
-    }
-    if (quoteDepth + listIndents.length > MAX_MARKDOWN_DEPTH) {
-      throw new Error("This Markdown file is nested too deeply to import.");
     }
   }
 }

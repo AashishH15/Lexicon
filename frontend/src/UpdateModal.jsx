@@ -125,6 +125,7 @@ function renderToken(token, key) {
             openExternalUrl(href);
           },
           onAuxClick: (event) => {
+            if (event.button !== 1) return;
             event.preventDefault();
             openExternalUrl(href);
           },

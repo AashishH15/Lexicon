@@ -627,4 +627,46 @@ describe("ImportExportMenu — Markdown export caps and linear list numbering", 
     const unclosedRes = await importMd("unclosed.md", unclosedFence);
     expect(unclosedRes.editor.commands.setContent).toHaveBeenCalledTimes(1);
   });
+
+  it("enforces markdown depth across inline interleaved blockquote and list markers", async () => {
+    const importMd = async (name, content) => {
+      const { editor, onRequestConfirm } = await renderMenu();
+      const file = new File([content], name, { type: "text/markdown" });
+      await act(async () => {
+        const input = document.querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", {
+          value: [file],
+          configurable: true,
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const { onConfirm } = onRequestConfirm.mock.calls[0][0];
+      await act(async () => {
+        await onConfirm();
+      });
+      return { editor, onRequestConfirm };
+    };
+
+    const rejectedCases = [
+      ["bullet-then-quotes.md", `- ${"> ".repeat(70)}deep`],
+      ["ordered-then-quotes.md", `1. ${"> ".repeat(70)}deep`],
+      ["inline-bullets.md", `${"- ".repeat(70)}deep`],
+      ["alternating-quote-bullet.md", `${"> - ".repeat(35)}deep`],
+    ];
+    for (const [name, content] of rejectedCases) {
+      const { editor, onRequestConfirm } = await importMd(name, content);
+      expect(editor.commands.setContent, name).not.toHaveBeenCalled();
+      expect(onRequestConfirm.mock.calls.at(-1)[0].title, name).toBe("Import Failed");
+    }
+
+    const validCases = [
+      ["max-quote.md", `${"> ".repeat(MAX_MARKDOWN_DEPTH)}ok`],
+      ["max-bullet.md", `${"- ".repeat(MAX_MARKDOWN_DEPTH)}ok`],
+      ["normal-mixed.md", "- item 1\n  - item 2\n\n> quoted line"],
+    ];
+    for (const [name, content] of validCases) {
+      const { editor } = await importMd(name, content);
+      expect(editor.commands.setContent, name).toHaveBeenCalledTimes(1);
+    }
+  });
 });

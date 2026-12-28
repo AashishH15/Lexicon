@@ -159,12 +159,12 @@ function senderSite(sender) {
 function siteForFrame(tab, frameId) {
   const frameSites = frameSitesByTab.get(tab.id);
   const hasTabUrl = typeof tab?.url === "string" && tab.url.trim().length > 0;
-  const hasTopRecord = Boolean(frameSites?.has(0));
+  const topRecord = frameSites?.get(0);
   const topSite = hasTabUrl
     ? normalizeSite(tab.url)
-    : hasTopRecord
-      ? frameSites.get(0)
-      : null;
+    : topRecord === undefined
+      ? null
+      : topRecord;
   if (frameId === 0) return topSite;
   const site = frameSites?.get(frameId);
   return site === undefined ? null : site;

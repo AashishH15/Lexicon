@@ -2561,11 +2561,20 @@ test("saveSettings omits siteDisabled for unknown tab site after SW restart and 
   });
   try {
     await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER);
-    const broadcast501 = sentMessages.find(
+    const firstBroadcast501 = sentMessages.find(
       ({ tabId, message }) => tabId === 501 && message.type === "lexicon:settings-changed",
     );
-    assert.ok(broadcast501);
-    assert.equal("siteDisabled" in broadcast501.message.settings, false);
+    assert.ok(firstBroadcast501);
+    assert.equal("siteDisabled" in firstBroadcast501.message.settings, false);
+
+    // Repeat after the first sendToFrame seeds frame 0 with undefined.
+    sentMessages.length = 0;
+    await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER);
+    const secondBroadcast501 = sentMessages.find(
+      ({ tabId, message }) => tabId === 501 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(secondBroadcast501);
+    assert.equal("siteDisabled" in secondBroadcast501.message.settings, false);
 
     sentMessages.length = 0;
     await messageHandler(
