@@ -496,4 +496,122 @@ describe("docxToHtml defensive caps", () => {
     expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
     await expect(docxToHtml(buf)).rejects.toThrow(/uncompressed size limit/i);
   });
+
+  it("rejects deeply nested or oversized non-.xml parts referenced by .rels or [Content_Types].xml", async () => {
+    const depth = MAX_DOCX_XML_DEPTH + 10;
+    const deepDoc = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${"<w:r>".repeat(depth)}<w:t>deep</w:t>${"</w:r>".repeat(depth)}</w:p></w:body></w:document>`;
+
+    // .rels targets word/doc.bin (no .xml extension).
+    const relsZip = new JSZip();
+    relsZip.file("[Content_Types].xml", CONTENT_TYPES);
+    relsZip.folder("_rels").file(
+      ".rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/doc.bin"/>
+</Relationships>`,
+    );
+    relsZip.file("word/doc.bin", deepDoc);
+    await expect(
+      docxToHtml(await relsZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // [Content_Types].xml declares Default extension="dat" as application/xml.
+    const defaultCtZip = new JSZip();
+    defaultCtZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="dat" ContentType="application/xml"/>
+</Types>`,
+    );
+    defaultCtZip.folder("_rels").file(".rels", RELS);
+    defaultCtZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    defaultCtZip.file("word/extra.dat", deepDoc);
+    await expect(
+      docxToHtml(await defaultCtZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // [Content_Types].xml declares Override PartName="/word/custom.payload" as +xml.
+    const overrideZip = new JSZip();
+    overrideZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/custom.payload" ContentType="application/vnd.test+xml"/>
+</Types>`,
+    );
+    overrideZip.folder("_rels").file(".rels", RELS);
+    overrideZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    overrideZip.file("word/custom.payload", "x".repeat(MAX_DOCX_XML_BYTES + 1024));
+    const overrideBuf = await overrideZip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(overrideBuf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    await expect(docxToHtml(overrideBuf)).rejects.toThrow(/XML entry exceeds|size limit/i);
+  });
+
+  it("rejects malformed [Content_Types].xml or .rels entries that produce a DOMParser parsererror", async () => {
+    const badCtZip = new JSZip();
+    badCtZip.file("[Content_Types].xml", "<Types><unclosed></Types>");
+    badCtZip.folder("_rels").file(".rels", RELS);
+    badCtZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    await expect(
+      docxToHtml(await badCtZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/malformed|invalid.*xml|parse/i);
+
+    const badRelsZip = new JSZip();
+    badRelsZip.file("[Content_Types].xml", CONTENT_TYPES);
+    badRelsZip.folder("_rels").file(".rels", "<Relationships><unclosed>");
+    badRelsZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    await expect(
+      docxToHtml(await badRelsZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/malformed|invalid.*xml|parse/i);
+  });
+
+  it("handles traversal and bad percent-escapes in .rels targets while allowing a 22 MB image", async () => {
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", CONTENT_TYPES);
+    zip.folder("_rels").file(
+      ".rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../escape.bin"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="word/%ZZ.bin"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="word/media/large.png"/>
+</Relationships>`,
+    );
+    zip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Safe doc</w:t></w:r></w:p></w:body></w:document>',
+    );
+    zip.file("word/media/large.png", new Uint8Array(22 * 1024 * 1024));
+    const buf = await zip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    const { html } = await docxToHtml(buf);
+    expect(html).toContain("Safe doc");
+  });
 });

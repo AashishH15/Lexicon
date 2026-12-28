@@ -247,10 +247,78 @@ export function createXmlDepthScanner(maxDepth) {
   };
 }
 
-function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml, isMedia }) {
+function decodeXmlBytes(bytes) {
+  let encoding = "utf-8";
+  if (bytes.length >= 2) {
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) encoding = "utf-16le";
+    else if (bytes[0] === 0xfe && bytes[1] === 0xff) encoding = "utf-16be";
+  }
+  return new TextDecoder(encoding).decode(bytes);
+}
+
+function parseXmlStrict(xmlText, entryName) {
+  const doc = new DOMParser().parseFromString(xmlText, "application/xml");
+  if (
+    doc.getElementsByTagName("parsererror").length > 0 ||
+    doc.getElementsByTagNameNS("*", "parsererror").length > 0
+  ) {
+    throw new Error(`Malformed XML in DOCX metadata part: ${entryName}`);
+  }
+  return doc;
+}
+
+function isXmlContentType(value) {
+  return /(?:^|\/|\+)xml(?:;|$)/i.test(String(value || "").trim());
+}
+
+function resolveOoxmlTarget(relsEntryName, rawTarget) {
+  const normalizedTarget = String(rawTarget ?? "")
+    .trim()
+    .replace(/\\/g, "/")
+    .split("#")[0];
+  if (!normalizedTarget) return null;
+
+  let decoded;
+  try {
+    decoded = decodeURIComponent(normalizedTarget);
+  } catch {
+    return null;
+  }
+
+  let combined;
+  if (decoded.startsWith("/")) {
+    combined = decoded.slice(1);
+  } else {
+    const normalizedRels = relsEntryName.replace(/\\/g, "/");
+    const relsMarker = normalizedRels.toLowerCase().lastIndexOf("/_rels/");
+    const baseDir =
+      relsMarker !== -1
+        ? normalizedRels.slice(0, relsMarker + 1)
+        : "";
+    combined = `${baseDir}${decoded}`;
+  }
+
+  const parts = [];
+  for (const segment of combined.split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(segment);
+    }
+  }
+  return parts.length > 0 ? parts.join("/").toLowerCase() : null;
+}
+
+function inspectEntryStream(
+  entry,
+  { maxEntryBytes, remainingTotal, scanXml, isMedia, collectBytes = false },
+) {
   return new Promise((resolve, reject) => {
     const stream = entry.internalStream("uint8array");
     const scanner = scanXml ? createXmlDepthScanner(MAX_DOCX_XML_DEPTH) : null;
+    const chunks = collectBytes ? [] : null;
     let entryBytes = 0;
     let settled = false;
 
@@ -292,8 +360,10 @@ function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml, isM
             scanner.push(chunk);
           } catch (err) {
             fail(err);
+            return;
           }
         }
+        if (chunks) chunks.push(chunk);
       })
       .on("error", (err) => {
         fail(err);
@@ -308,11 +378,66 @@ function inspectEntryStream(entry, { maxEntryBytes, remainingTotal, scanXml, isM
             return;
           }
         }
+        let bytes = null;
+        if (chunks) {
+          bytes = new Uint8Array(entryBytes);
+          let offset = 0;
+          for (const chunk of chunks) {
+            bytes.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+        }
         settled = true;
-        resolve(entryBytes);
+        resolve({ entryBytes, bytes });
       })
       .resume();
   });
+}
+
+function collectXmlTargetsFromMetadata(contentTypesText, relsEntries) {
+  const xmlExtensions = new Set();
+  const xmlTargetPaths = new Set();
+
+  if (contentTypesText !== null) {
+    const doc = parseXmlStrict(contentTypesText, "[Content_Types].xml");
+    for (const el of doc.getElementsByTagNameNS("*", "Default")) {
+      const ext = (el.getAttribute("Extension") || "").trim().toLowerCase();
+      if (ext && isXmlContentType(el.getAttribute("ContentType"))) {
+        xmlExtensions.add(ext);
+      }
+    }
+    for (const el of doc.getElementsByTagNameNS("*", "Override")) {
+      const partName = (el.getAttribute("PartName") || "")
+        .trim()
+        .replace(/\\/g, "/")
+        .replace(/^\/+/, "")
+        .toLowerCase();
+      if (partName && isXmlContentType(el.getAttribute("ContentType"))) {
+        xmlTargetPaths.add(partName);
+      }
+    }
+  }
+
+  for (const { name, text } of relsEntries) {
+    const doc = parseXmlStrict(text, name);
+    for (const rel of doc.getElementsByTagNameNS("*", "Relationship")) {
+      const mode = (rel.getAttribute("TargetMode") || "").trim().toLowerCase();
+      if (mode === "external") continue;
+      const type = (rel.getAttribute("Type") || "").trim().toLowerCase();
+      if (type.endsWith("/image")) continue;
+      const resolved = resolveOoxmlTarget(name, rel.getAttribute("Target"));
+      if (resolved) xmlTargetPaths.add(resolved);
+    }
+  }
+
+  return { xmlExtensions, xmlTargetPaths };
+}
+
+function isXmlExtensionMatch(normalizedPath, xmlExtensions) {
+  for (const ext of xmlExtensions) {
+    if (normalizedPath.endsWith(`.${ext}`)) return true;
+  }
+  return false;
 }
 
 async function inspectDocxArchive(arrayBuffer) {
@@ -352,10 +477,56 @@ async function inspectDocxArchive(arrayBuffer) {
 
   let totalUncompressedBytes = 0;
   let totalImageBytes = 0;
+  const inspected = new Set();
+  let contentTypesText = null;
+  const relsEntries = [];
+
+  // Pass 1: inspect known .xml and .rels parts and collect metadata XML.
   for (const entry of entries) {
     if (entry.dir) continue;
     const normalized = entry.name.replace(/\\/g, "/").toLowerCase();
-    const scanXml = normalized.endsWith(".xml") || normalized.endsWith(".rels");
+    const isContentTypes = normalized === "[content_types].xml";
+    const isRels = normalized.endsWith(".rels");
+    if (!normalized.endsWith(".xml") && !isRels) continue;
+
+    const remainingTotal = MAX_DOCX_UNCOMPRESSED_BYTES - totalUncompressedBytes;
+    const maxEntryBytes = Math.min(MAX_DOCX_XML_BYTES, remainingTotal);
+    const { entryBytes, bytes } = await inspectEntryStream(entry, {
+      maxEntryBytes,
+      remainingTotal,
+      scanXml: true,
+      isMedia: false,
+      collectBytes: isContentTypes || isRels,
+    });
+    inspected.add(entry.name);
+    totalUncompressedBytes += entryBytes;
+    if (isContentTypes && bytes) {
+      contentTypesText = decodeXmlBytes(bytes);
+    } else if (isRels && bytes) {
+      relsEntries.push({ name: entry.name, text: decodeXmlBytes(bytes) });
+    }
+  }
+
+  const { xmlExtensions, xmlTargetPaths } = collectXmlTargetsFromMetadata(
+    contentTypesText,
+    relsEntries,
+  );
+
+  // Pass 2: inspect remaining entries, applying XML caps to metadata targets.
+  for (const entry of entries) {
+    if (entry.dir || inspected.has(entry.name)) continue;
+    const normalized = entry.name.replace(/\\/g, "/").toLowerCase();
+    const scanXml =
+      xmlTargetPaths.has(normalized) ||
+      isXmlExtensionMatch(normalized, xmlExtensions);
+    const declaredSize = Number(entry._data?.uncompressedSize);
+    if (
+      scanXml &&
+      Number.isFinite(declaredSize) &&
+      declaredSize > MAX_DOCX_XML_BYTES
+    ) {
+      throw new Error("DOCX XML entry exceeds the safe size limit.");
+    }
     const isMedia = normalized.startsWith("word/media/");
     const remainingTotal = MAX_DOCX_UNCOMPRESSED_BYTES - totalUncompressedBytes;
     const maxEntryBytes = scanXml
@@ -364,7 +535,7 @@ async function inspectDocxArchive(arrayBuffer) {
         ? Math.min(MAX_DOCX_IMAGE_BYTES - totalImageBytes, remainingTotal)
         : remainingTotal;
 
-    const entryBytes = await inspectEntryStream(entry, {
+    const { entryBytes } = await inspectEntryStream(entry, {
       maxEntryBytes,
       remainingTotal,
       scanXml,

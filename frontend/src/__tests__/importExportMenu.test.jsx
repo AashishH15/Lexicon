@@ -467,4 +467,99 @@ describe("ImportExportMenu — Markdown export caps and linear list numbering", 
       }),
     );
   });
+
+  it("rejects oversized text, markdown, html, and fallback files before calling file.text()", async () => {
+    const cases = [
+      "notes.txt",
+      "notes.md",
+      "notes.markdown",
+      "page.html",
+      "page.htm",
+      "page.unknown",
+    ];
+    for (const name of cases) {
+      const onRequestConfirm = vi.fn();
+      await renderMenu({ onRequestConfirm });
+      const text = vi.fn();
+      const oversized = {
+        name,
+        size: 10 * 1024 * 1024 + 1,
+        text,
+      };
+      await act(async () => {
+        const input = document.querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", {
+          value: [oversized],
+          configurable: true,
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect(text, name).not.toHaveBeenCalled();
+      expect(onRequestConfirm, name).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Import Failed",
+          variant: "danger",
+          confirmLabel: "OK",
+          onConfirm: null,
+          message: expect.stringContaining("10 MB"),
+        }),
+      );
+    }
+  });
+
+  it("rejects deeply nested markdown blockquotes and lists while allowing fenced > lines", async () => {
+    const deepQuote = `${"> ".repeat(MAX_MARKDOWN_DEPTH + 6)}deep`;
+    const deepList = Array.from(
+      { length: MAX_MARKDOWN_DEPTH + 6 },
+      (_, i) => `${"  ".repeat(i)}- item ${i}`,
+    ).join("\n");
+
+    for (const [name, content] of [
+      ["quote.md", deepQuote],
+      ["list.markdown", deepList],
+    ]) {
+      const { editor, onRequestConfirm } = await renderMenu();
+      const file = new File([content], name, { type: "text/markdown" });
+      await act(async () => {
+        const input = document.querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", {
+          value: [file],
+          configurable: true,
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const { onConfirm } = onRequestConfirm.mock.calls[0][0];
+      await act(async () => {
+        await onConfirm();
+      });
+      expect(editor.commands.setContent, name).not.toHaveBeenCalled();
+      expect(onRequestConfirm.mock.calls.at(-1)[0]).toEqual(
+        expect.objectContaining({
+          title: "Import Failed",
+          variant: "danger",
+          confirmLabel: "OK",
+          onConfirm: null,
+          message: expect.stringMatching(/nested too deeply/i),
+        }),
+      );
+    }
+
+    const fenced = `\`\`\`\n${"> ".repeat(100)}literal\n\`\`\`\n\nParagraph.`;
+    const { editor, onRequestConfirm } = await renderMenu();
+    const validFile = new File([fenced], "safe.md", { type: "text/markdown" });
+    await act(async () => {
+      const input = document.querySelector('input[type="file"]');
+      Object.defineProperty(input, "files", {
+        value: [validFile],
+        configurable: true,
+      });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const { onConfirm } = onRequestConfirm.mock.calls[0][0];
+    await act(async () => {
+      await onConfirm();
+    });
+    expect(editor.commands.setContent).toHaveBeenCalledTimes(1);
+    expect(editor.commands.setContent.mock.calls[0][0]).toContain("Paragraph.");
+  });
 });
