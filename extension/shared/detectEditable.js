@@ -327,35 +327,169 @@
     return hasSensitiveLabelledBy(el, pattern);
   }
 
-  function isSmallAuthForm(el) {
-    const form = el.form;
-    if (!form || typeof form.querySelectorAll !== "function") return false;
-    let inputs;
-    try {
-      inputs = form.querySelectorAll("input");
-    } catch {
+  function findEnclosingForm(el) {
+    if (el.form) return el.form;
+    const isFormControl = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+    const formAttr = isFormControl
+      ? String(el.getAttribute?.("form") ?? "").trim()
+      : "";
+    if (formAttr) {
+      const root =
+        typeof el.getRootNode === "function"
+          ? el.getRootNode()
+          : el.ownerDocument || null;
+      if (root && typeof root.getElementById === "function") {
+        return root.getElementById(formAttr) || null;
+      }
+      return null;
+    }
+    const closestForm = el.closest?.("form");
+    if (closestForm) return closestForm;
+    // Cross open shadow boundaries without scanning sibling forms.
+    let node =
+      el.parentElement ||
+      (typeof el.getRootNode === "function" ? el.getRootNode()?.host : null) ||
+      null;
+    while (node) {
+      if (node.tagName === "FORM") return node;
+      node =
+        node.parentElement ||
+        (typeof node.getRootNode === "function"
+          ? node.getRootNode()?.host
+          : null) ||
+        null;
+    }
+    return null;
+  }
+
+  function isCountableContentEditable(node) {
+    if (!node || node.nodeType !== 1) return false;
+    if (
+      String(node.getAttribute?.("aria-hidden") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
       return false;
     }
+    const ceAttr = node.getAttribute?.("contenteditable");
+    return (
+      ceAttr !== null &&
+      ceAttr !== undefined &&
+      String(ceAttr).toLowerCase() !== "false" &&
+      !node.parentElement?.isContentEditable
+    );
+  }
+
+  function isSmallAuthForm(el) {
+    const form = findEnclosingForm(el);
+    const ownRoot = typeof el.getRootNode === "function" ? el.getRootNode() : null;
+    // Fall back to a formless open shadow root, never the whole Document.
+    const container =
+      form || (ownRoot && ownRoot.host && ownRoot !== el.ownerDocument ? ownRoot : null);
+    if (!container) return false;
+
+    const seenControls = new Set();
+    const seenRoots = new WeakSet();
     let hasPassword = false;
     let visibleCount = 0;
-    for (const input of inputs) {
-      if (!input || input.tagName !== "INPUT") continue;
-      if (seenPasswordInputs.has(input) || isPasswordInput(input)) {
-        hasPassword = true;
+
+    function visitControl(ctrl) {
+      if (!ctrl || ctrl.nodeType !== 1 || seenControls.has(ctrl)) return;
+      seenControls.add(ctrl);
+      if (ctrl.tagName === "INPUT") {
+        if (seenPasswordInputs.has(ctrl) || isPasswordInput(ctrl)) {
+          hasPassword = true;
+        }
+        const raw = rawInputType(ctrl);
+        const propType =
+          ctrl.type !== undefined ? String(ctrl.type).trim().toLowerCase() : "";
+        const effective = raw !== null ? raw : propType || "text";
+        if (
+          effective === "text" ||
+          effective === "" ||
+          effective === "password" ||
+          effective === "email"
+        ) {
+          visibleCount += 1;
+        }
+        return;
       }
-      const raw = rawInputType(input);
-      const propType =
-        input.type !== undefined ? String(input.type).trim().toLowerCase() : "";
-      const effective = raw !== null ? raw : propType || "text";
-      if (
-        effective === "text" ||
-        effective === "" ||
-        effective === "password" ||
-        effective === "email"
-      ) {
+      if (ctrl.tagName === "TEXTAREA") {
+        if (!isHelperTextarea(ctrl)) visibleCount += 1;
+        return;
+      }
+      if (isCountableContentEditable(ctrl)) {
         visibleCount += 1;
       }
     }
+
+    function scanRoot(root) {
+      if (!root || seenRoots.has(root) || visibleCount > 3) return;
+      seenRoots.add(root);
+      if (typeof root.querySelectorAll !== "function") return;
+      for (const selector of ["input", "textarea", "[contenteditable]"]) {
+        if (visibleCount > 3) return;
+        let list;
+        try {
+          list = root.querySelectorAll(selector);
+        } catch {
+          continue;
+        }
+        for (const ctrl of list) {
+          visitControl(ctrl);
+          if (visibleCount > 3) return;
+        }
+      }
+      let elements;
+      try {
+        elements = root.querySelectorAll("*");
+      } catch {
+        return;
+      }
+      for (const node of elements) {
+        if (node && node.shadowRoot) {
+          scanRoot(node.shadowRoot);
+          if (visibleCount > 3) return;
+        }
+      }
+    }
+
+    if (form) {
+      // Guard against <input name="elements"> clobbering form.elements.
+      const elements = form.elements;
+      if (
+        elements &&
+        !elements.nodeType &&
+        typeof elements[Symbol.iterator] === "function"
+      ) {
+        for (const ctrl of elements) {
+          visitControl(ctrl);
+          if (visibleCount > 3) return false;
+        }
+      }
+      const formId = String(form.getAttribute?.("id") ?? "").trim();
+      const formRoot =
+        (typeof form.getRootNode === "function" ? form.getRootNode() : null) ||
+        form.ownerDocument ||
+        null;
+      if (formId && formRoot && typeof formRoot.querySelectorAll === "function") {
+        let external;
+        try {
+          external = formRoot.querySelectorAll("[form]");
+        } catch {
+          external = [];
+        }
+        for (const ctrl of external) {
+          if (String(ctrl?.getAttribute?.("form") ?? "").trim() === formId) {
+            visitControl(ctrl);
+            if (visibleCount > 3) return false;
+          }
+        }
+      }
+    }
+
+    scanRoot(container);
+    visitControl(el);
     return hasPassword && visibleCount <= 3;
   }
 
@@ -508,7 +642,11 @@
     }
     if (el.disabled || el.readOnly) return false;
     if (el.tagName === "TEXTAREA") {
-      return !isHelperTextarea(el) && !hasExcludedMultilineAttrs(el);
+      return (
+        !isHelperTextarea(el) &&
+        !hasExcludedMultilineAttrs(el) &&
+        !isSmallAuthForm(el)
+      );
     }
     const attribute = el.getAttribute("contenteditable");
     // Use the editable root, not a focused child.
@@ -518,7 +656,9 @@
         el.isContentEditable &&
           (!el.parentElement || !el.parentElement.isContentEditable),
       );
-    return editableContent && !hasExcludedMultilineAttrs(el);
+    return (
+      editableContent && !hasExcludedMultilineAttrs(el) && !isSmallAuthForm(el)
+    );
   }
 
   // Follow focus into open shadow roots.

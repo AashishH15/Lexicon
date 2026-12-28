@@ -1263,6 +1263,124 @@ test.describe("Extension Content Scripts & Closed Shadow DOM", () => {
     ).toBe(0);
   });
 
+  test("excludes form=id, open shadow-root, and multiline fields in small auth forms without blocking multi-field or standalone editors", async ({
+    extensionContext,
+    extensionBackend,
+    fixtureServer,
+  }) => {
+    extensionBackend.setMatches([
+      {
+        token: "errror",
+        message: "Possible spelling mistake found.",
+        replacements: ["error"],
+        category: "TYPOS",
+      },
+    ]);
+
+    const page = await extensionContext.newPage();
+    const url = `${fixtureServer.url}/auth-form-boundaries.html`;
+    await extensionContext.route(url, (route) =>
+      route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  body { margin: 0; padding: 20px; font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; gap: 8px; }
+  input, textarea, [contenteditable="true"] { width: 320px; min-height: 36px; box-sizing: border-box; display: block; }
+  textarea { height: 60px; }
+</style>
+</head>
+<body>
+  <form id="ext-login">
+    <input id="ext-user" type="text" name="f1" value="SEN_EXT_USER errror" />
+  </form>
+  <input id="ext-pw" type="password" form="ext-login" name="f2" value="SEN_EXT_PW errror" />
+
+  <form id="shadow-login">
+    <input id="shadow-sibling-user" type="text" name="f3" value="SEN_SH_SIB errror" />
+    <div id="shadow-pw-host"></div>
+  </form>
+
+  <form id="shadow-user-login">
+    <div id="shadow-user-host"></div>
+    <input id="shadow-user-pw" type="password" name="f4" value="SEN_SH_PW errror" />
+  </form>
+
+  <div id="formless-auth-host"></div>
+
+  <form id="ta-login">
+    <input type="password" name="f5" value="SEN_TA_PW errror" />
+    <textarea id="ta-auth">SEN_TA_AUTH errror</textarea>
+  </form>
+
+  <form id="ce-login">
+    <input type="password" name="f6" value="SEN_CE_PW errror" />
+    <div id="ce-auth" contenteditable="true">SEN_CE_AUTH errror</div>
+  </form>
+
+  <form id="profile-form">
+    <input type="text" name="display" value="Display name" />
+    <input type="email" name="email" value="a@example.test" />
+    <input type="password" name="pw" value="SEN_PROF_PW" />
+    <textarea id="profile-bio">Profile errror line</textarea>
+  </form>
+
+  <textarea id="outside-notes">Standalone errror line</textarea>
+  <script>
+    const pwHost = document.getElementById("shadow-pw-host");
+    const pwRoot = pwHost.attachShadow({ mode: "open" });
+    pwRoot.innerHTML = '<input id="shadow-pw-inner" type="password" value="SEN_SH_INNER_PW errror" style="width:320px;height:36px" />';
+
+    const userHost = document.getElementById("shadow-user-host");
+    const userRoot = userHost.attachShadow({ mode: "open" });
+    userRoot.innerHTML = '<input id="shadow-user-inner" type="text" name="f7" value="SEN_SH_INNER_USER errror" style="width:320px;height:36px" />';
+
+    const cardHost = document.getElementById("formless-auth-host");
+    const cardRoot = cardHost.attachShadow({ mode: "open" });
+    cardRoot.innerHTML = '<input id="card-user" type="text" name="f8" value="SEN_CARD_USER errror" style="width:320px;height:36px" /><input id="card-pw" type="password" name="f9" value="SEN_CARD_PW errror" style="width:320px;height:36px" />';
+  </script>
+</body>
+</html>`,
+      }),
+    );
+
+    await page.goto(url);
+
+    // Wait for both eligible multi-field and standalone textareas to be checked.
+    await expect
+      .poll(() =>
+        extensionBackend.requests
+          .filter((req) => req.path === "/grammar/check" && req.body)
+          .map((req) => String(req.body!.text)),
+      )
+      .toEqual(
+        expect.arrayContaining(["Profile errror line", "Standalone errror line"]),
+      );
+
+    // Trigger Alt+Shift+L on every excluded auth field.
+    for (const sel of [
+      "#ext-user",
+      "#shadow-sibling-user",
+      "#shadow-user-inner",
+      "#card-user",
+      "#ta-auth",
+      "#ce-auth",
+    ]) {
+      await page.locator(sel).focus();
+      await page.keyboard.press("Alt+Shift+L");
+    }
+    await page.waitForTimeout(900);
+
+    const checked = extensionBackend.requests
+      .filter((req) => req.path === "/grammar/check" && req.body)
+      .map((req) => String(req.body!.text));
+    for (const text of checked) {
+      expect(text).not.toContain("SEN_");
+    }
+  });
+
   test("discards in-flight grammar check when a single-line input becomes disabled or password mid-flight", async ({
     extensionContext,
     extensionBackend,
