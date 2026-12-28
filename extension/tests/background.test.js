@@ -2632,3 +2632,86 @@ test("sync-dictionary returns settings-unavailable when storage read fails", asy
     globalThis.browser.storage.local.get = previousGet;
   }
 });
+
+test("content-command stops without falling back to top frame when active subframe reports site-disabled", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(610, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(610, 2, "https://embed.test/"),
+  );
+
+  sentMessages.length = 0;
+  const result = await withTab(
+    { id: 610, url: "https://top.test/" },
+    (message, frameId) =>
+      frameId === 2
+        ? { ok: false, error: "site-disabled" }
+        : { ok: true, text: `frame ${frameId}` },
+    () =>
+      messageHandler(
+        {
+          type: "lexicon:content-command",
+          tabId: 610,
+          message: { type: "lexicon:get-text" },
+        },
+        POPUP_SENDER,
+      ),
+  );
+
+  assert.deepEqual(result, { ok: false, error: "site-disabled" });
+  assert.deepEqual(
+    sentMessages.map(({ options }) => options?.frameId),
+    [2],
+  );
+});
+
+test("content-command and shortcut stop without falling back to top frame when active subframe reports settings-not-ready", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(611, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(611, 2, "https://embed.test/"),
+  );
+
+  sentMessages.length = 0;
+  const cmdResult = await withTab(
+    { id: 611, url: "https://top.test/" },
+    (message, frameId) =>
+      frameId === 2
+        ? { ok: false, error: "settings-not-ready" }
+        : { ok: true, text: `frame ${frameId}` },
+    () =>
+      messageHandler(
+        {
+          type: "lexicon:content-command",
+          tabId: 611,
+          message: { type: "lexicon:get-text" },
+        },
+        POPUP_SENDER,
+      ),
+  );
+  assert.deepEqual(cmdResult, { ok: false, error: "settings-not-ready" });
+  assert.deepEqual(
+    sentMessages.map(({ options }) => options?.frameId),
+    [2],
+  );
+
+  assert.deepEqual(
+    await runShortcut({
+      tabId: 612,
+      disabledSites: [],
+      reply: (message, frameId) =>
+        message.type === "lexicon:get-text" && frameId === 2
+          ? { ok: false, error: "settings-not-ready" }
+          : textFromEveryFrame(message, frameId),
+    }),
+    { read: [2], highlighted: [], checkedTexts: [] },
+  );
+});

@@ -1261,4 +1261,430 @@ test("isEditableElement excludes label[for], wrapping label, lowercase concatena
   assert.equal(isEditableElement(makeCe({ attrs: { "aria-hidden": " TRUE " } })), false);
 });
 
+test("isEditableElement excludes inputs paired with form=id and open shadow-root password fields", () => {
+  // External password linked via form.elements.
+  const userWithElements = makeInput({ attrs: { type: "text", name: "f1" } });
+  const extPw = makeInput({ attrs: { type: "password", form: "ext-login", name: "f2" } });
+  const formWithElements = {
+    tagName: "FORM",
+    elements: [userWithElements, extPw],
+    querySelectorAll: (selector) => (selector === "input" ? [userWithElements] : []),
+  };
+  userWithElements.form = formWithElements;
+  assert.equal(isEditableElement(userWithElements), false);
+
+  // External password linked via same-root [form="id"] when form.elements is absent.
+  const userNoElements = makeInput({ attrs: { type: "text", name: "f1" } });
+  const extPwNoElements = makeInput({
+    attrs: { type: "password", form: "ext-login-2", name: "f2" },
+  });
+  const sharedRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [extPwNoElements] : []),
+  };
+  const formNoElements = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "ext-login-2" : null),
+    getRootNode: () => sharedRoot,
+    querySelectorAll: (selector) => (selector === "input" ? [userNoElements] : []),
+  };
+  userNoElements.form = formNoElements;
+  assert.equal(isEditableElement(userNoElements), false);
+
+  // External text input linked via form="id" to a form containing a password field.
+  const extUser = makeInput({ attrs: { type: "text", form: "ext-login-3", name: "f1" } });
+  const innerPw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const form3 = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "ext-login-3" : null),
+    querySelectorAll: (selector) => (selector === "input" ? [innerPw] : []),
+  };
+  const doc3 = {
+    getElementById: (id) => (id === "ext-login-3" ? form3 : null),
+    querySelectorAll: (selector) => (selector === "[form]" ? [extUser] : []),
+  };
+  extUser.getRootNode = () => doc3;
+  extUser.ownerDocument = doc3;
+  form3.getRootNode = () => doc3;
+  assert.equal(isEditableElement(extUser), false);
+
+  // Deduplication: same control returned by elements, querySelectorAll, and [form] counts once.
+  const dupUser = makeInput({ attrs: { type: "text", form: "dup-login", name: "f1" } });
+  const dupPw = makeInput({ attrs: { type: "password", form: "dup-login", name: "f2" } });
+  const dupRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [dupUser, dupPw] : []),
+  };
+  const dupForm = {
+    tagName: "FORM",
+    elements: [dupUser, dupPw],
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "dup-login" : null),
+    getRootNode: () => dupRoot,
+    querySelectorAll: (selector) => (selector === "input" ? [dupUser, dupPw] : []),
+  };
+  dupUser.form = dupForm;
+  assert.equal(isEditableElement(dupUser), false);
+
+  // Password input inside an open shadow root nested in <form>.
+  const lightUser = makeInput({ attrs: { type: "text", name: "f1" } });
+  const shadowPw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const pwShadowRoot = {
+    querySelectorAll: (selector) =>
+      selector === "input" ||
+      (selector.toLowerCase().includes("password") &&
+        shadowPw.getAttribute("type") === "password")
+        ? [shadowPw]
+        : [],
+  };
+  const pwHost = { shadowRoot: pwShadowRoot };
+  const shadowHostForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input" ? [lightUser] : selector === "*" ? [pwHost] : [],
+  };
+  lightUser.form = shadowHostForm;
+  assert.equal(isEditableElement(lightUser), false);
+
+  // Input inside an open shadow root whose enclosing <form> is across the shadow boundary.
+  const innerUser = makeInput({ attrs: { type: "text", name: "f1" } });
+  const lightPw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const outerForm = {
+    tagName: "FORM",
+    parentElement: null,
+    querySelectorAll: (selector) =>
+      selector === "input" ? [lightPw] : selector === "*" ? [userHost] : [],
+  };
+  const userHost = {
+    parentElement: outerForm,
+    shadowRoot: null,
+  };
+  const userShadow = {
+    host: userHost,
+    querySelectorAll: (selector) => (selector === "input" ? [innerUser] : []),
+  };
+  userHost.shadowRoot = userShadow;
+  innerUser.form = null;
+  innerUser.parentElement = null;
+  innerUser.getRootNode = () => userShadow;
+  assert.equal(isEditableElement(innerUser), false);
+
+  // Revealed password inside a shadow root stays excluded for sibling inputs.
+  sandbox.__lexiconEditable.markPasswordInputs(pwShadowRoot);
+  shadowPw.getAttribute = (name) => (String(name).toLowerCase() === "type" ? "text" : null);
+  shadowPw.type = "text";
+  assert.equal(isEditableElement(lightUser), false);
+
+  // Explicit form="missing" disassociates an input from an outer small auth form.
+  const disassociated = makeInput({
+    attrs: { type: "text", form: "missing", name: "notes" },
+  });
+  const parentSmallForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) => (selector === "input" ? [lightPw] : []),
+  };
+  disassociated.form = null;
+  disassociated.parentElement = parentSmallForm;
+  disassociated.getRootNode = () => ({ getElementById: () => null, querySelectorAll: () => [] });
+  assert.equal(isEditableElement(disassociated), true);
+
+  // Clobbered form.elements (an <input name="elements">) does not crash or bypass detection.
+  const clobberedUser = makeInput({ attrs: { type: "text", name: "f1" } });
+  const clobberedElements = makeInput({ attrs: { type: "password", name: "elements" } });
+  const clobberedForm = {
+    tagName: "FORM",
+    elements: clobberedElements,
+    querySelectorAll: (selector) =>
+      selector === "input" ? [clobberedUser, clobberedElements] : [],
+  };
+  clobberedUser.form = clobberedForm;
+  assert.equal(isEditableElement(clobberedUser), false);
+});
+
+test("isEditableElement excludes formless open shadow-root auth cards but allows 4+ field shadow roots", () => {
+  const loginUser = makeInput({ attrs: { type: "text", name: "f1" } });
+  const loginPw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const loginCardHost = { parentElement: null };
+  const loginShadow = {
+    host: loginCardHost,
+    querySelectorAll: (selector) => (selector === "input" ? [loginUser, loginPw] : []),
+  };
+  loginUser.form = null;
+  loginUser.getRootNode = () => loginShadow;
+  assert.equal(isEditableElement(loginUser), false);
+
+  const loginNotes = makeMultiline("TEXTAREA", {
+    props: { form: null, getRootNode: () => loginShadow },
+  });
+  assert.equal(isEditableElement(loginNotes), false);
+
+  // 4-field formless shadow root remains editable.
+  const p1 = makeInput({ attrs: { type: "text", name: "display" } });
+  const p2 = makeInput({ attrs: { type: "email", name: "email" } });
+  const p3 = makeInput({ attrs: { type: "password", name: "pw" } });
+  const p4 = makeInput({ attrs: { type: "text", name: "location" } });
+  const profileHost = { parentElement: null };
+  const profileShadow = {
+    host: profileHost,
+    querySelectorAll: (selector) => (selector === "input" ? [p1, p2, p3, p4] : []),
+  };
+  p1.form = null;
+  p1.getRootNode = () => profileShadow;
+  assert.equal(isEditableElement(p1), true);
+
+  // Unrelated light-DOM document with a password input must not exclude a standalone input.
+  const docWithPw = {
+    querySelectorAll: (selector) => (selector === "input" ? [loginPw] : []),
+  };
+  const standalone = makeInput({ attrs: { type: "text", name: "comment" } });
+  standalone.form = null;
+  standalone.getRootNode = () => docWithPw;
+  assert.equal(isEditableElement(standalone), true);
+});
+
+test("isEditableElement excludes textarea and contenteditable in small auth forms without blocking 4+ field forms", () => {
+  const pw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const user = makeInput({ attrs: { type: "text", name: "f1" } });
+  const email = makeInput({ attrs: { type: "email", name: "email" } });
+
+  const taSmall = makeMultiline("TEXTAREA");
+  const taSmallForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, pw]
+        : selector === "textarea"
+          ? [taSmall]
+          : [],
+  };
+  taSmall.form = taSmallForm;
+  assert.equal(isEditableElement(taSmall), false);
+
+  const ceSmall = makeMultiline("DIV", { attrs: { contenteditable: "true" } });
+  const ceSmallForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, pw]
+        : selector === "[contenteditable]"
+          ? [ceSmall]
+          : [],
+  };
+  ceSmall.parentElement = ceSmallForm;
+  ceSmall.closest = (selector) => (selector === "form" ? ceSmallForm : null);
+  assert.equal(isEditableElement(ceSmall), false);
+
+  // Helper textarea and nested contenteditable child do not push count past 3.
+  const helperTa = makeMultiline("TEXTAREA", { attrs: { "aria-hidden": "true" } });
+  const nestedCe = makeMultiline("SPAN", {
+    attrs: { contenteditable: "true" },
+    props: { parentElement: { isContentEditable: true } },
+  });
+  const paddedSmallForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, pw]
+        : selector === "textarea"
+          ? [taSmall, helperTa]
+          : selector === "[contenteditable]"
+            ? [nestedCe]
+            : [],
+  };
+  taSmall.form = paddedSmallForm;
+  assert.equal(isEditableElement(taSmall), false);
+
+  // 3 inputs (including password) + 1 textarea = 4 fields -> remains editable.
+  const bioTa = makeMultiline("TEXTAREA");
+  const profileForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, email, pw]
+        : selector === "textarea"
+          ? [bioTa]
+          : [],
+  };
+  bioTa.form = profileForm;
+  assert.equal(isEditableElement(bioTa), true);
+
+  // 3 inputs (including password) + 1 root contenteditable = 4 fields -> remains editable.
+  const bioCe = makeMultiline("DIV", { attrs: { contenteditable: "true" } });
+  const ceProfileForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, email, pw]
+        : selector === "[contenteditable]"
+          ? [bioCe]
+          : [],
+  };
+  bioCe.parentElement = ceProfileForm;
+  bioCe.closest = (selector) => (selector === "form" ? ceProfileForm : null);
+  assert.equal(isEditableElement(bioCe), true);
+
+  // Standalone textarea outside any form stays editable.
+  const outsideTa = makeMultiline("TEXTAREA", {
+    props: { form: null, closest: () => null },
+  });
+  assert.equal(isEditableElement(outsideTa), true);
+});
+
+test("isEditableElement handles aria-hidden case, nested formless shadow cards, [form] tag filtering, and contenteditable tokens", () => {
+  const pw = makeInput({ attrs: { type: "password", name: "f2" } });
+  const user = makeInput({ attrs: { type: "text", name: "f1" } });
+
+  // Uppercase/spaced aria-hidden textareas do not inflate visibleCount.
+  const ta1 = makeMultiline("TEXTAREA", { attrs: { "aria-hidden": "TRUE" } });
+  const ta2 = makeMultiline("TEXTAREA", { attrs: { "aria-hidden": " true " } });
+  const ariaHiddenForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input" ? [user, pw] : selector === "textarea" ? [ta1, ta2] : [],
+  };
+  user.form = ariaHiddenForm;
+  assert.equal(isEditableElement(user), false);
+
+  // Nested child shadow roots inside a formless <login-card> shadow root are excluded.
+  const nestedUser = makeInput({ attrs: { type: "text", name: "u" } });
+  const nestedPw = makeInput({ attrs: { type: "password", name: "p" } });
+  const cardHost = { parentElement: null, getRootNode: () => fakeDoc };
+  const userHost = { parentElement: null };
+  const pwHost = { parentElement: null };
+  const userShadow = {
+    host: userHost,
+    querySelectorAll: (selector) => (selector === "input" ? [nestedUser] : []),
+  };
+  const pwShadow = {
+    host: pwHost,
+    querySelectorAll: (selector) => (selector === "input" ? [nestedPw] : []),
+  };
+  const cardShadow = {
+    host: cardHost,
+    querySelectorAll: (selector) => (selector === "*" ? [userHost, pwHost] : []),
+  };
+  userHost.shadowRoot = userShadow;
+  userHost.getRootNode = () => cardShadow;
+  pwHost.shadowRoot = pwShadow;
+  pwHost.getRootNode = () => cardShadow;
+  nestedUser.form = null;
+  nestedUser.getRootNode = () => userShadow;
+  assert.equal(isEditableElement(nestedUser), false);
+
+  // Nested child shadow root inside a 4+ field outer shadow root stays editable.
+  const extra1 = makeInput({ attrs: { type: "text", name: "e1" } });
+  const extra2 = makeInput({ attrs: { type: "email", name: "e2" } });
+  const wideCardShadow = {
+    host: cardHost,
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [extra1, extra2]
+        : selector === "*"
+          ? [userHost, pwHost]
+          : [],
+  };
+  userHost.getRootNode = () => wideCardShadow;
+  pwHost.getRootNode = () => wideCardShadow;
+  assert.equal(isEditableElement(nestedUser), true);
+
+  // <div form="login" contenteditable="true"> must not inflate visibleCount via [form] lookup.
+  const fakeDiv1 = makeMultiline("DIV", { attrs: { form: "login-div", contenteditable: "true" } });
+  const fakeDiv2 = makeMultiline("DIV", { attrs: { form: "login-div", contenteditable: "true" } });
+  const loginDivRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [fakeDiv1, fakeDiv2] : []),
+  };
+  const loginDivForm = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "login-div" : null),
+    getRootNode: () => loginDivRoot,
+    querySelectorAll: (selector) => (selector === "input" ? [user, pw] : []),
+  };
+  user.form = loginDivForm;
+  assert.equal(isEditableElement(user), false);
+
+  // <div id="not-a-form"> targeted by form="not-a-form" is not treated as a <form>.
+  const notFormTarget = {
+    tagName: "DIV",
+    querySelectorAll: (selector) => (selector === "input" ? [user, pw] : []),
+  };
+  const targetUser = makeInput({ attrs: { type: "text", form: "not-a-form", name: "x" } });
+  targetUser.form = null;
+  targetUser.getRootNode = () => ({
+    getElementById: (id) => (id === "not-a-form" ? notFormTarget : null),
+  });
+  assert.equal(isEditableElement(targetUser), true);
+
+  // CSS-special characters in form id work without selector interpolation errors.
+  const specialId = 'a"b]';
+  const specialUser = makeInput({ attrs: { type: "text", form: specialId, name: "s1" } });
+  const specialPw = makeInput({ attrs: { type: "password", form: specialId, name: "s2" } });
+  const specialRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [specialUser, specialPw] : []),
+  };
+  const specialForm = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? specialId : null),
+    getRootNode: () => specialRoot,
+    querySelectorAll: () => [],
+  };
+  specialUser.form = specialForm;
+  assert.equal(isEditableElement(specialUser), false);
+
+  // Invalid contenteditable values ("inherit", "banana") do not inflate visibleCount.
+  const badCe1 = makeMultiline("DIV", { attrs: { contenteditable: "inherit" } });
+  const badCe2 = makeMultiline("DIV", { attrs: { contenteditable: "banana" } });
+  const badCeForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, pw]
+        : selector === "[contenteditable]"
+          ? [badCe1, badCe2]
+          : [],
+  };
+  user.form = badCeForm;
+  assert.equal(isEditableElement(user), false);
+
+  // Valid contenteditable="" and "plaintext-only" count toward the 4-field threshold.
+  const goodCe1 = makeMultiline("DIV", { attrs: { contenteditable: "" } });
+  const goodCe2 = makeMultiline("DIV", { attrs: { contenteditable: "plaintext-only" } });
+  const goodCeForm = {
+    tagName: "FORM",
+    querySelectorAll: (selector) =>
+      selector === "input"
+        ? [user, pw]
+        : selector === "[contenteditable]"
+          ? [goodCe1, goodCe2]
+          : [],
+  };
+  user.form = goodCeForm;
+  assert.equal(isEditableElement(user), true);
+
+  // Verbatim whitespace id/form matching: padded form=" login " does not match id="login",
+  // while form="login " matches id="login ".
+  const paddedPw = makeInput({ attrs: { type: "password", form: " login ", name: "p" } });
+  const exactWsPw = makeInput({ attrs: { type: "password", form: "login ", name: "p2" } });
+  const cleanUser = makeInput({ attrs: { type: "text", name: "u" } });
+  const wsRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [paddedPw] : []),
+  };
+  const cleanForm = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "login" : null),
+    getRootNode: () => wsRoot,
+    querySelectorAll: (selector) => (selector === "input" ? [cleanUser] : []),
+  };
+  cleanUser.form = cleanForm;
+  assert.equal(isEditableElement(cleanUser), true);
+
+  const exactWsRoot = {
+    querySelectorAll: (selector) => (selector === "[form]" ? [exactWsPw] : []),
+  };
+  const exactWsForm = {
+    tagName: "FORM",
+    getAttribute: (name) => (String(name).toLowerCase() === "id" ? "login " : null),
+    getRootNode: () => exactWsRoot,
+    querySelectorAll: (selector) => (selector === "input" ? [cleanUser] : []),
+  };
+  cleanUser.form = exactWsForm;
+  assert.equal(isEditableElement(cleanUser), false);
+});
+
 

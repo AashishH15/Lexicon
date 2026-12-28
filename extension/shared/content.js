@@ -26,6 +26,7 @@
   let activeChecks = 0;
   let intersectionObserver = null;
   let settingsReady = false;
+  let settingsChangedDuringLoad = false;
   let proofreadingPaused = false;
   let siteDisabled = false;
   let deepAutoRun = false;
@@ -80,19 +81,65 @@
     return state.kind === "input" && String(text || "").trim().length < MIN_INPUT_TEXT_CHARS;
   }
 
+  // Mirror normalizeSite/isSiteDisabled in settings.js. This classic script
+  // cannot import that module.
+  function normalizeSite(value) {
+    const raw = String(value ?? "").trim().toLowerCase();
+    if (!raw) return "";
+    try {
+      const url = raw.includes("://")
+        ? new URL(raw)
+        : new URL(`https://${raw}`);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+      return url.hostname.toLowerCase().replace(/\.$/, "");
+    } catch {
+      return "";
+    }
+  }
+
+  const FAIL_CLOSED_SETTINGS = Object.freeze({
+    paused: true,
+    siteDisabled: true,
+    disabledSites: [],
+  });
+
+  function isValidSettingsPayload(payload) {
+    return Boolean(
+      payload &&
+        typeof payload === "object" &&
+        payload.ok !== false &&
+        Array.isArray(payload.disabledSites),
+    );
+  }
+
   function currentSite() {
-    return String(location.hostname || "").toLowerCase().replace(/\.$/, "");
+    return normalizeSite(
+      typeof location.href === "string" && location.href
+        ? location.href
+        : location.hostname || "",
+    );
   }
 
   function isSiteDisabledBySettings(nextSettings) {
-    if (typeof nextSettings?.siteDisabled === "boolean") {
+    const hasSiteDisabled = typeof nextSettings?.siteDisabled === "boolean";
+    const hasDisabledSites = Array.isArray(nextSettings?.disabledSites);
+    if (!hasSiteDisabled && !hasDisabledSites) {
+      return true;
+    }
+    const site = currentSite();
+    const disabledSites = hasDisabledSites
+      ? nextSettings.disabledSites.map(normalizeSite).filter(Boolean)
+      : [];
+    // Background frameSitesByTab can lag behind subframe navigation until the
+    // new frame sends a message, so ignore stale siteDisabled: false when the
+    // current hostname matches disabledSites.
+    if (site && disabledSites.includes(site)) {
+      return true;
+    }
+    if (hasSiteDisabled) {
       return nextSettings.siteDisabled;
     }
-    const disabledSites = Array.isArray(nextSettings?.disabledSites)
-      ? nextSettings.disabledSites
-      : [];
-    const site = currentSite();
-    return site ? disabledSites.includes(site) : true;
+    return site ? false : true;
   }
 
   function isSiteEnabled() {
@@ -1630,7 +1677,15 @@
     try {
       switch (msg?.type) {
         case "lexicon:settings-changed": {
-          applySettings(msg.settings || {});
+          if (!settingsReady) {
+            settingsChangedDuringLoad = true;
+            return { ok: true };
+          }
+          if (!isValidSettingsPayload(msg.settings)) {
+            applySettings(FAIL_CLOSED_SETTINGS);
+            return { ok: true };
+          }
+          applySettings(msg.settings);
           return { ok: true };
         }
         case "lexicon:list-fields": {
@@ -1915,12 +1970,21 @@
   browser.runtime.onMessage.addListener(onMessage);
   async function loadSettings() {
     try {
-      const response = await browser.runtime.sendMessage({
-        type: "lexicon:get-settings",
-      });
-      applySettings(response || {});
+      let response;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        settingsChangedDuringLoad = false;
+        response = await browser.runtime.sendMessage({
+          type: "lexicon:get-settings",
+        });
+        if (!settingsChangedDuringLoad) break;
+      }
+      if (settingsChangedDuringLoad || !isValidSettingsPayload(response)) {
+        applySettings(FAIL_CLOSED_SETTINGS);
+        return;
+      }
+      applySettings(response);
     } catch {
-      applySettings({ paused: true, siteDisabled: true, disabledSites: [] });
+      applySettings(FAIL_CLOSED_SETTINGS);
     }
   }
   sendRuntimeMessage({ type: "lexicon:frame-ready" });

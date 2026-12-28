@@ -250,5 +250,110 @@ test.describe("Extension iframe coverage", () => {
           .catch(() => {});
       }
     });
+
+    test("stops checking when a subframe navigates from an enabled host to a disabled host", async ({
+      extensionContext,
+      extensionBackend,
+      fixtureServer,
+      openPopupForUrl,
+    }) => {
+      extensionBackend.setMatches([
+        {
+          token: "errror",
+          message: "Possible spelling mistake found.",
+          replacements: ["error"],
+          category: "TYPOS",
+        },
+      ]);
+
+      const hostUrl = `${fixtureServer.url}/iframe-host.html?port=${crossOriginServer!.port}`;
+      const [worker] = extensionContext.serviceWorkers();
+      await worker.evaluate((url) => {
+        interface TabsApi {
+          query: (info: Record<string, unknown>) => Promise<Array<{ url?: string }>>;
+        }
+        const key = Symbol.for("lexicon.e2e.originalTabsQuery");
+        const holder = globalThis as unknown as {
+          browser: { tabs: TabsApi };
+          [key: symbol]: TabsApi["query"] | undefined;
+        };
+        const { tabs } = holder.browser;
+        const originalQuery = tabs.query.bind(tabs);
+        holder[key] = originalQuery;
+        tabs.query = async (info) =>
+          (await originalQuery(info)).map((tab) => ({ ...tab, url: tab.url || url }));
+      }, hostUrl);
+      try {
+        const page = await extensionContext.newPage();
+        await page.goto(hostUrl);
+        await expect
+          .poll(() =>
+            page.frames().some((f) => f.url().startsWith(crossOriginServer!.url)),
+          )
+          .toBe(true);
+        const child = page.frames().find((f) => f.url().startsWith(crossOriginServer!.url))!;
+        const frameSquiggles = child.locator("#lexicon-squiggle-layer .lexicon-squiggle");
+        await expect(async () => {
+          await nudgeFrameInput(child);
+          await expect(frameSquiggles.first()).toBeVisible({ timeout: 2_000 });
+        }).toPass();
+
+        // Disable the parent host (127.0.0.1) while the child iframe is enabled on localhost.
+        const popup = await openPopupForUrl(hostUrl);
+        const disableSite = popup.locator("#disable-site");
+        await expect(disableSite).toBeEnabled();
+        await disableSite.check();
+        await expect(popup.locator("#settings-status")).toContainText(
+          "Lexicon is disabled on this site.",
+        );
+        await popup.close();
+
+        // Navigate only the subframe from enabled localhost to disabled 127.0.0.1.
+        await page.bringToFront();
+        const disabledInnerUrl = `${fixtureServer.url}/iframe-inner.html`;
+        await page.evaluate((nextUrl) => {
+          const frame = document.getElementById("editor-frame") as HTMLIFrameElement;
+          frame.src = nextUrl;
+        }, disabledInnerUrl);
+        await expect
+          .poll(() => page.frames().some((f) => f.url() === disabledInnerUrl))
+          .toBe(true);
+        const navigatedChild = page
+          .frames()
+          .find((f) => f.url() === disabledInnerUrl)!;
+        const notes = navigatedChild.locator("#frame-notes");
+        await expect(notes).toBeVisible();
+        await notes.fill("NAV_DISABLED errror");
+        await notes.focus();
+        await page.keyboard.press("Alt+Shift+L");
+        await page.waitForTimeout(900);
+
+        const checked = extensionBackend.requests
+          .filter((r) => r.path === "/grammar/check" && r.body)
+          .map((r) => String(r.body!.text));
+        expect(checked.some((text) => text.includes("NAV_DISABLED"))).toBe(false);
+        await expect(
+          navigatedChild.locator("#lexicon-squiggle-layer .lexicon-squiggle"),
+        ).toHaveCount(0);
+      } finally {
+        await worker
+          .evaluate(() => {
+            interface TabsApi {
+              query: (info: Record<string, unknown>) => Promise<Array<{ url?: string }>>;
+            }
+            const key = Symbol.for("lexicon.e2e.originalTabsQuery");
+            const holder = globalThis as unknown as {
+              browser: { tabs: TabsApi };
+              [key: symbol]: TabsApi["query"] | undefined;
+            };
+            const originalQuery = holder[key];
+            if (originalQuery) {
+              holder.browser.tabs.query = originalQuery;
+              delete holder[key];
+            }
+          })
+          .catch(() => {});
+      }
+    });
   });
 });
