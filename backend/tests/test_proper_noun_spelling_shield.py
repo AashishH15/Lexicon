@@ -7,7 +7,9 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from grammar_enhancements import _slice_utf16_bytes  # noqa: E402
 from languagetool import (  # noqa: E402
+    _build_utf16_offset_map,
     _filter_ignored,
     filter_proper_noun_spelling_matches,
 )
@@ -169,3 +171,34 @@ def test_filter_ignored_encodes_utf16_once_for_many_matches():
 
     assert _filter_ignored(matches, text, ["bad"]) == []
     assert text.utf16_encodes == 1
+
+
+def test_slice_utf16_bytes_edge_cases():
+    assert _slice_utf16_bytes(b"", 0, 1) == ""
+    assert _slice_utf16_bytes(b"", 0, 0) == ""
+    encoded = "😀a".encode("utf-16-le")
+    assert _slice_utf16_bytes(encoded, -1, 1) == ""
+    assert _slice_utf16_bytes(encoded, 0, 0) == ""
+    assert _slice_utf16_bytes(encoded, 0, -2) == ""
+    assert _slice_utf16_bytes(encoded, 10, 1) == ""
+    assert _slice_utf16_bytes(encoded, 0, 10) == ""
+    # Odd/mid-surrogate slice inside the 2-unit emoji returns empty without raising.
+    assert _slice_utf16_bytes(encoded, 1, 1) == ""
+    assert _slice_utf16_bytes(encoded, 0, 2) == "😀"
+    assert _slice_utf16_bytes(encoded, 2, 1) == "a"
+    assert _slice_utf16_bytes(encoded, "0", 1) == ""
+
+
+def test_build_utf16_offset_map_edge_cases():
+    assert _build_utf16_offset_map("", b"", []) == {}
+    assert _build_utf16_offset_map("", b"", [-2, 0, 5]) == {-2: 0, 0: 0, 5: 0}
+    text = "😀a"
+    encoded = text.encode("utf-16-le")
+    assert _build_utf16_offset_map(text, encoded, [-1, 0, 1, 2, 3, 99]) == {
+        -1: 0,
+        0: 0,
+        1: 1,
+        2: 1,
+        3: 2,
+        99: 2,
+    }
