@@ -31,19 +31,24 @@ function validateMarkdownImportDepth(markdown) {
   const listIndents = [];
 
   for (const rawLine of lines) {
-    const fenceMatch = rawLine.match(/^\s{0,3}(`{3,}|~{3,})/);
+    const fenceMatch = rawLine.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fenceMatch) {
       const marker = fenceMatch[1];
+      const info = fenceMatch[2];
       if (!activeFence) {
-        activeFence = { char: marker[0], length: marker.length };
+        // CommonMark 4.5 forbids backticks in the info string of a backtick fence.
+        if (marker[0] !== "`" || !info.includes("`")) {
+          activeFence = { char: marker[0], length: marker.length };
+          continue;
+        }
       } else if (
         marker[0] === activeFence.char &&
         marker.length >= activeFence.length &&
-        /^\s*$/.test(rawLine.slice(fenceMatch[0].length))
+        /^[ \t]*$/.test(info)
       ) {
         activeFence = null;
+        continue;
       }
-      continue;
     }
     if (activeFence) continue;
 
@@ -60,7 +65,7 @@ function validateMarkdownImportDepth(markdown) {
     }
 
     const rest = rawLine.slice(pos);
-    const listMatch = rest.match(/^([ \t]*)(?:[-+*]|\d{1,9}[.)])[ \t]+/);
+    const listMatch = rest.match(/^([ \t]*)(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
     if (!listMatch) {
       if (rest.trim() === "") continue;
       const leading = rest.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;

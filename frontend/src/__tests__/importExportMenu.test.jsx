@@ -562,4 +562,69 @@ describe("ImportExportMenu — Markdown export caps and linear list numbering", 
     expect(editor.commands.setContent).toHaveBeenCalledTimes(1);
     expect(editor.commands.setContent.mock.calls[0][0]).toContain("Paragraph.");
   });
+
+  it("enforces markdown depth across fence edge cases, empty list items, ordered/alternate markers, and unclosed fences", async () => {
+    const importMd = async (name, content) => {
+      const { editor, onRequestConfirm } = await renderMenu();
+      const file = new File([content], name, { type: "text/markdown" });
+      await act(async () => {
+        const input = document.querySelector('input[type="file"]');
+        Object.defineProperty(input, "files", {
+          value: [file],
+          configurable: true,
+        });
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const { onConfirm } = onRequestConfirm.mock.calls[0][0];
+      await act(async () => {
+        await onConfirm();
+      });
+      return { editor, onRequestConfirm };
+    };
+
+    const deepQuote = `${"> ".repeat(70)}deep`;
+    const emptyBulletList = Array.from(
+      { length: 70 },
+      (_, i) => `${"  ".repeat(i)}-`,
+    ).join("\n");
+    const emptyOrderedList = Array.from(
+      { length: 70 },
+      (_, i) => `${"  ".repeat(i)}1.`,
+    ).join("\n");
+    const emptyPlusList = Array.from(
+      { length: 70 },
+      (_, i) => `${"  ".repeat(i)}+`,
+    ).join("\n");
+    const emptyStarList = Array.from(
+      { length: 70 },
+      (_, i) => `${"  ".repeat(i)}*`,
+    ).join("\n");
+    const combined = Array.from(
+      { length: 40 },
+      (_, i) => `${"> ".repeat(35)}${"  ".repeat(i)}- item ${i}`,
+    ).join("\n");
+
+    const rejectedCases = [
+      ["backtick-info.md", `\`\`\`a\`\n${deepQuote}`],
+      ["tab-fence.md", `\t\`\`\`\n${deepQuote}`],
+      ["empty-dash.md", emptyBulletList],
+      ["empty-ordered.md", emptyOrderedList],
+      ["empty-plus.md", emptyPlusList],
+      ["empty-star.md", emptyStarList],
+      ["combined.md", combined],
+    ];
+    for (const [name, content] of rejectedCases) {
+      const { editor, onRequestConfirm } = await importMd(name, content);
+      expect(editor.commands.setContent, name).not.toHaveBeenCalled();
+      expect(onRequestConfirm.mock.calls.at(-1)[0].title, name).toBe("Import Failed");
+    }
+
+    const tildeFenced = `~~~\n${deepQuote}\n~~~\n\nSafe tilde.`;
+    const tildeRes = await importMd("tilde.md", tildeFenced);
+    expect(tildeRes.editor.commands.setContent).toHaveBeenCalledTimes(1);
+
+    const unclosedFence = `\`\`\`\n${deepQuote}\nstill fenced`;
+    const unclosedRes = await importMd("unclosed.md", unclosedFence);
+    expect(unclosedRes.editor.commands.setContent).toHaveBeenCalledTimes(1);
+  });
 });

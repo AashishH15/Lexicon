@@ -124,6 +124,10 @@ function renderToken(token, key) {
             event.preventDefault();
             openExternalUrl(href);
           },
+          onAuxClick: (event) => {
+            event.preventDefault();
+            openExternalUrl(href);
+          },
         },
         children
       );

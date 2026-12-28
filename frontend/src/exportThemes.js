@@ -404,7 +404,7 @@ function matchCssImageFunction(css, index) {
 
 function matchCssImport(css, index) {
   if (css[index] !== "@") return null;
-  const nameIndex = skipCssTrivia(css, index + 1);
+  const nameIndex = skipCssTriviaOrEscapedSpace(css, index + 1);
   if (css.slice(nameIndex, nameIndex + 6).toLowerCase() !== "import") return null;
   let i = nameIndex + 6;
   if (i < css.length && isCssIdentChar(css[i])) return null;
@@ -420,7 +420,10 @@ function matchCssImport(css, index) {
       i = skipCssString(css, i);
       continue;
     }
-    i = matchCssUrl(css, i, false)?.end ?? i + 1;
+    i =
+      matchCssUrl(css, i, false)?.end ??
+      matchEscapedCssUrl(css, i)?.end ??
+      i + 1;
   }
   // The space keeps the text on both sides from joining into a new token.
   return { end: i, replacement: " " };
@@ -444,6 +447,21 @@ function skipCssTriviaOrEscapedSpace(css, index) {
   return i;
 }
 
+function skipEscapedCssString(css, index, quoteEscape) {
+  let i = index + quoteEscape.length;
+  while (i < css.length) {
+    if (css[i] === "\n") return i;
+    if (css.startsWith(quoteEscape, i)) return i + quoteEscape.length;
+    if (css[i] === "\\") {
+      const next = css.indexOf(" ", i + 1);
+      i = next === -1 ? css.length : next + 1;
+      continue;
+    }
+    i += 1;
+  }
+  return css.length;
+}
+
 function findBalancedEscapedCssClose(css, openIndex) {
   let depth = 0;
   let i = openIndex;
@@ -455,6 +473,14 @@ function findBalancedEscapedCssClose(css, openIndex) {
     }
     if (css[i] === '"' || css[i] === "'") {
       i = skipCssString(css, i);
+      continue;
+    }
+    if (css.startsWith("\\22 ", i)) {
+      i = skipEscapedCssString(css, i, "\\22 ");
+      continue;
+    }
+    if (css.startsWith("\\27 ", i)) {
+      i = skipEscapedCssString(css, i, "\\27 ");
       continue;
     }
     if (css.startsWith("\\28 ", i)) {

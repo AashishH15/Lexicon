@@ -268,36 +268,28 @@ function parseXmlStrict(xmlText, entryName) {
 }
 
 function isXmlContentType(value) {
-  return /(?:^|\/|\+)xml(?:;|$)/i.test(String(value || "").trim());
+  return /(?:^|\/|\+)xml(?:\s*;|$)/i.test(String(value || "").trim());
 }
 
-function resolveOoxmlTarget(relsEntryName, rawTarget) {
-  const normalizedTarget = String(rawTarget ?? "")
-    .trim()
-    .replace(/\\/g, "/")
-    .split("#")[0];
-  if (!normalizedTarget) return null;
+function normalizeArchivePath(rawPath, { baseDir = "", stripFragment = false } = {}) {
+  let value = String(rawPath ?? "").trim().replace(/\\/g, "/");
+  if (stripFragment) {
+    value = value.split("#")[0];
+  }
+  if (!value) return null;
 
   let decoded;
   try {
-    decoded = decodeURIComponent(normalizedTarget);
+    decoded = decodeURIComponent(value);
   } catch {
     return null;
   }
+  // Convert %5c (decoded backslashes) to POSIX separators before resolving segments.
+  decoded = decoded.replace(/\\/g, "/");
 
-  let combined;
-  if (decoded.startsWith("/")) {
-    combined = decoded.slice(1);
-  } else {
-    const normalizedRels = relsEntryName.replace(/\\/g, "/");
-    const relsMarker = normalizedRels.toLowerCase().lastIndexOf("/_rels/");
-    const baseDir =
-      relsMarker !== -1
-        ? normalizedRels.slice(0, relsMarker + 1)
-        : "";
-    combined = `${baseDir}${decoded}`;
-  }
-
+  const combined = decoded.startsWith("/")
+    ? decoded.slice(1)
+    : `${baseDir}${decoded}`;
   const parts = [];
   for (const segment of combined.split("/")) {
     if (!segment || segment === ".") continue;
@@ -309,6 +301,14 @@ function resolveOoxmlTarget(relsEntryName, rawTarget) {
     }
   }
   return parts.length > 0 ? parts.join("/").toLowerCase() : null;
+}
+
+function resolveOoxmlTarget(relsEntryName, rawTarget) {
+  const normalizedRels = normalizeArchivePath(relsEntryName) || "";
+  const relsMarker = normalizedRels.lastIndexOf("/_rels/");
+  const baseDir =
+    relsMarker !== -1 ? normalizedRels.slice(0, relsMarker + 1) : "";
+  return normalizeArchivePath(rawTarget, { baseDir, stripFragment: true });
 }
 
 function inspectEntryStream(
@@ -394,24 +394,23 @@ function inspectEntryStream(
   });
 }
 
-function collectXmlTargetsFromMetadata(contentTypesText, relsEntries) {
+function collectXmlTargetsFromMetadata(contentTypesTexts, relsEntries) {
   const xmlExtensions = new Set();
   const xmlTargetPaths = new Set();
 
-  if (contentTypesText !== null) {
-    const doc = parseXmlStrict(contentTypesText, "[Content_Types].xml");
+  for (const { name, text } of contentTypesTexts) {
+    const doc = parseXmlStrict(text, name);
     for (const el of doc.getElementsByTagNameNS("*", "Default")) {
-      const ext = (el.getAttribute("Extension") || "").trim().toLowerCase();
+      const ext = (el.getAttribute("Extension") || "")
+        .trim()
+        .replace(/^\.+/, "")
+        .toLowerCase();
       if (ext && isXmlContentType(el.getAttribute("ContentType"))) {
         xmlExtensions.add(ext);
       }
     }
     for (const el of doc.getElementsByTagNameNS("*", "Override")) {
-      const partName = (el.getAttribute("PartName") || "")
-        .trim()
-        .replace(/\\/g, "/")
-        .replace(/^\/+/, "")
-        .toLowerCase();
+      const partName = normalizeArchivePath(el.getAttribute("PartName"));
       if (partName && isXmlContentType(el.getAttribute("ContentType"))) {
         xmlTargetPaths.add(partName);
       }
@@ -460,7 +459,9 @@ async function inspectDocxArchive(arrayBuffer) {
     if (entry.dir) continue;
     const declaredSize = Number(entry._data?.uncompressedSize);
     if (!Number.isFinite(declaredSize) || declaredSize < 0) continue;
-    const normalized = entry.name.replace(/\\/g, "/").toLowerCase();
+    const normalized =
+      normalizeArchivePath(entry.name) ||
+      entry.name.replace(/\\/g, "/").toLowerCase();
     if (
       (normalized.endsWith(".xml") || normalized.endsWith(".rels")) &&
       declaredSize > MAX_DOCX_XML_BYTES
@@ -478,13 +479,15 @@ async function inspectDocxArchive(arrayBuffer) {
   let totalUncompressedBytes = 0;
   let totalImageBytes = 0;
   const inspected = new Set();
-  let contentTypesText = null;
+  const contentTypesTexts = [];
   const relsEntries = [];
 
   // Pass 1: inspect known .xml and .rels parts and collect metadata XML.
   for (const entry of entries) {
     if (entry.dir) continue;
-    const normalized = entry.name.replace(/\\/g, "/").toLowerCase();
+    const normalized =
+      normalizeArchivePath(entry.name) ||
+      entry.name.replace(/\\/g, "/").toLowerCase();
     const isContentTypes = normalized === "[content_types].xml";
     const isRels = normalized.endsWith(".rels");
     if (!normalized.endsWith(".xml") && !isRels) continue;
@@ -501,21 +504,23 @@ async function inspectDocxArchive(arrayBuffer) {
     inspected.add(entry.name);
     totalUncompressedBytes += entryBytes;
     if (isContentTypes && bytes) {
-      contentTypesText = decodeXmlBytes(bytes);
+      contentTypesTexts.push({ name: entry.name, text: decodeXmlBytes(bytes) });
     } else if (isRels && bytes) {
       relsEntries.push({ name: entry.name, text: decodeXmlBytes(bytes) });
     }
   }
 
   const { xmlExtensions, xmlTargetPaths } = collectXmlTargetsFromMetadata(
-    contentTypesText,
+    contentTypesTexts,
     relsEntries,
   );
 
   // Pass 2: inspect remaining entries, applying XML caps to metadata targets.
   for (const entry of entries) {
     if (entry.dir || inspected.has(entry.name)) continue;
-    const normalized = entry.name.replace(/\\/g, "/").toLowerCase();
+    const normalized =
+      normalizeArchivePath(entry.name) ||
+      entry.name.replace(/\\/g, "/").toLowerCase();
     const scanXml =
       xmlTargetPaths.has(normalized) ||
       isXmlExtensionMatch(normalized, xmlExtensions);

@@ -182,5 +182,34 @@ test.describe("Frontend Editor & Settings Gap Coverage", () => {
     await expect(page.locator('input[aria-label="Link URL"]')).toHaveValue(
       "https://example.com/docs",
     );
+
+    // Click a nested <strong> child inside a link and verify navigation is blocked while caret lands inside.
+    await editor.evaluate((el) => {
+      const p = el.querySelector("p");
+      if (!p) return;
+      const a = document.createElement("a");
+      a.href = "https://example.com/nested";
+      const strong = document.createElement("strong");
+      strong.textContent = "NestedBold";
+      a.appendChild(strong);
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(a);
+    });
+    const nestedStrong = editor.locator('a[href="https://example.com/nested"] strong');
+    await expect(nestedStrong).toBeVisible();
+    const nestedPrevented = await nestedStrong.evaluate((el) => {
+      const clickEvt = new MouseEvent("click", { bubbles: true, cancelable: true });
+      el.dispatchEvent(clickEvt);
+      return clickEvt.defaultPrevented;
+    });
+    expect(nestedPrevented).toBe(true);
+    await nestedStrong.click();
+    expect(page.url()).toBe(startUrl);
+    const caretInStrong = await page.evaluate(() => {
+      const sel = window.getSelection();
+      const node = sel?.anchorNode;
+      return Boolean(node && (node.parentElement?.closest("a") || (node as Element).closest?.("a")));
+    });
+    expect(caretInStrong).toBe(true);
   });
 });

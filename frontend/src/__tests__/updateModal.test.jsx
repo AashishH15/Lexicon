@@ -126,5 +126,17 @@ describe("UpdateModal release notes", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(openExternalUrl).toHaveBeenCalledTimes(1);
     expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/notes");
+
+    vi.clearAllMocks();
+    const auxEvent = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    link.dispatchEvent(auxEvent);
+
+    expect(auxEvent.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledTimes(1);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/notes");
   });
 });
