@@ -1,6 +1,7 @@
 import { createElement, Fragment, useMemo } from "react";
 import { X, ArrowUp } from "@phosphor-icons/react";
 import { marked } from "marked";
+import { openExternalUrl } from "./api.js";
 
 function displayVersion(version) {
   const normalized = String(version || "").replace(/^v/i, "");
@@ -119,6 +120,10 @@ function renderToken(token, key) {
           href,
           rel: "noopener noreferrer",
           target: "_blank",
+          onClick: (event) => {
+            event.preventDefault();
+            openExternalUrl(href);
+          },
         },
         children
       );

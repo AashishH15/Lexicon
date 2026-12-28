@@ -155,4 +155,32 @@ test.describe("Frontend Editor & Settings Gap Coverage", () => {
       )
       .toBe(true);
   });
+
+  test("prevents navigation on click and auxclick for editor links while keeping hover popover", async ({
+    page,
+    viteServer,
+  }) => {
+    const editor = await openReadyEditor(page, viteServer.url);
+    await editor.click();
+    await page.keyboard.type("Visit https://example.com/docs today");
+    const link = editor.locator('a[href="https://example.com/docs"]');
+    await expect(link).toBeVisible();
+
+    const startUrl = page.url();
+    const prevented = await link.evaluate((el) => {
+      const clickEvt = new MouseEvent("click", { bubbles: true, cancelable: true });
+      el.dispatchEvent(clickEvt);
+      const auxEvt = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+      el.dispatchEvent(auxEvt);
+      return { click: clickEvt.defaultPrevented, auxclick: auxEvt.defaultPrevented };
+    });
+    expect(prevented.click).toBe(true);
+    expect(prevented.auxclick).toBe(true);
+    expect(page.url()).toBe(startUrl);
+
+    await link.hover();
+    await expect(page.locator('input[aria-label="Link URL"]')).toHaveValue(
+      "https://example.com/docs",
+    );
+  });
 });
