@@ -426,6 +426,120 @@ function matchCssImport(css, index) {
   return { end: i, replacement: " " };
 }
 
+function skipCssTriviaOrEscapedSpace(css, index) {
+  let i = index;
+  while (i < css.length) {
+    const afterTrivia = skipCssTrivia(css, i);
+    if (afterTrivia > i) {
+      i = afterTrivia;
+      continue;
+    }
+    const match = css.slice(i, i + 6).match(/^\\(?:9|a|c|d|20) /i);
+    if (match) {
+      i += match[0].length;
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function findBalancedEscapedCssClose(css, openIndex) {
+  let depth = 0;
+  let i = openIndex;
+  while (i < css.length) {
+    const afterComments = skipCssComments(css, i);
+    if (afterComments > i) {
+      i = afterComments;
+      continue;
+    }
+    if (css[i] === '"' || css[i] === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    if (css.startsWith("\\28 ", i)) {
+      depth += 1;
+      i += 4;
+      continue;
+    }
+    if (css[i] === "(") {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (css.startsWith("\\29 ", i)) {
+      depth -= 1;
+      if (depth === 0) return { index: i, length: 4 };
+      i += 4;
+      continue;
+    }
+    if (css[i] === ")") {
+      depth -= 1;
+      if (depth === 0) return { index: i, length: 1 };
+      i += 1;
+      continue;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+function matchEscapedCssUrl(css, index) {
+  if (css.slice(index, index + 3).toLowerCase() !== "url") return null;
+  if (index > 0 && isCssIdentChar(css[index - 1])) return null;
+  const openIndex = skipCssTriviaOrEscapedSpace(css, index + 3);
+  if (!css.startsWith("\\28 ", openIndex)) return null;
+  const close = findBalancedEscapedCssClose(css, openIndex);
+  return {
+    end: close ? close.index + close.length : css.length,
+    replacement: "url()",
+  };
+}
+
+function matchEscapedCssImageFunction(css, index) {
+  if (index > 0 && isCssIdentChar(css[index - 1])) return null;
+  const names = ["-webkit-image-set", "image-set", "image"];
+  const slice = css.slice(index, index + 18).toLowerCase();
+  for (const name of names) {
+    if (!slice.startsWith(name)) continue;
+    const afterName = index + name.length;
+    if (afterName < css.length && isCssIdentChar(css[afterName])) continue;
+    const openIndex = skipCssTriviaOrEscapedSpace(css, afterName);
+    if (!css.startsWith("\\28 ", openIndex)) continue;
+    const close = findBalancedEscapedCssClose(css, openIndex);
+    return {
+      end: close ? close.index + close.length : css.length,
+      replacement: `${name}()`,
+    };
+  }
+  return null;
+}
+
+function matchEscapedCssImport(css, index) {
+  if (!css.startsWith("\\40 ", index)) return null;
+  const nameIndex = skipCssTriviaOrEscapedSpace(css, index + 4);
+  if (css.slice(nameIndex, nameIndex + 6).toLowerCase() !== "import") return null;
+  let i = nameIndex + 6;
+  if (i < css.length && isCssIdentChar(css[i])) return null;
+  while (i < css.length) {
+    const ch = css[i];
+    if (ch === ";") {
+      i += 1;
+      break;
+    }
+    if (ch === "{" || ch === "}") break;
+    if (ch === '"' || ch === "'") {
+      i = skipCssString(css, i);
+      continue;
+    }
+    i =
+      matchCssUrl(css, i, false)?.end ??
+      matchEscapedCssUrl(css, i)?.end ??
+      i + 1;
+  }
+  return { end: i, replacement: " " };
+}
+
 // One pass handles every construct. A separate pass for each one can rewrite
 // text that an earlier pass read as a string, and expose a live URL.
 function neutralizeCssRequests(css, allowKatexFonts) {
@@ -447,8 +561,11 @@ function neutralizeCssRequests(css, allowKatexFonts) {
     }
     const match =
       matchCssImport(css, i) ||
+      matchEscapedCssImport(css, i) ||
       matchCssUrl(css, i, allowKatexFonts) ||
-      matchCssImageFunction(css, i);
+      matchEscapedCssUrl(css, i) ||
+      matchCssImageFunction(css, i) ||
+      matchEscapedCssImageFunction(css, i);
     if (match) {
       out += match.replacement;
       i = match.end;

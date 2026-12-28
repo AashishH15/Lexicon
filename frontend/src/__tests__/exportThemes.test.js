@@ -291,6 +291,24 @@ describe("buildExportHtml", () => {
       "backslash before a comment closer",
       "/* \\*/p{background:url(https://evil.example/a)}/* */",
     ],
+    ["backslash-escaped @import", "\\@import \"https://evil.example/a\";"],
+    ["hex-escaped @import", "\\40import url(\"https://evil.example/b\");"],
+    ["escaped url opening paren", "p{background:url\\28https://evil.example/c\\29}"],
+    ["escaped url name and paren", "p{background:\\75rl\\28https://evil.example/d\\29}"],
+    ["escaped image-set paren", "p{background:image-set\\28\"https://evil.example/e\" 1x\\29}"],
+    [
+      "escaped -webkit-image-set paren",
+      "p{background:-webkit-image-set\\28\"https://evil.example/f\" 1x\\29}",
+    ],
+    ["escaped image paren", "p{background:image\\28\"https://evil.example/g\"\\29}"],
+    [
+      "escaped @import with escaped space",
+      "\\40\\20import \"https://evil.example/h\";",
+    ],
+    [
+      "escaped url paren with escaped space",
+      "p{background:url\\20\\28\"https://evil.example/i\"\\29}",
+    ],
   ])("removes the remote target: %s", async (_name, css) => {
     expect(await exportedCss(css)).not.toContain("evil.example");
     expect(await printedCss(css)).not.toContain("evil.example");
