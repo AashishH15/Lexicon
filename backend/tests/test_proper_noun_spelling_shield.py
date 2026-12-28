@@ -7,7 +7,26 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from languagetool import filter_proper_noun_spelling_matches  # noqa: E402
+from languagetool import (  # noqa: E402
+    _filter_ignored,
+    filter_proper_noun_spelling_matches,
+)
+
+
+class CountingStr(str):
+    def __new__(cls, value):
+        instance = super().__new__(cls, value)
+        instance.utf16_encodes = 0
+        return instance
+
+    def encode(self, encoding="utf-8", errors="strict"):
+        if encoding.lower().replace("_", "-") == "utf-16-le":
+            self.utf16_encodes += 1
+        return super().encode(encoding, errors)
+
+
+def _utf16_offset(text, char_index):
+    return len(str.encode(text[:char_index], "utf-16-le")) // 2
 
 
 def _spell(offset, length, token, suggestion='x'):
@@ -79,3 +98,74 @@ def test_lowercase_spelling_flags_are_unchanged():
     matches = [_spell(offset, len('recieved'), 'recieved', 'received')]
 
     assert filter_proper_noun_spelling_matches(text, matches) == matches
+
+
+def test_filter_proper_noun_spelling_matches_encodes_utf16_once_and_handles_non_bmp_unsorted():
+    raw = (
+        "😀 First. Bramley arrived. "
+        "We saw Bramley again. "
+        "Later, Kwai left. "
+        "Next. Kwai returned. "
+        + "We visited Zephyr. " * 200
+    )
+    text = CountingStr(raw)
+    first_bramley = raw.index("Bramley")
+    second_bramley = raw.index("Bramley", first_bramley + 1)
+    first_kwai = raw.index("Kwai")
+    second_kwai = raw.index("Kwai", first_kwai + 1)
+
+    kept_bramley = _spell(_utf16_offset(raw, first_bramley), len("Bramley"), "Bramley", "Brambly")
+    drop_bramley = _spell(_utf16_offset(raw, second_bramley), len("Bramley"), "Bramley", "Brambly")
+    drop_kwai = _spell(_utf16_offset(raw, first_kwai), len("Kwai"), "Kwai", "Quay")
+    kept_kwai = _spell(_utf16_offset(raw, second_kwai), len("Kwai"), "Kwai", "Quay")
+
+    zephyr_matches = []
+    pos = 0
+    while True:
+        idx = raw.find("Zephyr", pos)
+        if idx == -1:
+            break
+        zephyr_matches.append(_spell(_utf16_offset(raw, idx), len("Zephyr"), "Zephyr", "Zeph"))
+        pos = idx + 1
+
+    # Reverse order proves non-sorted match offsets are handled accurately.
+    matches = list(reversed([kept_bramley, drop_bramley, drop_kwai, kept_kwai, *zephyr_matches]))
+
+    filtered = filter_proper_noun_spelling_matches(text, matches)
+
+    assert text.utf16_encodes == 1
+    assert filtered == [kept_kwai, kept_bramley]
+
+
+def test_filter_proper_noun_spelling_matches_encodes_utf16_once_on_bmp():
+    raw = "We saw Bramley. " * 100
+    text = CountingStr(raw)
+    matches = []
+    pos = 0
+    while True:
+        idx = raw.find("Bramley", pos)
+        if idx == -1:
+            break
+        matches.append(_spell(idx, len("Bramley"), "Bramley", "Brambly"))
+        pos = idx + 1
+
+    filtered = filter_proper_noun_spelling_matches(text, matches)
+
+    assert text.utf16_encodes == 1
+    assert filtered == []
+
+
+def test_filter_ignored_encodes_utf16_once_for_many_matches():
+    raw = "😀 bad " * 200
+    text = CountingStr(raw)
+    matches = []
+    pos = 0
+    while True:
+        idx = raw.find("bad", pos)
+        if idx == -1:
+            break
+        matches.append(_spell(_utf16_offset(raw, idx), len("bad"), "bad", "good"))
+        pos = idx + 1
+
+    assert _filter_ignored(matches, text, ["bad"]) == []
+    assert text.utf16_encodes == 1

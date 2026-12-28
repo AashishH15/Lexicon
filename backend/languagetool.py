@@ -10,13 +10,14 @@ from pathlib import Path
 
 import requests
 
-from grammar_enhancements import _slice_utf16, enhance_matches
+from grammar_enhancements import _slice_utf16, _slice_utf16_bytes, enhance_matches
 
 REQUEST_TIMEOUT = 30
 READINESS_TIMEOUT = 20
 READINESS_POLL = 0.1
 HEALTH_PROBE_TIMEOUT = 2
 RESTART_COOLDOWN_SECONDS = 5.0
+MAX_MATCHES = 5_000
 LANGUAGETOOL_SERVER_CLASS = "org.languagetool.server.HTTPServer"
 LANGUAGETOOL_SERVER_JAR = "languagetool-server.jar"
 LOCAL_SERVER_HOST = "127.0.0.1"
@@ -434,14 +435,15 @@ def close_tool():
 def _filter_ignored(matches, text, ignore):
     """Drop matches whose flagged word is in the user dictionary.
 
-    All offsets use UTF-16 units. Convert only to read match text.
+    All offsets use UTF-16 units. Encode text once before scanning matches.
     """
     if not ignore:
         return matches
     ignored = {word.lower() for word in ignore}
+    encoded = text.encode("utf-16-le")
     kept = []
     for match in matches:
-        word = _match_text(text, match["offset"], match["length"])
+        word = _slice_utf16_bytes(encoded, match["offset"], match["length"])
         if word.strip().lower() not in ignored:
             kept.append(match)
     return kept
@@ -509,12 +511,35 @@ def _is_sentence_start_offset(text: str, char_offset: int) -> bool:
     return stripped[-1] in ".?!"
 
 
+def _build_utf16_offset_map(
+    text: str, encoded: bytes, offsets: list[int]
+) -> dict[int, int]:
+    """Map UTF-16 offsets to Python code-point indices in one pass."""
+    if not offsets:
+        return {}
+    unique = sorted(set(offsets))
+    if len(encoded) == len(text) * 2:
+        # All code points fit in the BMP, so one UTF-16 unit equals one character.
+        text_len = len(text)
+        return {offset: min(max(0, offset), text_len) for offset in unique}
+    mapping: dict[int, int] = {}
+    utf16_pos = 0
+    char_pos = 0
+    text_len = len(text)
+    for target in unique:
+        if target <= 0:
+            mapping[target] = 0
+            continue
+        while char_pos < text_len and utf16_pos < target:
+            utf16_pos += 2 if ord(text[char_pos]) > 0xFFFF else 1
+            char_pos += 1
+        mapping[target] = char_pos
+    return mapping
+
+
 def _utf16_to_py_index(text: str, utf16_offset: int) -> int:
     encoded = text.encode("utf-16-le")
-    byte_offset = max(0, utf16_offset) * 2
-    if byte_offset >= len(encoded):
-        return len(text)
-    return len(encoded[:byte_offset].decode("utf-16-le"))
+    return _build_utf16_offset_map(text, encoded, [utf16_offset])[utf16_offset]
 
 
 def _is_title_case_token(token: str) -> bool:
@@ -559,19 +584,30 @@ def filter_proper_noun_spelling_matches(text: str, matches: list[dict]) -> list[
         return matches
 
     title_counts, first_offsets = _title_case_token_stats(text)
-    kept: list[dict] = []
+    encoded = text.encode("utf-16-le")
+    title_candidates: list[tuple[dict, str]] = []
     for match in matches:
         rule_id = ((match.get("rule") or {}).get("id")) or ""
         if not _is_spelling_rule(rule_id):
+            title_candidates.append((match, ""))
+            continue
+        token = _slice_utf16_bytes(encoded, match["offset"], match["length"]).strip()
+        title_candidates.append((match, token))
+
+    needed_offsets = [
+        match["offset"]
+        for match, token in title_candidates
+        if token and _is_title_case_token(token)
+    ]
+    offset_map = _build_utf16_offset_map(text, encoded, needed_offsets)
+
+    kept: list[dict] = []
+    for match, token in title_candidates:
+        if not token or not _is_title_case_token(token):
             kept.append(match)
             continue
 
-        token = _match_text(text, match["offset"], match["length"]).strip()
-        if not _is_title_case_token(token):
-            kept.append(match)
-            continue
-
-        char_offset = _utf16_to_py_index(text, match["offset"])
+        char_offset = offset_map[match["offset"]]
         if _is_sentence_start_offset(text, char_offset):
             kept.append(match)
             continue
@@ -686,7 +722,7 @@ def _normalize(result):
     raw_matches = result.get("matches", [])
     if not isinstance(raw_matches, list):
         raise RuntimeError("LanguageTool returned invalid matches.")
-    for match in raw_matches:
+    for match in raw_matches[:MAX_MATCHES]:
         if not isinstance(match, dict):
             raise RuntimeError("LanguageTool returned an invalid match.")
         rule = match.get("rule") or {}
