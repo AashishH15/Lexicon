@@ -92,8 +92,6 @@ export function normalizeSettings(value) {
 
 export function isSiteDisabled(settings, site) {
   const normalizedSite = normalizeSite(site);
-  return (
-    Boolean(normalizedSite) &&
-    normalizeSettings(settings).disabledSites.includes(normalizedSite)
-  );
+  if (!normalizedSite) return true;
+  return normalizeSettings(settings).disabledSites.includes(normalizedSite);
 }

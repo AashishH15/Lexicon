@@ -389,13 +389,12 @@ def _utf16_units(value: str) -> int:
     return len(value.encode("utf-16-le")) // 2
 
 
-def _slice_utf16(text: str, offset: int, length: int) -> str:
-    """Return text for UTF-16 offset and length."""
+def _slice_utf16_bytes(encoded: bytes, offset: int, length: int) -> str:
+    """Return text for UTF-16 offset and length from pre-encoded UTF-16-LE bytes."""
     if not isinstance(offset, int) or not isinstance(length, int):
         return ""
     if offset < 0 or length <= 0:
         return ""
-    encoded = text.encode("utf-16-le")
     start = offset * 2
     end = start + length * 2
     if start < 0 or end > len(encoded):
@@ -404,6 +403,15 @@ def _slice_utf16(text: str, offset: int, length: int) -> str:
         return encoded[start:end].decode("utf-16-le")
     except UnicodeDecodeError:
         return ""
+
+
+def _slice_utf16(text: str, offset: int, length: int) -> str:
+    """Return text for UTF-16 offset and length."""
+    if not isinstance(offset, int) or not isinstance(length, int):
+        return ""
+    if offset < 0 or length <= 0:
+        return ""
+    return _slice_utf16_bytes(text.encode("utf-16-le"), offset, length)
 
 
 def _make_match(

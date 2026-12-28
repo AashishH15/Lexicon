@@ -1664,6 +1664,18 @@ export default function App() {
         return false;
       },
       handleDOMEvents: {
+        click: (_view, event) => {
+          if (event.target?.closest?.("a[href]")) {
+            event.preventDefault();
+          }
+          return false;
+        },
+        auxclick: (_view, event) => {
+          if (event.target?.closest?.("a[href]")) {
+            event.preventDefault();
+          }
+          return false;
+        },
         dragenter: (_view, event) => {
           event.preventDefault();
           if (event.dataTransfer) {

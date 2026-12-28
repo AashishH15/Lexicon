@@ -251,6 +251,29 @@ def test_normalize_preserves_unicode_offsets():
     assert languagetool._normalize(result)[0]["length"] == 3
 
 
+def test_normalize_caps_matches_preserving_order():
+    total = 5_500
+    result = {
+        "matches": [
+            {
+                "offset": index,
+                "length": 1,
+                "message": f"Issue {index}",
+                "replacements": [],
+                "rule": {"id": "RULE", "description": "Description"},
+            }
+            for index in range(total)
+        ]
+    }
+
+    normalized = languagetool._normalize(result)
+
+    assert len(normalized) == 5_000
+    assert [item["offset"] for item in normalized] == list(range(5_000))
+    assert normalized[0]["message"] == "Issue 0"
+    assert normalized[-1]["message"] == "Issue 4999"
+
+
 def test_ignore_dictionary_handles_utf16_server_offsets():
     text = "😀 bad"
     match = {

@@ -16,6 +16,7 @@ let storedPairingToken = null;
 let messageHandler;
 let commandHandler;
 let tabRemovedHandler;
+let tabUpdatedHandler;
 const POPUP_URL = "chrome-extension://test-extension/popup.html";
 const POPUP_SENDER = { id: "test-extension", url: POPUP_URL };
 
@@ -65,6 +66,11 @@ globalThis.browser = {
         tabRemovedHandler = handler;
       },
     },
+    onUpdated: {
+      addListener(handler) {
+        tabUpdatedHandler = handler;
+      },
+    },
     async query() {
       return [{ id: 7, url: "https://forms.example.test" }];
     },
@@ -88,11 +94,11 @@ test("routes field listing to a frame that contains visible fields", async () =>
   assert.ok(messageHandler);
   await messageHandler(
     { type: "lexicon:frame-ready" },
-    { tab: { id: 7 }, frameId: 0 },
+    { tab: { id: 7 }, frameId: 0, url: "https://forms.example.test/" },
   );
   await messageHandler(
     { type: "lexicon:frame-fields", hasFields: true },
-    { tab: { id: 7 }, frameId: 2 },
+    { tab: { id: 7 }, frameId: 2, url: "https://forms.example.test/" },
   );
 
   const response = await messageHandler(
@@ -559,7 +565,7 @@ async function transformResponse({ status, modelText, onTransform } = {}) {
   try {
     const result = await messageHandler(
       { type: "lexicon:transform-text", tool: "Express in English", text: "Hola." },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     return { result, transformCalls };
   } finally {
@@ -603,7 +609,7 @@ test("express transform blocks long input with no model call", async () => {
   try {
     const result = await messageHandler(
       { type: "lexicon:transform-text", tool: "Express in English", text: "a".repeat(601) },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     assert.equal(result.ok, false);
     assert.equal(result.error, "Please select a sentence or short paragraph.");
@@ -641,7 +647,7 @@ test("express transform blocks Light with no model call", async () => {
   try {
     const result = await messageHandler(
       { type: "lexicon:transform-text", tool: "Express in English", text: "Hola." },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     assert.equal(result.ok, false);
     assert.equal(result.error, "Express in English needs Standard or Quality.");
@@ -678,7 +684,7 @@ test("express transform asks for setup when nothing is ready", async () => {
   try {
     const result = await messageHandler(
       { type: "lexicon:transform-text", tool: "Express in English", text: "Hola." },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     assert.equal(result.ok, false);
     assert.equal(
@@ -723,7 +729,7 @@ async function deepProofreadResponse({ status, modelText, text, baseline } = {})
         text: text || "She is capable to handle the project today.",
         baseline: baseline || [],
       },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     return { result, transformCalls };
   } finally {
@@ -960,7 +966,7 @@ test("transform prompts keep the draft language", async () => {
   try {
     const result = await messageHandler(
       { type: "lexicon:transform-text", tool: "Professional", text: "Hola." },
-      {},
+      frameSender(7, 0, "https://forms.example.test/"),
     );
     assert.equal(result.ok, true);
     assert.ok(sentPrompt.includes("Spanish"));
@@ -1000,7 +1006,7 @@ test("Structure tools transform with correct low temperatures", async () => {
     for (const tool of ["Summary", "Key Points", "List"]) {
       const result = await messageHandler(
         { type: "lexicon:transform-text", tool, text: "Some raw content to structure." },
-        {},
+        frameSender(7, 0, "https://forms.example.test/"),
       );
       assert.equal(result.ok, true);
       assert.equal(result.text, "Structured output");
@@ -1457,7 +1463,7 @@ test("settings broadcasts resolve frames that have no host name", async () => {
   assert.deepEqual(await broadcastDisabledSite(tab, "embed.test"), {
     0: false,
     2: true,
-    3: false,
+    3: true,
   });
   assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
     0: true,
@@ -1525,9 +1531,9 @@ test("the tab URL overrides an old recorded site for the top frame", async () =>
   );
 });
 
-test("settings broadcasts omit siteDisabled for a frame with no known site", async () => {
+test("settings broadcasts disable a frame with no known site and content-command rejects it", async () => {
   const tab = { id: 106, url: "https://top.test/" };
-  await withTab(tab, () => ({ ok: true }), () =>
+  const blocked = await withTab(tab, () => ({ ok: true }), () =>
     messageHandler(
       {
         type: "lexicon:content-command",
@@ -1538,6 +1544,20 @@ test("settings broadcasts omit siteDisabled for a frame with no known site", asy
       EXTENSION_PAGE_SENDERS["the toolbar popup"],
     ),
   );
+  assert.deepEqual(blocked, { ok: false, error: "site-disabled" });
+  // Ensure clear-highlights still works on unknown/disabled frames.
+  const cleared = await withTab(tab, () => ({ ok: true }), () =>
+    messageHandler(
+      {
+        type: "lexicon:content-command",
+        tabId: 106,
+        frameId: 4,
+        message: { type: "lexicon:clear-highlights" },
+      },
+      EXTENSION_PAGE_SENDERS["the toolbar popup"],
+    ),
+  );
+  assert.equal(cleared.ok, true);
   assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
     0: true,
     4: undefined,
@@ -1830,12 +1850,12 @@ test("a dictionary word at the sidecar limit is accepted", async () => {
   storedSettings = {};
 });
 
-test("the content script and the background use the same text limit", () => {
-  const limits = ["content.js", "background.js"].map((name) => {
+test("content script, background, and popup use the same text limit", () => {
+  const limits = ["content.js", "background.js", "popup.js"].map((name) => {
     const source = readFileSync(new URL(`../shared/${name}`, import.meta.url), "utf-8");
     return source.match(/^\s*const MAX_TEXT_CHARS = ([\d_]+);/m)?.[1];
   });
-  assert.deepEqual(limits, ["50_000", "50_000"]);
+  assert.deepEqual(limits, ["50_000", "50_000", "50_000"]);
 });
 
 const MAX_TAB_CHECKS = 4;
@@ -2042,11 +2062,19 @@ test("closing a tab settles its queued checks", async () => {
   });
 });
 
-test("a sender without a tab can still check text", async () => {
-  const { result } = await withSidecar(() =>
+test("an extension page without a tabId cannot check text, while one with a valid tabId can", async () => {
+  const { result: missing } = await withSidecar(() =>
     messageHandler({ type: "lexicon:check-text", text: "Hello." }, POPUP_SENDER),
   );
-  assert.deepEqual(result, CHECKED);
+  assert.deepEqual(missing, { ok: false, error: "site-disabled", matches: [] });
+
+  const { result: valid } = await withSidecar(() =>
+    messageHandler(
+      { type: "lexicon:check-text", tabId: 7, frameId: 0, text: "Hello." },
+      POPUP_SENDER,
+    ),
+  );
+  assert.deepEqual(valid, CHECKED);
 });
 
 test("open-ai-settings rejects untrusted senders and extension pages in tabs", async () => {
@@ -2145,5 +2173,462 @@ test("open-ai-settings maps daemon availability and error statuses", async () =>
     );
   } finally {
     globalThis.fetch = previousFetch;
+  }
+});
+
+test("storage read errors fail closed on reads and never overwrite settings on writes", async () => {
+  const previousGet = globalThis.browser.storage.local.get;
+  const previousSet = globalThis.browser.storage.local.set;
+  const previousFetch = globalThis.fetch;
+  let setCalls = 0;
+  let fetchCalls = 0;
+  globalThis.browser.storage.local.get = async () => {
+    throw new Error("storage unavailable");
+  };
+  globalThis.browser.storage.local.set = async () => {
+    setCalls += 1;
+  };
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    throw new Error("must not call backend");
+  };
+  try {
+    const readRes = await messageHandler(
+      { type: "lexicon:get-settings", site: "example.test" },
+      POPUP_SENDER,
+    );
+    assert.equal(readRes.paused, true);
+    assert.equal(readRes.siteDisabled, true);
+
+    const checkRes = await messageHandler(
+      { type: "lexicon:check-text", text: "Hello world." },
+      frameSender(201, 0, "https://example.test/"),
+    );
+    assert.equal(checkRes.ok, false);
+    assert.equal(checkRes.error, "site-disabled");
+
+    const trRes = await messageHandler(
+      { type: "lexicon:transform-text", tool: "Professional", text: "Hello." },
+      frameSender(201, 0, "https://example.test/"),
+    );
+    assert.equal(trRes.ok, false);
+    assert.equal(trRes.error, "site-disabled");
+
+    const deepRes = await messageHandler(
+      { type: "lexicon:deep-proofread", text: "Hello." },
+      frameSender(201, 0, "https://example.test/"),
+    );
+    assert.equal(deepRes.ok, false);
+    assert.equal(deepRes.error, "site-disabled");
+
+    const cmdRes = await withTab(
+      { id: 201, url: "https://example.test/" },
+      () => ({ ok: true }),
+      () =>
+        messageHandler(
+          {
+            type: "lexicon:content-command",
+            tabId: 201,
+            frameId: 0,
+            message: { type: "lexicon:get-text" },
+          },
+          POPUP_SENDER,
+        ),
+    );
+    assert.equal(cmdRes.ok, false);
+
+    assert.equal(
+      (await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER)).ok,
+      false,
+    );
+    assert.equal(
+      (await messageHandler({ type: "lexicon:set-site-disabled", site: "example.test", disabled: true }, POPUP_SENDER)).ok,
+      false,
+    );
+    assert.equal(
+      (await messageHandler({ type: "lexicon:add-to-dictionary", word: "Safe" }, POPUP_SENDER)).ok,
+      false,
+    );
+    assert.equal(setCalls, 0);
+    assert.equal(fetchCalls, 0);
+  } finally {
+    globalThis.browser.storage.local.get = previousGet;
+    globalThis.browser.storage.local.set = previousSet;
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("popup check-text and transform-text resolve site from tabId and frameId", async () => {
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(301, 0, "https://blocked.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(301, 2, "https://allowed.test/"),
+  );
+  const { result: blockedCheck, requests: blockedReqs } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, disabledSites: ["blocked.test"] };
+    return withTab(
+      { id: 301, url: "https://blocked.test/" },
+      () => ({ ok: true }),
+      () =>
+        messageHandler(
+          {
+            type: "lexicon:check-text",
+            tabId: 301,
+            frameId: 0,
+            site: "allowed.test",
+            text: "Hello.",
+          },
+          POPUP_SENDER,
+        ),
+    );
+  });
+  assert.deepEqual(blockedCheck, { ok: false, error: "site-disabled", matches: [] });
+  assert.deepEqual(blockedReqs, []);
+
+  const { result: allowedCheck, requests: allowedReqs } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, disabledSites: ["blocked.test"] };
+    return withTab(
+      { id: 301, url: "https://blocked.test/" },
+      () => ({ ok: true }),
+      () =>
+        messageHandler(
+          {
+            type: "lexicon:check-text",
+            tabId: 301,
+            frameId: 2,
+            text: "Hello.",
+          },
+          POPUP_SENDER,
+        ),
+    );
+  });
+  assert.equal(allowedCheck.ok, true);
+  assert.ok(allowedReqs.some((r) => r.path === "/grammar/check"));
+
+  const { result: blockedTransform, requests: blockedTrReqs } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, disabledSites: ["blocked.test"] };
+    return withTab(
+      { id: 301, url: "https://blocked.test/" },
+      () => ({ ok: true }),
+      () =>
+        messageHandler(
+          {
+            type: "lexicon:transform-text",
+            tabId: 301,
+            frameId: 0,
+            site: "allowed.test",
+            tool: "Professional",
+            text: "Hello.",
+          },
+          POPUP_SENDER,
+        ),
+    );
+  });
+  assert.deepEqual(blockedTransform, { ok: false, error: "site-disabled" });
+  assert.deepEqual(blockedTrReqs, []);
+
+  const { result: missingTabCheck } = await withSidecar(() =>
+    messageHandler(
+      { type: "lexicon:check-text", text: "Hello." },
+      POPUP_SENDER,
+    ),
+  );
+  assert.deepEqual(missingTabCheck, { ok: false, error: "site-disabled", matches: [] });
+
+  const { result: blockedCmd } = await withSidecar(() => {
+    storedSettings = { ...storedSettings, disabledSites: ["blocked.test"] };
+    return withTab(
+      { id: 301, url: "https://blocked.test/" },
+      () => ({ ok: true, fields: [{ id: "f1" }] }),
+      () =>
+        messageHandler(
+          {
+            type: "lexicon:content-command",
+            tabId: 301,
+            message: { type: "lexicon:list-fields" },
+          },
+          POPUP_SENDER,
+        ),
+    );
+  });
+  assert.equal(blockedCmd.ok, true);
+  assert.equal(blockedCmd.frameId, 2);
+  assert.ok(sentMessages.every(({ options }) => options.frameId !== 0));
+});
+
+test("popup get-settings resolves recorded top-frame site from tabId when site is empty", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(401, 0, "https://recorded.test/page"),
+  );
+  const res = await withTab(
+    { id: 401, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 401 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(res.site, "recorded.test");
+  assert.equal(res.siteDisabled, false);
+
+  const unknown = await withTab(
+    { id: 402, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 402 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(unknown.site, "");
+  assert.equal(unknown.siteDisabled, true);
+
+  const tabSender = {
+    id: "test-extension",
+    tab: { id: 9, url: POPUP_URL },
+    frameId: 0,
+    url: POPUP_URL,
+  };
+  const fromTabExtensionPage = await withTab(
+    { id: 401, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 401 },
+        tabSender,
+      ),
+  );
+  assert.equal(fromTabExtensionPage.site, "");
+  assert.equal(fromTabExtensionPage.siteDisabled, true);
+});
+
+test("siteForFrame ignores stale recorded site on non-http tab URLs", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(403, 0, "https://enabled.test/page"),
+  );
+  const res = await withTab(
+    { id: 403, url: "chrome://extensions/" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 403 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(res.site, "");
+  assert.equal(res.siteDisabled, true);
+
+  const cmd = await withTab(
+    { id: 403, url: "chrome://extensions/" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        {
+          type: "lexicon:content-command",
+          tabId: 403,
+          frameId: 0,
+          message: { type: "lexicon:get-text" },
+        },
+        POPUP_SENDER,
+      ),
+  );
+  assert.deepEqual(cmd, { ok: false, error: "site-disabled" });
+});
+
+test("tabs.onUpdated clears recorded frame sites on loading and cross-site url changes but preserves same-site updates", async () => {
+  assert.equal(typeof tabUpdatedHandler, "function");
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+
+  // Record top frame on https://spa.test/a and verify lookup succeeds when tab.url is absent.
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(404, 0, "https://spa.test/a"),
+  );
+  const sameSiteBefore = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 404 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(sameSiteBefore.site, "spa.test");
+  assert.equal(sameSiteBefore.siteDisabled, false);
+
+  // Same-origin SPA navigation preserves the recorded site.
+  tabUpdatedHandler(404, { url: "https://spa.test/b" });
+  const sameSiteAfter = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 404 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(sameSiteAfter.site, "spa.test");
+  assert.equal(sameSiteAfter.siteDisabled, false);
+
+  // Cross-site url change clears the recorded site.
+  tabUpdatedHandler(404, { url: "https://other.test/" });
+  const afterCrossSite = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 404 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(afterCrossSite.site, "");
+  assert.equal(afterCrossSite.siteDisabled, true);
+
+  // Re-record and verify non-http url change clears too.
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(404, 0, "https://spa.test/c"),
+  );
+  tabUpdatedHandler(404, { url: "chrome://extensions/" });
+  const afterChromeUrl = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 404 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(afterChromeUrl.site, "");
+  assert.equal(afterChromeUrl.siteDisabled, true);
+
+  // Re-record (plus active field in subframe) and verify status: "loading" without url clears both.
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(404, 0, "https://spa.test/d"),
+  );
+  await messageHandler(
+    { type: "lexicon:active-field" },
+    frameSender(404, 2, "https://embed.test/"),
+  );
+  tabUpdatedHandler(404, { status: "loading" });
+  const afterLoading = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        { type: "lexicon:get-settings", site: "", tabId: 404 },
+        POPUP_SENDER,
+      ),
+  );
+  assert.equal(afterLoading.site, "");
+  assert.equal(afterLoading.siteDisabled, true);
+
+  const staleActive = await withTab(
+    { id: 404, url: "" },
+    () => ({ ok: true }),
+    () =>
+      messageHandler(
+        {
+          type: "lexicon:content-command",
+          tabId: 404,
+          message: { type: "lexicon:get-text" },
+        },
+        POPUP_SENDER,
+      ),
+  );
+  assert.deepEqual(staleActive, { ok: false, error: "site-disabled" });
+});
+
+test("saveSettings omits siteDisabled for unknown tab site after SW restart and looks up tabId", async () => {
+  const previousQuery = globalThis.browser.tabs.query;
+  const previousGet = globalThis.browser.tabs.get;
+  sentMessages.length = 0;
+  storedSettings = { ...guardSettings(), disabledSites: ["disabled.test"] };
+  // Simulate SW restart: no frameSitesByTab entries, tabs.query returns tab without url.
+  globalThis.browser.tabs.query = async () => [{ id: 501 }];
+  globalThis.browser.tabs.get = async (id) => ({
+    id,
+    url: id === 502 ? "https://allowed.test/page" : "",
+  });
+  try {
+    await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER);
+    const firstBroadcast501 = sentMessages.find(
+      ({ tabId, message }) => tabId === 501 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(firstBroadcast501);
+    assert.equal("siteDisabled" in firstBroadcast501.message.settings, false);
+
+    // Repeat after the first sendToFrame seeds frame 0 with undefined.
+    sentMessages.length = 0;
+    await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER);
+    const secondBroadcast501 = sentMessages.find(
+      ({ tabId, message }) => tabId === 501 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(secondBroadcast501);
+    assert.equal("siteDisabled" in secondBroadcast501.message.settings, false);
+
+    sentMessages.length = 0;
+    await messageHandler(
+      { type: "lexicon:set-paused", paused: false, tabId: 502 },
+      POPUP_SENDER,
+    );
+    const broadcast502 = sentMessages.find(
+      ({ tabId, message }) => tabId === 502 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(broadcast502);
+    assert.equal(broadcast502.message.settings.siteDisabled, false);
+  } finally {
+    globalThis.browser.tabs.query = previousQuery;
+    globalThis.browser.tabs.get = previousGet;
+  }
+});
+
+test("opaque-origin subframe fails closed instead of inheriting topSite", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(601, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(601, 3, "about:srcdoc", "null"),
+  );
+  const { result: opaqueCheck, requests: opaqueReqs } = await withSidecar(() =>
+    messageHandler(
+      { type: "lexicon:check-text", text: "Hello." },
+      frameSender(601, 3, "about:srcdoc", "null"),
+    ),
+  );
+  assert.deepEqual(opaqueCheck, { ok: false, error: "site-disabled", matches: [] });
+  assert.deepEqual(opaqueReqs, []);
+
+  assert.deepEqual(
+    await broadcastDisabledSite({ id: 601, url: "https://top.test/" }, "other.test"),
+    {
+      0: false,
+      3: true,
+    },
+  );
+});
+
+test("sync-dictionary returns settings-unavailable when storage read fails", async () => {
+  const previousGet = globalThis.browser.storage.local.get;
+  globalThis.browser.storage.local.get = async () => {
+    throw new Error("storage unavailable");
+  };
+  try {
+    const res = await messageHandler({ type: "lexicon:sync-dictionary" }, POPUP_SENDER);
+    assert.deepEqual(res, { ok: false, error: "settings-unavailable" });
+  } finally {
+    globalThis.browser.storage.local.get = previousGet;
   }
 });

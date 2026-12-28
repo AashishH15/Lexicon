@@ -2,24 +2,21 @@
 
 import {
   discoverBackend,
-  checkGrammar,
-  transformText,
   PAIRED_TOKEN_STORAGE_KEY,
 } from "./api.js";
 import {
   EXPRESS_TOOL,
-  getExpressPrompt,
-  getTransformOptions,
-  getTransformPrompt,
   TRANSFORM_TOOLS,
 } from "./prompts.js";
 import {
   EXPRESS_MAX_CHARS,
   EXPRESS_TONES,
-  parseExpressJson,
 } from "./expressParser.js";
 import { createBackendStatus } from "./backendStatus.js";
 import { normalizeSite } from "./settings.js";
+
+// Keep equal to MAX_TEXT_CHARS in background.js and content.js.
+const MAX_TEXT_CHARS = 50_000;
 
 const statusEl = document.getElementById("status");
 const engineEl = document.getElementById("engine");
@@ -95,6 +92,7 @@ let pairingStatusLoaded = !isFirefoxExtension;
 let aiSetupBusy = false;
 let operationStatus = null;
 let aiStatusSettled = false;
+let fieldRetryTimer = null;
 let settings = {
   paused: false,
   deepAutoRun: false,
@@ -129,7 +127,7 @@ function isPairingRequired() {
 
 function refreshActions() {
   const connected = monitor.state === "connected" && !isPairingRequired();
-  const ready = fieldReady && fieldText.trim().length > 0;
+  const ready = settingsLoaded && fieldReady && fieldText.trim().length > 0;
   proofreadBtn.disabled =
     !connected || !ready || settings.paused || settings.siteDisabled;
   rewriteBtn.disabled =
@@ -258,11 +256,13 @@ function clearFieldTarget(message) {
 }
 
 async function selectField(fieldId) {
-  if (!fieldId || settings.siteDisabled) {
+  if (!settingsLoaded || !fieldId || settings.siteDisabled) {
     clearFieldTarget(
-      settings.siteDisabled
-        ? "Lexicon is disabled on this site."
-        : "Choose a visible text field above to use Tone.",
+      !settingsLoaded
+        ? "Loading Lexicon settings…"
+        : settings.siteDisabled
+          ? "Lexicon is disabled on this site."
+          : "Choose a visible text field above to use Tone.",
     );
     return false;
   }
@@ -275,12 +275,23 @@ async function selectField(fieldId) {
       clearFieldTarget(
         response?.error === "site-disabled"
           ? "Lexicon is disabled on this site."
-          : "Choose a visible text field above to use Tone.",
+          : response?.error === "text-too-long"
+            ? "This field is too long to check (over 50,000 characters)."
+            : response?.error === "settings-not-ready"
+              ? "Loading Lexicon settings…"
+              : "Choose a visible text field above to use Tone.",
+      );
+      return false;
+    }
+    const text = String(response.text || "");
+    if (text.length > MAX_TEXT_CHARS) {
+      clearFieldTarget(
+        "This field is too long to check (over 50,000 characters).",
       );
       return false;
     }
     selectedFieldId = response.fieldId || fieldId;
-    fieldText = String(response.text || "");
+    fieldText = text;
     selection =
       response.selection &&
       Number.isInteger(response.selection.start) &&
@@ -405,8 +416,8 @@ function renderSettings() {
   disableSiteEl.checked = Boolean(settings.siteDisabled);
   disableSiteEl.disabled = !controlsReady || !currentSite;
   siteNameEl.textContent = currentSite || "this site";
-  rewriteToolEl.disabled = Boolean(settings.siteDisabled);
-  fieldSelectEl.disabled = Boolean(settings.siteDisabled);
+  rewriteToolEl.disabled = !controlsReady || Boolean(settings.siteDisabled);
+  fieldSelectEl.disabled = !controlsReady || Boolean(settings.siteDisabled);
   const showAiSetupNotice =
     monitorState === "connected" &&
     !isPairingRequired() &&
@@ -647,8 +658,12 @@ async function loadSettings() {
     const response = await browser.runtime.sendMessage({
       type: "lexicon:get-settings",
       site: currentSite,
+      tabId: currentTabId,
     });
     if (response?.ok === false) throw new Error(response.error);
+    if (!currentSite && response?.site) {
+      currentSite = normalizeSite(response.site);
+    }
     settings = {
       ...settings,
       ...response,
@@ -660,10 +675,11 @@ async function loadSettings() {
     };
   } catch {
     settings = {
-      paused: false,
+      paused: true,
       deepAutoRun: false,
-      siteDisabled: false,
+      siteDisabled: true,
       aiConfigured: null,
+      expressGate: null,
       engine: "",
       proofreadLanguage: "",
       userDictionary: [],
@@ -819,32 +835,52 @@ async function sendToContent(msg, frameId = null) {
   return browser.runtime.sendMessage(request);
 }
 
-async function refreshField() {
+async function refreshField(retryCount = 0) {
+  if (fieldRetryTimer) {
+    clearTimeout(fieldRetryTimer);
+    fieldRetryTimer = null;
+  }
   const previousFieldId = selectedFieldId;
   fieldReady = false;
   fieldText = "";
   selectedText = "";
   selection = null;
   inputEl.value = "";
+  if (!settingsLoaded) {
+    setFieldOptions([]);
+    clearFieldTarget("Loading Lexicon settings…");
+    return;
+  }
   if (settings.siteDisabled) {
     setFieldOptions([]);
     clearFieldTarget("Lexicon is disabled on this site.");
     return;
   }
-  fieldSelectEl.disabled = false;
+  fieldSelectEl.disabled = true;
   inputEl.placeholder = "Choose a visible text field above to use Tone.";
   try {
     const response = await sendToContent({ type: "lexicon:list-fields" });
     if (!response?.ok) {
+      if (response?.error === "settings-not-ready" && retryCount < 10) {
+        clearFieldTarget("Loading Lexicon settings…");
+        fieldRetryTimer = setTimeout(() => {
+          fieldRetryTimer = null;
+          refreshField(retryCount + 1);
+        }, 200);
+        return;
+      }
       setFieldOptions([]);
       clearFieldTarget(
         response?.error === "site-disabled"
           ? "Lexicon is disabled on this site."
-          : "Lexicon can't find a text field on this page.",
+          : response?.error === "settings-not-ready"
+            ? "Loading Lexicon settings…"
+            : "Lexicon can't find a text field on this page.",
       );
       return;
     }
     const fields = Array.isArray(response.fields) ? response.fields : [];
+    fieldSelectEl.disabled = false;
     selectedFrameId = Number.isInteger(response.frameId)
       ? response.frameId
       : null;
@@ -1033,6 +1069,9 @@ function showError(error) {
   } else if (message === "site-disabled") {
     setOperationStatus("disabled");
     showEmpty("Lexicon is disabled on this site.");
+  } else if (message === "text-too-long") {
+    setOperationStatus("error");
+    showEmpty("This field is too long to check (over 50,000 characters).");
   } else {
     setOperationStatus("error");
     showEmpty(`Something went wrong: ${message}`);
@@ -1043,18 +1082,39 @@ async function onProofread() {
   const text = fieldText.trim();
   const targetFieldId = selectedFieldId;
   const targetFrameId = selectedFrameId;
-  if (!text || !targetFieldId || settings.paused || settings.siteDisabled) {
+  if (
+    !settingsLoaded ||
+    currentTabId === null ||
+    !text ||
+    !targetFieldId ||
+    settings.paused ||
+    settings.siteDisabled
+  ) {
+    return;
+  }
+  if (text.length > MAX_TEXT_CHARS) {
+    clearResults();
+    showError("text-too-long");
     return;
   }
   setActionsEnabled(false);
   setOperationStatus("checking", { message: "I’m checking…" });
   clearResults();
   try {
-    const matches = await checkGrammar(
+    const checkResponse = await browser.runtime.sendMessage({
+      type: "lexicon:check-text",
+      tabId: currentTabId,
+      frameId: targetFrameId,
       text,
-      settings.proofreadLanguage || "en-US",
-      settings.userDictionary || [],
-    );
+      language: settings.proofreadLanguage || undefined,
+    });
+    if (!checkResponse?.ok) {
+      showError(checkResponse?.error || "check_failed");
+      return;
+    }
+    const matches = Array.isArray(checkResponse.matches)
+      ? checkResponse.matches
+      : [];
     const response = await sendToContent({
       type: "lexicon:highlight",
       matches,
@@ -1088,7 +1148,14 @@ async function onRewrite() {
   const transformTextValue = (selectedText || fieldText).trim();
   const targetFieldId = selectedFieldId;
   const targetFrameId = selectedFrameId;
-  if (!text || !transformTextValue || !targetFieldId || settings.siteDisabled) {
+  if (
+    !settingsLoaded ||
+    currentTabId === null ||
+    !text ||
+    !transformTextValue ||
+    !targetFieldId ||
+    settings.siteDisabled
+  ) {
     return;
   }
   if (rewriteToolEl.value === EXPRESS_TOOL) {
@@ -1101,6 +1168,11 @@ async function onRewrite() {
     );
     return;
   }
+  if (transformTextValue.length > MAX_TEXT_CHARS) {
+    clearResults();
+    showEmpty("Please select a shorter passage.");
+    return;
+  }
   setActionsEnabled(false);
   setOperationStatus("checking", {
     message: "I’m working on your selection…",
@@ -1109,13 +1181,19 @@ async function onRewrite() {
   clearResults();
   try {
     const tool = rewriteToolEl.value;
-    const rewritten = await transformText(
-      getTransformPrompt(tool),
-      transformTextValue,
-      getTransformOptions(tool),
-    );
+    const response = await browser.runtime.sendMessage({
+      type: "lexicon:transform-text",
+      tabId: currentTabId,
+      frameId: targetFrameId,
+      tool,
+      text: transformTextValue,
+    });
+    if (!response?.ok) {
+      showError(response?.error || "transform_failed");
+      return;
+    }
     showRewrite(
-      rewritten,
+      response.text,
       targetFieldId,
       targetFrameId,
       fieldText,
@@ -1137,6 +1215,9 @@ async function onExpress(
   sourceText,
   selectedRange,
 ) {
+  if (!settingsLoaded || currentTabId === null || settings.siteDisabled) {
+    return;
+  }
   // Mirror the desktop entry order. Gate the tier first, then the length.
   // Neither gate sends a model request.
   if (settings.expressGate !== "run") {
@@ -1160,12 +1241,28 @@ async function onExpress(
   });
   clearResults();
   try {
-    const raw = await transformText(
-      getExpressPrompt(),
-      transformTextValue,
-    );
+    const response = await browser.runtime.sendMessage({
+      type: "lexicon:transform-text",
+      tabId: currentTabId,
+      frameId: targetFrameId,
+      tool: EXPRESS_TOOL,
+      text: transformTextValue,
+    });
+    if (!response?.ok) {
+      showError(response?.error || "transform_failed");
+      return;
+    }
     showExpressTones(
-      parseExpressJson(raw),
+      {
+        detectedLanguage:
+          typeof response.detectedLanguage === "string"
+            ? response.detectedLanguage
+            : "",
+        tones:
+          response.tones && typeof response.tones === "object"
+            ? response.tones
+            : {},
+      },
       targetFieldId,
       targetFrameId,
       sourceText,

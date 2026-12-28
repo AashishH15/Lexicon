@@ -1396,4 +1396,275 @@ test("MutationObserver attaches to nested open shadow roots discovered on load a
   assert.ok(h.observedRoots.some((entry) => entry.target === nestedShadow));
 });
 
+function createControlledContentHarness({
+  hostname = "example.test",
+  tagName = "TEXTAREA",
+  kind = "textarea",
+  value = "Subject errror line",
+  deferSettings = false,
+  rejectSettings = false,
+} = {}) {
+  let messageHandler = null;
+  let resolveSettings = null;
+  let eligible = true;
+  let renderedMatches = null;
+  let renderedOptions = null;
+  const timers = [];
+  const clearedSquiggles = [];
+  const hiddenFields = [];
+  let tooltipHidden = 0;
+  const sentRequests = [];
+  const field = {
+    tagName,
+    isConnected: true,
+    isContentEditable: kind === "contenteditable",
+    value,
+    readOnly: false,
+    disabled: false,
+    listeners: new Map(),
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 100, bottom: 180, left: 50, right: 400, width: 350, height: 80 }),
+    addEventListener(type, handler) {
+      this.listeners.set(type, handler);
+    },
+    removeEventListener(type) {
+      this.listeners.delete(type);
+    },
+  };
+  const sandbox = {
+    document: {
+      documentElement: {},
+      contains: (node) => node === field && field.isConnected,
+      addEventListener() {},
+    },
+    window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    location: { hostname },
+    setTimeout(callback, delay) {
+      if (delay === 0) callback();
+      else timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout() {},
+    browser: {
+      runtime: {
+        sendMessage(message) {
+          sentRequests.push(message);
+          if (message.type === "lexicon:get-settings") {
+            if (rejectSettings) return Promise.reject(new Error("storage failed"));
+            if (deferSettings) {
+              return new Promise((resolve) => {
+                resolveSettings = resolve;
+              });
+            }
+            return { paused: false, disabledSites: [], userDictionary: [] };
+          }
+          if (message.type === "lexicon:check-text") {
+            return { ok: true, matches: [] };
+          }
+          if (message.type === "lexicon:deep-proofread") {
+            return { ok: true, matches: [] };
+          }
+          if (message.type === "lexicon:transform-text") {
+            return { ok: true, text: "Polished" };
+          }
+          return { ok: true };
+        },
+        onMessage: {
+          addListener(handler) {
+            messageHandler = handler;
+          },
+        },
+      },
+    },
+    __lexiconEditable: {
+      MAX_FIELDS: 50,
+      detectEditableFields: () => (eligible && !field.readOnly && !field.disabled ? [field] : []),
+      detectEditableField: () => (eligible && !field.readOnly && !field.disabled ? field : null),
+      isVisible: () => true,
+      isEditableElement: (target) => eligible && !target.readOnly && !target.disabled,
+      isInputSizeEligible: () => true,
+      markPasswordInputs() {},
+      recordPasswordInput() {},
+      extractEditableText: (target) => ({ kind, text: String(target.value), segments: null }),
+      normalizeText: (text) => String(text).replace(/\r\n?/g, "\n"),
+      getSelection: () => null,
+      isNotionEditor: () => false,
+      isYoutubeEditor: () => false,
+      isFrameworkEditor: () => false,
+      replaceEditableRange: (target, _kind, start, end, text) => {
+        target.value = target.value.slice(0, start) + text + target.value.slice(end);
+        return true;
+      },
+      replaceEditableText: (target, _kind, text) => {
+        target.value = text;
+        return true;
+      },
+      editableFromNode: (node) => (node === field && eligible ? field : null),
+    },
+    __lexiconSquiggle: {
+      applyFieldSquiggles() {},
+      clearFieldSquiggles: (target) => clearedSquiggles.push(target),
+      scrollToMatch: () => true,
+    },
+    __lexiconSuggestions: {
+      fieldInViewport: () => true,
+      isSuggestionUiFocus: () => false,
+      showField(_field, matches, opts) {
+        renderedMatches = matches;
+        renderedOptions = opts;
+      },
+      hideField: (target) => hiddenFields.push(target),
+      hideFieldMatchTooltip: () => { tooltipHidden += 1; },
+      showFieldMatchTooltip() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+  return {
+    field,
+    timers,
+    sentRequests,
+    clearedSquiggles,
+    hiddenFields,
+    setEligible(v) { eligible = v; },
+    resolveSettings(settings) { resolveSettings?.(settings); },
+    get messageHandler() { return messageHandler; },
+    get renderedMatches() { return renderedMatches; },
+    get renderedOptions() { return renderedOptions; },
+    get tooltipHidden() { return tooltipHidden; },
+  };
+}
+
+test("field message handlers return settings-not-ready before settings load", async () => {
+  const h = createControlledContentHarness({ deferSettings: true });
+  for (const msg of [
+    { type: "lexicon:list-fields" },
+    { type: "lexicon:select-field", fieldId: "field-1" },
+    { type: "lexicon:get-text" },
+    { type: "lexicon:highlight", matches: [] },
+    { type: "lexicon:replace-text", text: "Updated" },
+    { type: "lexicon:replace-selection", text: "Updated" },
+  ]) {
+    const res = h.messageHandler(msg);
+    assert.equal(res.ok, false, msg.type);
+    assert.equal(res.error, "settings-not-ready", msg.type);
+    assert.equal(res.text, undefined, msg.type);
+  }
+  h.resolveSettings({ paused: false, disabledSites: [], userDictionary: [] });
+  await flushDeep();
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).ok, true);
+});
+
+test("failed settings load disables site access across all field message handlers", async () => {
+  const h = createControlledContentHarness({ rejectSettings: true });
+  await flushDeep();
+  for (const msg of [
+    { type: "lexicon:list-fields" },
+    { type: "lexicon:select-field", fieldId: "field-1" },
+    { type: "lexicon:get-text" },
+    { type: "lexicon:highlight", matches: [] },
+    { type: "lexicon:replace-text", text: "Updated" },
+    { type: "lexicon:replace-selection", text: "Updated" },
+  ]) {
+    const res = h.messageHandler(msg);
+    assert.equal(res.ok, false, msg.type);
+    assert.equal(res.error, "site-disabled", msg.type);
+  }
+});
+
+test("empty hostname fails closed when settings omit siteDisabled", async () => {
+  const h = createControlledContentHarness({ hostname: "" });
+  await flushDeep();
+  const res = h.messageHandler({ type: "lexicon:get-text" });
+  assert.equal(res.ok, false);
+  assert.equal(res.error, "site-disabled");
+});
+
+test("select-field and get-text reject oversized fields without returning text", async () => {
+  const h = createControlledContentHarness({ value: oversizedText() });
+  await flushDeep();
+  const listed = h.messageHandler({ type: "lexicon:list-fields" });
+  const fieldId = listed.fields[0].id;
+  const selected = h.messageHandler({ type: "lexicon:select-field", fieldId });
+  assert.equal(selected.ok, false);
+  assert.equal(selected.error, "text-too-long");
+  assert.equal(selected.text, undefined);
+
+  const fetched = h.messageHandler({ type: "lexicon:get-text", fieldId });
+  assert.equal(fetched.ok, false);
+  assert.equal(fetched.error, "text-too-long");
+  assert.equal(fetched.text, undefined);
+});
+
+for (const [label, tagName, kind] of [
+  ["textarea", "TEXTAREA", "textarea"],
+  ["contenteditable", "DIV", "contenteditable"],
+]) {
+  test(`pre-send and pre-apply rechecks tear down visuals and abort on ineligible ${label}`, async () => {
+    const h = createControlledContentHarness({ tagName, kind, value: "Subject errror line" });
+    await flushDeep();
+    h.messageHandler({
+      type: "lexicon:highlight",
+      matches: [{ offset: 8, length: 6, message: "Typo", replacements: ["error"] }],
+    });
+    const opts = h.renderedOptions;
+    h.sentRequests.length = 0;
+    h.clearedSquiggles.length = 0;
+    h.hiddenFields.length = 0;
+
+    h.setEligible(false);
+    // runFieldCheck via scheduled timer or direct handlers
+    await opts.onDeepProofread();
+    assert.equal(h.sentRequests.some((m) => m.type === "lexicon:deep-proofread"), false);
+    assert.ok(h.clearedSquiggles.includes(h.field));
+    assert.ok(h.hiddenFields.includes(h.field));
+    assert.ok(h.tooltipHidden > 0);
+
+    // Re-register and test transformField + applyTransform + runFieldCheck
+    h.setEligible(true);
+    const h2 = createControlledContentHarness({ tagName, kind, value: "Subject errror line" });
+    await flushDeep();
+    h2.messageHandler({ type: "lexicon:highlight", matches: [] });
+    const opts2 = h2.renderedOptions;
+    h2.sentRequests.length = 0;
+    h2.clearedSquiggles.length = 0;
+    h2.hiddenFields.length = 0;
+    h2.setEligible(false);
+
+    const trRes = await opts2.onTransform("Friendly");
+    assert.equal(trRes.ok, false);
+    assert.equal(h2.sentRequests.some((m) => m.type === "lexicon:transform-text"), false);
+    assert.ok(h2.clearedSquiggles.includes(h2.field));
+    assert.ok(h2.hiddenFields.includes(h2.field));
+
+    const h3 = createControlledContentHarness({ tagName, kind, value: "Subject errror line" });
+    await flushDeep();
+    h3.messageHandler({ type: "lexicon:highlight", matches: [] });
+    const opts3 = h3.renderedOptions;
+    h3.clearedSquiggles.length = 0;
+    h3.hiddenFields.length = 0;
+    h3.setEligible(false);
+
+    const applyRes = opts3.onApplyTransform("Changed text", "Subject errror line", null, null, "Friendly");
+    assert.equal(applyRes.ok, false);
+    assert.equal(h3.field.value, "Subject errror line");
+    assert.ok(h3.clearedSquiggles.includes(h3.field));
+    assert.ok(h3.hiddenFields.includes(h3.field));
+
+    const h4 = createControlledContentHarness({ tagName, kind, value: "Subject errror line" });
+    await flushDeep();
+    assert.equal(h4.timers.length, 1);
+    h4.sentRequests.length = 0;
+    h4.clearedSquiggles.length = 0;
+    h4.hiddenFields.length = 0;
+    h4.setEligible(false);
+    h4.timers.shift()();
+    await flushDeep();
+    assert.equal(h4.sentRequests.some((m) => m.type === "lexicon:check-text"), false);
+    assert.ok(h4.clearedSquiggles.includes(h4.field));
+    assert.ok(h4.hiddenFields.includes(h4.field));
+  });
+}
+
 

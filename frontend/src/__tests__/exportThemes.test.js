@@ -291,6 +291,41 @@ describe("buildExportHtml", () => {
       "backslash before a comment closer",
       "/* \\*/p{background:url(https://evil.example/a)}/* */",
     ],
+    ["backslash-escaped @import", "\\@import \"https://evil.example/a\";"],
+    ["hex-escaped @import", "\\40import url(\"https://evil.example/b\");"],
+    ["escaped url opening paren", "p{background:url\\28https://evil.example/c\\29}"],
+    ["escaped url name and paren", "p{background:\\75rl\\28https://evil.example/d\\29}"],
+    ["escaped image-set paren", "p{background:image-set\\28\"https://evil.example/e\" 1x\\29}"],
+    [
+      "escaped -webkit-image-set paren",
+      "p{background:-webkit-image-set\\28\"https://evil.example/f\" 1x\\29}",
+    ],
+    ["escaped image paren", "p{background:image\\28\"https://evil.example/g\"\\29}"],
+    [
+      "escaped @import with escaped space",
+      "\\40\\20import \"https://evil.example/h\";",
+    ],
+    [
+      "escaped url paren with escaped space",
+      "p{background:url\\20\\28\"https://evil.example/i\"\\29}",
+    ],
+    ["@import with escaped space", "@\\20import \"https://evil.example/j\";"],
+    [
+      "@import with escaped url paren and semicolon",
+      "@import url\\28 a;b\\29;p{color:navy}",
+    ],
+    [
+      "url with escaped quotes wrapping closing paren",
+      "p{background:url\\28 \\22)\\22 https://evil.example/a\\29}",
+    ],
+    [
+      "uppercase and leading-zero hex escapes",
+      "\\000040IMPORT url\\000028https://evil.example/k\\29;",
+    ],
+    [
+      "unclosed escaped url at EOF",
+      "p{background:url\\28https://evil.example/eof",
+    ],
   ])("removes the remote target: %s", async (_name, css) => {
     expect(await exportedCss(css)).not.toContain("evil.example");
     expect(await printedCss(css)).not.toContain("evil.example");
@@ -339,6 +374,10 @@ describe("buildExportHtml", () => {
     ["comment markers in a string", 'p::before{content:"/* keep */"}'],
     ["url and import text in a string", 'p::before{content:"url(x) @import y";color:red}'],
     ["quote and newline escapes", 'p::before{content:"\\22 hi\\27 \\a \\5c "}'],
+    [
+      "unicode bullet inside quoted string",
+      'p::before{content:"\\22 hi\\27 \\a \\5c \\2022 "}',
+    ],
     ["all shipped themes", EXPORT_THEMES.map((theme) => theme.css).join("\n")],
   ])("leaves valid CSS unchanged: %s", async (_name, css) => {
     expect(await exportedCss(css)).toBe(css);

@@ -496,4 +496,222 @@ describe("docxToHtml defensive caps", () => {
     expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
     await expect(docxToHtml(buf)).rejects.toThrow(/uncompressed size limit/i);
   });
+
+  it("rejects deeply nested or oversized non-.xml parts referenced by .rels or [Content_Types].xml", async () => {
+    const depth = MAX_DOCX_XML_DEPTH + 10;
+    const deepDoc = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${"<w:r>".repeat(depth)}<w:t>deep</w:t>${"</w:r>".repeat(depth)}</w:p></w:body></w:document>`;
+
+    // .rels targets word/doc.bin (no .xml extension).
+    const relsZip = new JSZip();
+    relsZip.file("[Content_Types].xml", CONTENT_TYPES);
+    relsZip.folder("_rels").file(
+      ".rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/doc.bin"/>
+</Relationships>`,
+    );
+    relsZip.file("word/doc.bin", deepDoc);
+    await expect(
+      docxToHtml(await relsZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // [Content_Types].xml declares Default extension="dat" as application/xml.
+    const defaultCtZip = new JSZip();
+    defaultCtZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="dat" ContentType="application/xml"/>
+</Types>`,
+    );
+    defaultCtZip.folder("_rels").file(".rels", RELS);
+    defaultCtZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    defaultCtZip.file("word/extra.dat", deepDoc);
+    await expect(
+      docxToHtml(await defaultCtZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // [Content_Types].xml declares Override PartName="/word/custom.payload" as +xml.
+    const overrideZip = new JSZip();
+    overrideZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/custom.payload" ContentType="application/vnd.test+xml"/>
+</Types>`,
+    );
+    overrideZip.folder("_rels").file(".rels", RELS);
+    overrideZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    overrideZip.file("word/custom.payload", "x".repeat(MAX_DOCX_XML_BYTES + 1024));
+    const overrideBuf = await overrideZip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(overrideBuf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    await expect(docxToHtml(overrideBuf)).rejects.toThrow(/XML entry exceeds|size limit/i);
+  });
+
+  it("rejects malformed [Content_Types].xml or .rels entries that produce a DOMParser parsererror", async () => {
+    const badCtZip = new JSZip();
+    badCtZip.file("[Content_Types].xml", "<Types><unclosed></Types>");
+    badCtZip.folder("_rels").file(".rels", RELS);
+    badCtZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    await expect(
+      docxToHtml(await badCtZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/malformed|invalid.*xml|parse/i);
+
+    const badRelsZip = new JSZip();
+    badRelsZip.file("[Content_Types].xml", CONTENT_TYPES);
+    badRelsZip.folder("_rels").file(".rels", "<Relationships><unclosed>");
+    badRelsZip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>',
+    );
+    await expect(
+      docxToHtml(await badRelsZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/malformed|invalid.*xml|parse/i);
+  });
+
+  it("handles traversal and bad percent-escapes in .rels targets while allowing a 22 MB image", async () => {
+    const zip = new JSZip();
+    zip.file("[Content_Types].xml", CONTENT_TYPES);
+    zip.folder("_rels").file(
+      ".rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="../escape.bin"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/customXml" Target="word/%ZZ.bin"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="word/media/large.png"/>
+</Relationships>`,
+    );
+    zip.folder("word").file(
+      "document.xml",
+      '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Safe doc</w:t></w:r></w:p></w:body></w:document>',
+    );
+    zip.file("word/media/large.png", new Uint8Array(22 * 1024 * 1024));
+    const buf = await zip.generateAsync({
+      type: "arraybuffer",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    });
+    expect(buf.byteLength).toBeLessThan(MAX_DOCX_COMPRESSED_BYTES);
+    const { html } = await docxToHtml(buf);
+    expect(html).toContain("Safe doc");
+  });
+
+  it("handles uppercase metadata names, encoded/relative Override and %5c targets, leading-dot Default, whitespace-before-semicolon ContentType, and duplicate [Content_Types].xml", async () => {
+    const depth = MAX_DOCX_XML_DEPTH + 10;
+    const deepDoc = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>${"<w:r>".repeat(depth)}<w:t>deep</w:t>${"</w:r>".repeat(depth)}</w:p></w:body></w:document>`;
+    const okDoc = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>ok</w:t></w:r></w:p></w:body></w:document>';
+
+    // Uppercase [CONTENT_TYPES].XML and Word/_Rels/Document.xml.RELS targeting non-.xml part.
+    const upperZip = new JSZip();
+    upperZip.file("[CONTENT_TYPES].XML", CONTENT_TYPES);
+    upperZip.file("_RELS/.RELS", RELS);
+    upperZip.file("word/document.xml", okDoc);
+    upperZip.file(
+      "Word/_Rels/Document.xml.RELS",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.bin"/>
+</Relationships>`,
+    );
+    upperZip.file("word/comments.bin", deepDoc);
+    await expect(
+      docxToHtml(await upperZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // Percent-encoded and ./../ Override PartName.
+    const overrideNormZip = new JSZip();
+    overrideNormZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/./sub/../my%20part.bin" ContentType="application/xml ; charset=utf-8"/>
+</Types>`,
+    );
+    overrideNormZip.folder("_rels").file(".rels", RELS);
+    overrideNormZip.folder("word").file("document.xml", okDoc);
+    overrideNormZip.file("word/my part.bin", deepDoc);
+    await expect(
+      docxToHtml(await overrideNormZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // %5c backslash in .rels Target.
+    const backslashZip = new JSZip();
+    backslashZip.file("[Content_Types].xml", CONTENT_TYPES);
+    backslashZip.folder("_rels").file(
+      ".rels",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word%5cdoc.bin"/>
+</Relationships>`,
+    );
+    backslashZip.file("word/doc.bin", deepDoc);
+    await expect(
+      docxToHtml(await backslashZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // Leading dot in Default Extension=".dat" and whitespace before semicolon in ContentType.
+    const dotExtZip = new JSZip();
+    dotExtZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension=".dat" ContentType="application/vnd.custom+xml ; charset=utf-8"/>
+</Types>`,
+    );
+    dotExtZip.folder("_rels").file(".rels", RELS);
+    dotExtZip.folder("word").file("document.xml", okDoc);
+    dotExtZip.file("word/extra.dat", deepDoc);
+    await expect(
+      docxToHtml(await dotExtZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth/i);
+
+    // Duplicate case-variant [Content_Types].xml entries must merge or reject.
+    const dupZip = new JSZip();
+    dupZip.file(
+      "[Content_Types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/first.bin" ContentType="application/xml"/>
+</Types>`,
+    );
+    dupZip.file(
+      "[content_types].xml",
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+</Types>`,
+    );
+    dupZip.folder("_rels").file(".rels", RELS);
+    dupZip.folder("word").file("document.xml", okDoc);
+    dupZip.file("word/first.bin", deepDoc);
+    await expect(
+      docxToHtml(await dupZip.generateAsync({ type: "arraybuffer" })),
+    ).rejects.toThrow(/nesting|depth|duplicate/i);
+  });
 });

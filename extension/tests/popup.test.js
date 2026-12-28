@@ -86,3 +86,21 @@ test("popup.js imported modules provide all requested named exports", async () =
   }
 });
 
+test("popup routes proofread and rewrite through background, fails closed, and enforces MAX_TEXT_CHARS", () => {
+  assert.ok(!/\bcheckGrammar\s*\(/.test(source));
+  assert.ok(!/\btransformText\s*\(/.test(source));
+  assert.ok(source.includes('type: "lexicon:check-text"'));
+  assert.ok(source.includes('type: "lexicon:transform-text"'));
+  assert.ok(/const MAX_TEXT_CHARS = 50_000;/.test(source));
+  assert.ok(/if\s*\(\s*!settingsLoaded\s*\)/.test(source));
+  assert.ok(/settings\s*=\s*\{[^}]*paused:\s*true[^}]*siteDisabled:\s*true/s.test(source));
+  assert.ok(source.includes("settings-not-ready"));
+  assert.ok(/retryCount\s*<\s*10/.test(source));
+  assert.ok(/,\s*200\s*\)/.test(source));
+  const refreshBody = source.slice(
+    source.indexOf("async function refreshField"),
+    source.indexOf("function clearResults"),
+  );
+  assert.ok(refreshBody.indexOf("fieldSelectEl.disabled = false") > refreshBody.indexOf("Array.isArray(response.fields)"));
+});
+

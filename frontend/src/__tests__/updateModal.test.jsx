@@ -4,6 +4,11 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import UpdateModal from "../UpdateModal.jsx";
+import { openExternalUrl } from "../api.js";
+
+vi.mock("../api.js", () => ({
+  openExternalUrl: vi.fn(),
+}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,5 +114,40 @@ describe("UpdateModal release notes", () => {
     expect(notesEl.textContent).toContain("mixed case");
     expect(notesEl.textContent).toContain("ftp link");
     expect(window.__updateModalPwned).toBeUndefined();
+  });
+
+  it("prevents default navigation and routes safe links through openExternalUrl", () => {
+    vi.clearAllMocks();
+    const notesEl = renderNotes("See [release notes](https://example.com/notes).");
+    const link = notesEl.querySelector("a");
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    link.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledTimes(1);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/notes");
+
+    vi.clearAllMocks();
+    const auxEvent = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 1,
+    });
+    link.dispatchEvent(auxEvent);
+
+    expect(auxEvent.defaultPrevented).toBe(true);
+    expect(openExternalUrl).toHaveBeenCalledTimes(1);
+    expect(openExternalUrl).toHaveBeenCalledWith("https://example.com/notes");
+
+    vi.clearAllMocks();
+    const rightClickEvent = new MouseEvent("auxclick", {
+      bubbles: true,
+      cancelable: true,
+      button: 2,
+    });
+    link.dispatchEvent(rightClickEvent);
+
+    expect(rightClickEvent.defaultPrevented).toBe(false);
+    expect(openExternalUrl).not.toHaveBeenCalled();
   });
 });

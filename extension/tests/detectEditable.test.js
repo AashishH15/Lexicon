@@ -1130,4 +1130,135 @@ test("heuristic accuracy allows Email subject while rejecting email address, tra
   );
 });
 
+function makeMultiline(tagName, { attrs = {}, labels = [], props = {} } = {}) {
+  const attrMap = new Map(
+    Object.entries(attrs).map(([key, value]) => [key.toLowerCase(), String(value)]),
+  );
+  return {
+    nodeType: 1,
+    tagName,
+    isContentEditable: tagName !== "TEXTAREA",
+    disabled: false,
+    readOnly: false,
+    labels,
+    ownerDocument: fakeDoc,
+    getAttribute(name) {
+      const key = String(name).toLowerCase();
+      return attrMap.has(key) ? attrMap.get(key) : null;
+    },
+    hasAttribute(name) {
+      return attrMap.has(String(name).toLowerCase());
+    },
+    getBoundingClientRect: () => ({ width: 320, height: 120, top: 0, left: 0, right: 320, bottom: 120 }),
+    getClientRects: () => [{ width: 320, height: 120 }],
+    ...props,
+  };
+}
+
+test("isEditableElement excludes aria-disabled, sensitive autocomplete, and secret labels on textarea and contenteditable", () => {
+  const makeCe = (opts = {}) =>
+    makeMultiline("DIV", {
+      ...opts,
+      attrs: { contenteditable: "true", ...(opts.attrs || {}) },
+    });
+  const makeTa = (opts = {}) => makeMultiline("TEXTAREA", opts);
+
+  const secretDoc = {
+    getElementById: (id) =>
+      id === "sec-lbl" ? { textContent: "MFA backup code" } : null,
+  };
+
+  const excluded = [
+    makeTa({ attrs: { "aria-disabled": "true" } }),
+    makeTa({ attrs: { "aria-disabled": "TRUE" } }),
+    makeCe({ attrs: { "aria-disabled": "true" } }),
+    makeTa({ attrs: { autocomplete: "one-time-code" } }),
+    makeTa({ attrs: { autocomplete: "current-password" } }),
+    makeCe({ attrs: { autocomplete: "cc-number" } }),
+    makeTa({ attrs: { name: "api_key" } }),
+    makeTa({ attrs: { id: "privateKey" } }),
+    makeTa({ attrs: { name: "pw" } }),
+    makeCe({ attrs: { name: "pw" } }),
+    makeCe({ attrs: { "aria-label": "Recovery phrase" } }),
+    makeTa({ attrs: { "aria-label": "Bearer token" } }),
+    makeTa({ labels: [{ textContent: "Client secret" }] }),
+    makeCe({
+      attrs: { "aria-labelledby": "sec-lbl" },
+      props: { ownerDocument: secretDoc },
+    }),
+  ];
+  for (const el of excluded) {
+    assert.equal(isEditableElement(el), false, `expected ${el.tagName} to be excluded`);
+  }
+});
+
+test("isEditableElement keeps non-secret multiline fields with email, url, search, endpoint, or username labels", () => {
+  const makeCe = (attrs) =>
+    makeMultiline("DIV", { attrs: { contenteditable: "true", ...attrs } });
+  const makeTa = (attrs) => makeMultiline("TEXTAREA", { attrs });
+
+  const allowed = [
+    makeTa({ "aria-label": "Email body" }),
+    makeCe({ "aria-label": "Email body" }),
+    makeTa({ name: "search_notes" }),
+    makeTa({ placeholder: "Paste URL references" }),
+    makeCe({ "aria-label": "API endpoint description" }),
+    makeTa({ name: "username_bio" }),
+  ];
+  for (const el of allowed) {
+    assert.equal(isEditableElement(el), true, `expected ${el.tagName} to stay editable`);
+  }
+});
+
+test("isEditableElement excludes label[for], wrapping label, lowercase concatenated secret names, and uppercase aria-hidden", () => {
+  const makeCe = (opts = {}) =>
+    makeMultiline("DIV", {
+      ...opts,
+      attrs: { contenteditable: "true", ...(opts.attrs || {}) },
+    });
+  const makeTa = (opts = {}) => makeMultiline("TEXTAREA", opts);
+
+  const forLabelDoc = {
+    querySelectorAll: (selector) =>
+      selector === "label[for]"
+        ? [
+            {
+              getAttribute: (name) => (name === "for" ? "ssh-box" : null),
+              textContent: "SSH Private Key",
+            },
+          ]
+        : [],
+  };
+  assert.equal(
+    isEditableElement(
+      makeCe({
+        attrs: { id: "ssh-box" },
+        props: { ownerDocument: forLabelDoc },
+      }),
+    ),
+    false,
+  );
+
+  // Wrapping <label> fallback when el.labels is absent.
+  assert.equal(
+    isEditableElement(
+      makeTa({
+        props: {
+          closest: (selector) =>
+            selector === "label" ? { textContent: "Paste client secret" } : null,
+        },
+      }),
+    ),
+    false,
+  );
+
+  for (const name of ["privatekey", "sshkey", "seedphrase", "clientsecret", "secretkey", "accesskey", "recoveryphrase", "backupcode", "authcode", "onetimecode"]) {
+    assert.equal(isEditableElement(makeTa({ attrs: { name } })), false, name);
+    assert.equal(isEditableElement(makeCe({ attrs: { name } })), false, `ce:${name}`);
+  }
+
+  assert.equal(isEditableElement(makeTa({ attrs: { "aria-hidden": "TRUE" } })), false);
+  assert.equal(isEditableElement(makeCe({ attrs: { "aria-hidden": " TRUE " } })), false);
+});
+
 

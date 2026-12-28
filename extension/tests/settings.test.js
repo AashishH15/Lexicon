@@ -91,6 +91,15 @@ test("isSiteDisabled matches the normalized host name", () => {
   assert.equal(isSiteDisabled(settings, "other.example.com"), false);
 });
 
+test("isSiteDisabled treats empty, invalid, and non-http sites as disabled", () => {
+  const settings = normalizeSettings({ disabledSites: [] });
+  assert.equal(isSiteDisabled(settings, ""), true);
+  assert.equal(isSiteDisabled(settings, null), true);
+  assert.equal(isSiteDisabled(settings, undefined), true);
+  assert.equal(isSiteDisabled(settings, "chrome://extensions"), true);
+  assert.equal(isSiteDisabled(settings, "about:blank"), true);
+});
+
 test("normalizeSettings keeps the deep auto-run toggle off by default", () => {
   assert.equal(normalizeSettings({}).deepAutoRun, false);
   assert.equal(normalizeSettings({ deepAutoRun: 1 }).deepAutoRun, true);

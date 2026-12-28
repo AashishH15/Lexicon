@@ -21,8 +21,96 @@ import { sanitizeExportHtml } from "./exportThemes.js";
 export const MAX_MARKDOWN_HTML_CHARS = 5_000_000;
 export const MAX_MARKDOWN_NODES = 50_000;
 export const MAX_MARKDOWN_DEPTH = 64;
+export const MAX_TEXT_IMPORT_BYTES = 10 * 1024 * 1024;
 // Kept in sync with docxImport.js without eagerly bundling mammoth.
 const MAX_DOCX_COMPRESSED_BYTES = 25 * 1024 * 1024;
+
+function validateMarkdownImportDepth(markdown) {
+  const lines = String(markdown ?? "").split(/\r\n?|\n/);
+  let activeFence = null;
+  const listIndents = [];
+
+  for (const rawLine of lines) {
+    const fenceMatch = rawLine.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      const info = fenceMatch[2];
+      if (!activeFence) {
+        // CommonMark 4.5 forbids backticks in the info string of a backtick fence.
+        if (marker[0] !== "`" || !info.includes("`")) {
+          activeFence = { char: marker[0], length: marker.length };
+          continue;
+        }
+      } else if (
+        marker[0] === activeFence.char &&
+        marker.length >= activeFence.length &&
+        /^[ \t]*$/.test(info)
+      ) {
+        activeFence = null;
+        continue;
+      }
+    }
+    if (activeFence) continue;
+
+    let pos = 0;
+    let col = 0;
+    let quoteDepth = 0;
+    let sawListMarker = false;
+    while (pos < rawLine.length) {
+      let wsPos = pos;
+      let wsCol = col;
+      while (wsPos < rawLine.length) {
+        const ch = rawLine[wsPos];
+        if (ch === " ") {
+          wsCol += 1;
+          wsPos += 1;
+        } else if (ch === "\t") {
+          wsCol += 4 - (wsCol % 4);
+          wsPos += 1;
+        } else {
+          break;
+        }
+      }
+      if (rawLine[wsPos] === ">") {
+        quoteDepth += 1;
+        if (quoteDepth + listIndents.length > MAX_MARKDOWN_DEPTH) {
+          throw new Error("This Markdown file is nested too deeply to import.");
+        }
+        pos = wsPos + 1;
+        col = wsCol + 1;
+        continue;
+      }
+      const listMatch = rawLine
+        .slice(wsPos)
+        .match(/^(?:[-+*]|\d{1,9}[.)])(?:[ \t]+|$)/);
+      if (listMatch) {
+        sawListMarker = true;
+        while (listIndents.length > 0 && listIndents[listIndents.length - 1] >= wsCol) {
+          listIndents.pop();
+        }
+        listIndents.push(wsCol);
+        if (quoteDepth + listIndents.length > MAX_MARKDOWN_DEPTH) {
+          throw new Error("This Markdown file is nested too deeply to import.");
+        }
+        const matched = listMatch[0];
+        col = wsCol;
+        for (const ch of matched) {
+          col += ch === "\t" ? 4 - (col % 4) : 1;
+        }
+        pos = wsPos + matched.length;
+        continue;
+      }
+      break;
+    }
+
+    if (!sawListMarker) {
+      const rest = rawLine.slice(pos);
+      if (rest.trim() === "") continue;
+      const leading = rest.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
+      if (leading === 0) listIndents.length = 0;
+    }
+  }
+}
 
 function validateMarkdownRoot(root) {
   const stack = [{ node: root, depth: 0 }];
@@ -197,10 +285,21 @@ export default function ImportExportMenu({
     if (!file || !editor) return;
 
     const lower = file.name.toLowerCase();
-    if (lower.endsWith(".docx") && file.size > MAX_DOCX_COMPRESSED_BYTES) {
+    if (lower.endsWith(".docx")) {
+      if (file.size > MAX_DOCX_COMPRESSED_BYTES) {
+        onRequestConfirm?.({
+          title: "Import Failed",
+          message: `Could not import "${file.name}". This .docx file exceeds the 25 MB import limit.`,
+          confirmLabel: "OK",
+          variant: "danger",
+          onConfirm: null,
+        });
+        return;
+      }
+    } else if (file.size > MAX_TEXT_IMPORT_BYTES) {
       onRequestConfirm?.({
         title: "Import Failed",
-        message: `Could not import "${file.name}". This .docx file exceeds the 25 MB import limit.`,
+        message: `Could not import "${file.name}". This file exceeds the 10 MB import limit.`,
         confirmLabel: "OK",
         variant: "danger",
         onConfirm: null,
@@ -214,7 +313,9 @@ export default function ImportExportMenu({
         if (lower.endsWith(".txt")) {
           html = plainTextToHtml(await file.text());
         } else if (lower.endsWith(".md") || lower.endsWith(".markdown")) {
-          html = marked.parse(await file.text());
+          const markdown = await file.text();
+          validateMarkdownImportDepth(markdown);
+          html = marked.parse(markdown);
         } else if (lower.endsWith(".docx")) {
           const { docxToHtml } = await import("./docxImport.js");
           html = (await docxToHtml(await file.arrayBuffer())).html;

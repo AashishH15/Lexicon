@@ -591,17 +591,32 @@ export async function revokeExtensionPairing() {
   return response.json();
 }
 
+const SAFE_EXTERNAL_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+
+function sanitizeExternalUrl(url) {
+  const raw = String(url ?? "").trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return SAFE_EXTERNAL_URL_PROTOCOLS.has(parsed.protocol) ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 // Open a URL in the default OS browser (Tauri) or a new tab (web fallback).
 export async function openExternalUrl(url) {
+  const safeUrl = sanitizeExternalUrl(url);
+  if (!safeUrl) return;
   if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
     try {
-      await openUrl(url);
+      await openUrl(safeUrl);
       return;
     } catch {
       // plugin-opener not registered in Rust — fall through to web fallback
     }
   }
-  window.open(url, "_blank", "noopener,noreferrer");
+  window.open(safeUrl, "_blank", "noopener,noreferrer");
 }
 
 // Run an AI transform (Rewrite, Tone, Summary, …) via the backend.
