@@ -331,6 +331,10 @@ describe("buildExportHtml", () => {
       'p{background:src("https://evil.example/src-dq.png")}',
     ],
     [
+      "src function without space after colon",
+      'p{background:src("https://evil.example/src-tight.png")}',
+    ],
+    [
       "src function single quotes",
       "p{background:src('https://evil.example/src-sq.png')}",
     ],
@@ -435,9 +439,14 @@ describe("buildExportHtml", () => {
       'p::before{content:"src(\'x\') src\\28 y\\29 ";color:red}',
     ],
     ["custom identifier ending in src", 'p{background:my-src("x")}'],
+    ["underscore identifier ending in src", 'p{background:data_src("x")}'],
     [
       "@font-face src descriptor",
       '@font-face{font-family:Demo;src:url() format("woff2")}',
+    ],
+    [
+      "@font-face src local()",
+      '@font-face{font-family:Demo;src:local("Georgia")}',
     ],
     ["quote and newline escapes", 'p::before{content:"\\22 hi\\27 \\a \\5c "}'],
     [
@@ -533,6 +542,17 @@ describe("buildExportHtml", () => {
     expect(html).not.toContain("srcdoc");
     expect(html).not.toContain("javascript:");
     expect(html).not.toContain("evil.example");
+  });
+
+  it("strips src() and image-set() from inline style attributes", async () => {
+    const html = await buildExportHtml(
+      '<p style="color: src(\'https://evil.example/a\'); border-color: image-set(\'https://evil.example/b\' 1x); font-weight: 700">Safe</p>',
+      ""
+    );
+    expect(html).not.toContain("evil.example");
+    expect(html).not.toContain("src(");
+    expect(html).not.toContain("image-set(");
+    expect(html).toContain("font-weight: 700");
   });
 
   it("drops ambiguous and remote image URLs while keeping local paths", async () => {

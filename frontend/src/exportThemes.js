@@ -801,7 +801,7 @@ const ALLOWED_STYLE_PROPERTIES = new Set([
 ]);
 
 const UNSAFE_STYLE_VALUE_RE =
-  /[<>\\]|url\s*\(|expression\s*\(|@import|javascript:|vbscript:|behavior\s*:|-moz-binding/i;
+  /[<>\\]|url\s*\(|(?:-webkit-)?image(?:-set)?\s*\(|src\s*\(|expression\s*\(|@import|javascript:|vbscript:|behavior\s*:|-moz-binding/i;
 const SAFE_LINK_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
 const SAFE_DATA_IMAGE_RE =
   /^data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,[a-z0-9+/=]+$/i;
