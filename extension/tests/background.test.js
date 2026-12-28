@@ -94,11 +94,11 @@ test("routes field listing to a frame that contains visible fields", async () =>
   assert.ok(messageHandler);
   await messageHandler(
     { type: "lexicon:frame-ready" },
-    { tab: { id: 7 }, frameId: 0 },
+    { tab: { id: 7 }, frameId: 0, url: "https://forms.example.test/" },
   );
   await messageHandler(
     { type: "lexicon:frame-fields", hasFields: true },
-    { tab: { id: 7 }, frameId: 2 },
+    { tab: { id: 7 }, frameId: 2, url: "https://forms.example.test/" },
   );
 
   const response = await messageHandler(
@@ -1463,7 +1463,7 @@ test("settings broadcasts resolve frames that have no host name", async () => {
   assert.deepEqual(await broadcastDisabledSite(tab, "embed.test"), {
     0: false,
     2: true,
-    3: false,
+    3: true,
   });
   assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
     0: true,
@@ -1560,7 +1560,7 @@ test("settings broadcasts disable a frame with no known site and content-command
   assert.equal(cleared.ok, true);
   assert.deepEqual(await broadcastDisabledSite(tab, "top.test"), {
     0: true,
-    4: true,
+    4: undefined,
   });
 });
 
@@ -2546,4 +2546,80 @@ test("tabs.onUpdated clears recorded frame sites on loading and cross-site url c
       ),
   );
   assert.deepEqual(staleActive, { ok: false, error: "site-disabled" });
+});
+
+test("saveSettings omits siteDisabled for unknown tab site after SW restart and looks up tabId", async () => {
+  const previousQuery = globalThis.browser.tabs.query;
+  const previousGet = globalThis.browser.tabs.get;
+  sentMessages.length = 0;
+  storedSettings = { ...guardSettings(), disabledSites: ["disabled.test"] };
+  // Simulate SW restart: no frameSitesByTab entries, tabs.query returns tab without url.
+  globalThis.browser.tabs.query = async () => [{ id: 501 }];
+  globalThis.browser.tabs.get = async (id) => ({
+    id,
+    url: id === 502 ? "https://allowed.test/page" : "",
+  });
+  try {
+    await messageHandler({ type: "lexicon:set-paused", paused: false }, POPUP_SENDER);
+    const broadcast501 = sentMessages.find(
+      ({ tabId, message }) => tabId === 501 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(broadcast501);
+    assert.equal("siteDisabled" in broadcast501.message.settings, false);
+
+    sentMessages.length = 0;
+    await messageHandler(
+      { type: "lexicon:set-paused", paused: false, tabId: 502 },
+      POPUP_SENDER,
+    );
+    const broadcast502 = sentMessages.find(
+      ({ tabId, message }) => tabId === 502 && message.type === "lexicon:settings-changed",
+    );
+    assert.ok(broadcast502);
+    assert.equal(broadcast502.message.settings.siteDisabled, false);
+  } finally {
+    globalThis.browser.tabs.query = previousQuery;
+    globalThis.browser.tabs.get = previousGet;
+  }
+});
+
+test("opaque-origin subframe fails closed instead of inheriting topSite", async () => {
+  storedSettings = { ...guardSettings(), disabledSites: [] };
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(601, 0, "https://top.test/"),
+  );
+  await messageHandler(
+    { type: "lexicon:frame-ready" },
+    frameSender(601, 3, "about:srcdoc", "null"),
+  );
+  const { result: opaqueCheck, requests: opaqueReqs } = await withSidecar(() =>
+    messageHandler(
+      { type: "lexicon:check-text", text: "Hello." },
+      frameSender(601, 3, "about:srcdoc", "null"),
+    ),
+  );
+  assert.deepEqual(opaqueCheck, { ok: false, error: "site-disabled", matches: [] });
+  assert.deepEqual(opaqueReqs, []);
+
+  assert.deepEqual(
+    await broadcastDisabledSite({ id: 601, url: "https://top.test/" }, "other.test"),
+    {
+      0: false,
+      3: true,
+    },
+  );
+});
+
+test("sync-dictionary returns settings-unavailable when storage read fails", async () => {
+  const previousGet = globalThis.browser.storage.local.get;
+  globalThis.browser.storage.local.get = async () => {
+    throw new Error("storage unavailable");
+  };
+  try {
+    const res = await messageHandler({ type: "lexicon:sync-dictionary" }, POPUP_SENDER);
+    assert.deepEqual(res, { ok: false, error: "settings-unavailable" });
+  } finally {
+    globalThis.browser.storage.local.get = previousGet;
+  }
 });

@@ -856,17 +856,17 @@ async function refreshField(retryCount = 0) {
     clearFieldTarget("Lexicon is disabled on this site.");
     return;
   }
-  fieldSelectEl.disabled = false;
+  fieldSelectEl.disabled = true;
   inputEl.placeholder = "Choose a visible text field above to use Tone.";
   try {
     const response = await sendToContent({ type: "lexicon:list-fields" });
     if (!response?.ok) {
-      if (response?.error === "settings-not-ready" && retryCount < 3) {
+      if (response?.error === "settings-not-ready" && retryCount < 10) {
         clearFieldTarget("Loading Lexicon settings…");
         fieldRetryTimer = setTimeout(() => {
           fieldRetryTimer = null;
           refreshField(retryCount + 1);
-        }, 150);
+        }, 200);
         return;
       }
       setFieldOptions([]);
@@ -880,6 +880,7 @@ async function refreshField(retryCount = 0) {
       return;
     }
     const fields = Array.isArray(response.fields) ? response.fields : [];
+    fieldSelectEl.disabled = false;
     selectedFrameId = Number.isInteger(response.frameId)
       ? response.frameId
       : null;

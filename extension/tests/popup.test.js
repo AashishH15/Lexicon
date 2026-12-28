@@ -95,5 +95,12 @@ test("popup routes proofread and rewrite through background, fails closed, and e
   assert.ok(/if\s*\(\s*!settingsLoaded\s*\)/.test(source));
   assert.ok(/settings\s*=\s*\{[^}]*paused:\s*true[^}]*siteDisabled:\s*true/s.test(source));
   assert.ok(source.includes("settings-not-ready"));
+  assert.ok(/retryCount\s*<\s*10/.test(source));
+  assert.ok(/,\s*200\s*\)/.test(source));
+  const refreshBody = source.slice(
+    source.indexOf("async function refreshField"),
+    source.indexOf("function clearResults"),
+  );
+  assert.ok(refreshBody.indexOf("fieldSelectEl.disabled = false") > refreshBody.indexOf("Array.isArray(response.fields)"));
 });
 

@@ -57,7 +57,7 @@
   // Excludes generic words (email, username, url, search, query, endpoint) so
   // multiline prose fields stay editable while secret-entry fields stay blocked.
   const MULTILINE_SECRET_RE =
-    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|bankaccount|swift\s*code|sort\s*code|card\s+number|cardnumber|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|api\s*key|access\s+key|secret\s+key|private\s+key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s+key|client\s+secret|seed\s+phrase|recovery\s+phrase|mnemonic|bearer|jwt|token|secret|auth\s+code|verification\s+code|verify\s+code|recovery\s+code|backup\s+code|security\s+code|one\s+time\s+code|captcha|recaptcha|hcaptcha|turnstile)\b/;
+    /\b(?:password|passwd|pwd|passcode|passphrase|otp|totp|mfa|2fa|two\s+factor|pin(?:\s+code)?|cvv2?|cvc|csc|ssn|social\s+security|tax\s+id|ein|iban|routing(?:\s+number)?|account\s+number|acct\s*num(?:ber)?|bank\s+account|bankaccount|swift\s*code|sort\s*code|card\s+number|cardnumber|credit\s+card|creditcard|debit\s+card|debitcard|card\s*holder|cc\s+(?:num|number|exp|csc|cvv|cvc)|ccnum|ccexp|cccvv|cccvc|cccsc|api\s*key|access\s*key|secret\s*key|private\s*key|signing\s+key|encryption\s+key|license\s+key|recovery\s+key|ssh\s*key|client\s*secret|seed\s*phrase|recovery\s*phrase|mnemonic|bearer|jwt|token|secret|auth\s*code|verification\s+code|verify\s+code|recovery\s+code|backup\s*code|security\s+code|one\s*time\s*code|captcha|recaptcha|hcaptcha|turnstile)\b/;
   const BENIGN_EMAIL_PHRASE_RE = /\be\s*mail\s+(?:subject|title|heading)\b/g;
 
   // Remember any input ever observed as type="password" so "show password"
@@ -272,10 +272,53 @@
     return false;
   }
 
+  function findMatchingForLabels(el) {
+    const id = String(
+      el?.getAttribute?.("id") ?? (typeof el?.id === "string" ? el.id : ""),
+    ).trim();
+    if (!id) return [];
+    const doc =
+      el.ownerDocument || (typeof document !== "undefined" ? document : null);
+    const root =
+      (typeof el.getRootNode === "function" ? el.getRootNode() : null) || doc;
+    const matches = [];
+    const seen = new Set();
+    for (const scope of [root, doc]) {
+      if (!scope || typeof scope.querySelectorAll !== "function") continue;
+      let labels;
+      try {
+        labels = scope.querySelectorAll("label[for]");
+      } catch {
+        continue;
+      }
+      for (const label of labels) {
+        if (!label || seen.has(label)) continue;
+        if (String(label.getAttribute?.("for") ?? "").trim() === id) {
+          seen.add(label);
+          matches.push(label);
+        }
+      }
+    }
+    return matches;
+  }
+
   function hasSensitiveLabel(el, pattern = STRICT_SECRET_LABEL_RE) {
+    let foundLabel = false;
     const labels = el.labels;
     if (labels && typeof labels[Symbol.iterator] === "function") {
       for (const label of labels) {
+        foundLabel = true;
+        if (isSensitiveLabelText(label?.textContent || "", pattern)) {
+          return true;
+        }
+      }
+    }
+    if (!foundLabel) {
+      const wrapping = el.closest?.("label");
+      if (wrapping && isSensitiveLabelText(wrapping.textContent || "", pattern)) {
+        return true;
+      }
+      for (const label of findMatchingForLabels(el)) {
         if (isSensitiveLabelText(label?.textContent || "", pattern)) {
           return true;
         }
@@ -456,7 +499,13 @@
   function isEditableElement(el) {
     if (!el || el.nodeType !== 1) return false;
     if (el.tagName === "INPUT") return !isExcludedInput(el);
-    if (el.getAttribute?.("aria-hidden") === "true") return false;
+    if (
+      String(el.getAttribute?.("aria-hidden") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
+      return false;
+    }
     if (el.disabled || el.readOnly) return false;
     if (el.tagName === "TEXTAREA") {
       return !isHelperTextarea(el) && !hasExcludedMultilineAttrs(el);

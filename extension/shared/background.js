@@ -146,21 +146,28 @@ function senderFrameSite(sender) {
 }
 
 function senderSite(sender) {
-  return senderFrameSite(sender) || normalizeSite(sender?.tab?.url);
+  const frameSite = senderFrameSite(sender);
+  if (frameSite) return frameSite;
+  if (Number.isInteger(sender?.frameId) && sender.frameId !== 0) {
+    return "";
+  }
+  return normalizeSite(sender?.tab?.url);
 }
 
-// Returns an empty string when the site of the frame is unknown.
+// Returns null when the site is unknown (no tab URL and no recorded frame entry),
+// or "" when the frame is known to be non-http(s) or opaque-origin.
 function siteForFrame(tab, frameId) {
   const frameSites = frameSitesByTab.get(tab.id);
-  // Only fall back to the recorded top site when tab.url is absent. If
-  // tab.url is a non-http(s) URL (such as chrome://), return empty string.
   const hasTabUrl = typeof tab?.url === "string" && tab.url.trim().length > 0;
+  const hasTopRecord = Boolean(frameSites?.has(0));
   const topSite = hasTabUrl
     ? normalizeSite(tab.url)
-    : frameSites?.get(0) || "";
+    : hasTopRecord
+      ? frameSites.get(0)
+      : null;
   if (frameId === 0) return topSite;
   const site = frameSites?.get(frameId);
-  return site === "" ? topSite : site || "";
+  return site === undefined ? null : site;
 }
 
 const EXTENSION_PAGE_MESSAGES = new Set([
@@ -198,9 +205,12 @@ async function saveSettings(settings, tabId) {
   });
   let tabs = [];
   try {
-    tabs = Number.isInteger(tabId)
-      ? [{ id: tabId }]
-      : await browser.tabs.query({});
+    if (Number.isInteger(tabId)) {
+      const tab = await browser.tabs.get(tabId);
+      tabs = tab ? [tab] : [];
+    } else {
+      tabs = await browser.tabs.query({});
+    }
   } catch {
     tabs = [];
   }
@@ -215,12 +225,17 @@ async function saveSettings(settings, tabId) {
         await Promise.all(
           [...frameIds].map((frameId) => {
             const site = siteForFrame(tab, frameId);
+            // Omit siteDisabled when site is unknown (e.g., after SW restart)
+            // so content scripts keep using their own host name.
             return sendToFrame(tab.id, frameId, {
               type: "lexicon:settings-changed",
-              settings: {
-                ...normalized,
-                siteDisabled: isSiteDisabled(normalized, site),
-              },
+              settings:
+                site === null
+                  ? normalized
+                  : {
+                      ...normalized,
+                      siteDisabled: isSiteDisabled(normalized, site),
+                    },
             });
           }),
         );
@@ -865,11 +880,16 @@ browser.runtime.onMessage.addListener((msg, sender) => {
   }
 
   if (msg?.type === "lexicon:sync-dictionary") {
-    return synchronizeDictionary({ force: true }).then((settings) => ({
-      ok: true,
-      ...settings,
-      userDictionary: settings.userDictionary,
-    }));
+    return synchronizeDictionary({ force: true }).then((settings) => {
+      if (failedSettingsReads.has(settings)) {
+        return { ok: false, error: "settings-unavailable" };
+      }
+      return {
+        ok: true,
+        ...settings,
+        userDictionary: settings.userDictionary,
+      };
+    });
   }
 
   if (msg?.type === "lexicon:get-settings") {

@@ -1210,4 +1210,55 @@ test("isEditableElement keeps non-secret multiline fields with email, url, searc
   }
 });
 
+test("isEditableElement excludes label[for], wrapping label, lowercase concatenated secret names, and uppercase aria-hidden", () => {
+  const makeCe = (opts = {}) =>
+    makeMultiline("DIV", {
+      ...opts,
+      attrs: { contenteditable: "true", ...(opts.attrs || {}) },
+    });
+  const makeTa = (opts = {}) => makeMultiline("TEXTAREA", opts);
+
+  const forLabelDoc = {
+    querySelectorAll: (selector) =>
+      selector === "label[for]"
+        ? [
+            {
+              getAttribute: (name) => (name === "for" ? "ssh-box" : null),
+              textContent: "SSH Private Key",
+            },
+          ]
+        : [],
+  };
+  assert.equal(
+    isEditableElement(
+      makeCe({
+        attrs: { id: "ssh-box" },
+        props: { ownerDocument: forLabelDoc },
+      }),
+    ),
+    false,
+  );
+
+  // Wrapping <label> fallback when el.labels is absent.
+  assert.equal(
+    isEditableElement(
+      makeTa({
+        props: {
+          closest: (selector) =>
+            selector === "label" ? { textContent: "Paste client secret" } : null,
+        },
+      }),
+    ),
+    false,
+  );
+
+  for (const name of ["privatekey", "sshkey", "seedphrase", "clientsecret", "secretkey", "accesskey", "recoveryphrase", "backupcode", "authcode", "onetimecode"]) {
+    assert.equal(isEditableElement(makeTa({ attrs: { name } })), false, name);
+    assert.equal(isEditableElement(makeCe({ attrs: { name } })), false, `ce:${name}`);
+  }
+
+  assert.equal(isEditableElement(makeTa({ attrs: { "aria-hidden": "TRUE" } })), false);
+  assert.equal(isEditableElement(makeCe({ attrs: { "aria-hidden": " TRUE " } })), false);
+});
+
 
