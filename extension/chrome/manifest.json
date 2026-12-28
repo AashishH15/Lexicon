@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lexicon",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Grammar, spelling, Tone, and rewrite suggestions from Lexicon's desktop app (local by default; desktop app required).",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlNT0StjqZ0VjHl2uTfXktN+GkgFhnUW3fitMdxbb3HcBKB/nadI9m3D25CNZcV4ssz/hoCv42HpVtXgjCSRTuGhhFBRuppsqbPZ/eDNQSn/pDZMOu6KheLhWqmHryplb3nV0ldKRg5nMG+TpJlj1o9rd736uqU2+xE7y1+x3VnATyNwI/rxrL4s30jJmuQ6ir7LdS7byhyul2tBNR7e4qqAw3ZrT0P9u4l3BfAuf1jSGayZAH+9MFbbsazcwlw8rCAE7Aa+fh0Itx3b2kUSYV1Y7bxdTCfO6OQG1Nfz0gYOYF1Xx87STJgM0SnWziOhM/Rcj3Ku8iOW06jhtBtDhXQIDAQAB",
   "icons": {
