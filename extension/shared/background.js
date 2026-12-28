@@ -475,7 +475,11 @@ async function sendToActiveFrame(tab, settings, message) {
   if (Number.isInteger(activeFrame)) {
     if (!isSiteDisabled(settings, siteForFrame(tab, activeFrame))) {
       response = await sendToFrame(tabId, activeFrame, message);
-      if (response?.ok === true || response?.error === "site-disabled") {
+      if (
+        response?.ok === true ||
+        response?.error === "site-disabled" ||
+        response?.error === "settings-not-ready"
+      ) {
         return response;
       }
     }
@@ -707,7 +711,12 @@ async function proofreadTab(tabId) {
   for (const frameId of new Set([activeFrameByTab.get(tabId) ?? 0, 0])) {
     if (isSiteDisabled(settings, siteForFrame(tab, frameId))) return;
     response = await sendToFrame(tabId, frameId, { type: "lexicon:get-text" });
-    if (response?.error === "site-disabled") return;
+    if (
+      response?.error === "site-disabled" ||
+      response?.error === "settings-not-ready"
+    ) {
+      return;
+    }
     if (response?.ok) {
       sourceFrameId = frameId;
       break;

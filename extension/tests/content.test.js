@@ -1866,4 +1866,169 @@ test("early settings-changed before loadSettings keeps settings-not-ready and tr
   assert.equal(failing.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
 });
 
+function createLocationContentHarness({
+  href,
+  hostname,
+  getSettings,
+} = {}) {
+  let messageHandler = null;
+  const field = {
+    tagName: "TEXTAREA",
+    isConnected: true,
+    value: "Subject errror line",
+    readOnly: false,
+    disabled: false,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ top: 100, bottom: 180, left: 50, right: 400, width: 350, height: 80 }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const location = {};
+  if (href !== undefined) location.href = href;
+  if (hostname !== undefined) location.hostname = hostname;
+  const sandbox = {
+    URL,
+    document: { documentElement: {}, contains: (n) => n === field, addEventListener() {} },
+    window: { innerWidth: 1000, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    location,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    browser: {
+      runtime: {
+        sendMessage(message) {
+          if (message.type === "lexicon:get-settings") {
+            return getSettings();
+          }
+          return { ok: true };
+        },
+        onMessage: { addListener(handler) { messageHandler = handler; } },
+      },
+    },
+    __lexiconEditable: {
+      MAX_FIELDS: 50,
+      detectEditableFields: () => [field],
+      detectEditableField: () => field,
+      isVisible: () => true,
+      isEditableElement: () => true,
+      extractEditableText: (target) => ({ kind: "textarea", text: target.value, segments: null }),
+      normalizeText: (text) => String(text).replace(/\r\n?/g, "\n"),
+      getSelection: () => null,
+      isNotionEditor: () => false,
+      isYoutubeEditor: () => false,
+      isFrameworkEditor: () => false,
+      editableFromNode: (n) => (n === field ? field : null),
+    },
+    __lexiconSquiggle: {
+      applyFieldSquiggles() {},
+      clearFieldSquiggles() {},
+      scrollToMatch: () => true,
+    },
+    __lexiconSuggestions: {
+      fieldInViewport: () => true,
+      isSuggestionUiFocus: () => false,
+      showField() {},
+      hideField() {},
+      hideFieldMatchTooltip() {},
+      showFieldMatchTooltip() {},
+    },
+  };
+  sandbox.globalThis = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(source, sandbox);
+  return { get messageHandler() { return messageHandler; } };
+}
+
+test("invalid get-settings and settings-changed payloads fail closed on non-empty hostnames", async () => {
+  for (const [label, payload] of [
+    ["undefined", undefined],
+    ["null", null],
+    ["ok:false", { ok: false, error: "storage-error", disabledSites: [] }],
+    ["missing disabledSites", { paused: false }],
+  ]) {
+    const h = createLocationContentHarness({
+      href: "https://bank.example/dashboard",
+      hostname: "bank.example",
+      getSettings: () => payload,
+    });
+    await flushDeep();
+    assert.equal(
+      h.messageHandler({ type: "lexicon:get-text" }).error,
+      "site-disabled",
+      `get-settings ${label}`,
+    );
+  }
+
+  for (const [label, payload] of [
+    ["undefined", undefined],
+    ["null", null],
+    ["ok:false", { ok: false, disabledSites: [] }],
+    ["missing disabledSites", { paused: false, siteDisabled: false }],
+  ]) {
+    const h = createLocationContentHarness({
+      href: "https://bank.example/dashboard",
+      hostname: "bank.example",
+      getSettings: () => ({ paused: false, siteDisabled: false, disabledSites: [] }),
+    });
+    await flushDeep();
+    assert.equal(h.messageHandler({ type: "lexicon:get-text" }).ok, true);
+    h.messageHandler({ type: "lexicon:settings-changed", settings: payload });
+    assert.equal(
+      h.messageHandler({ type: "lexicon:get-text" }).error,
+      "site-disabled",
+      `settings-changed ${label}`,
+    );
+  }
+});
+
+test("non-http(s) location.href fails closed when siteDisabled is omitted", async () => {
+  for (const [href, hostname] of [
+    ["ftp://example.com/file.txt", "example.com"],
+    ["file://localhost/doc.html", "localhost"],
+  ]) {
+    const h = createLocationContentHarness({
+      href,
+      hostname,
+      getSettings: () => ({ paused: false, disabledSites: [] }),
+    });
+    await flushDeep();
+    assert.equal(
+      h.messageHandler({ type: "lexicon:get-text" }).error,
+      "site-disabled",
+      href,
+    );
+  }
+});
+
+test("five or more rapid settings-changed broadcasts during loadSettings fail closed", async () => {
+  const resolvers = [];
+  let calls = 0;
+  const h = createLocationContentHarness({
+    href: "https://bank.example/account",
+    hostname: "bank.example",
+    getSettings: () => {
+      calls += 1;
+      return new Promise((resolve) => resolvers.push(resolve));
+    },
+  });
+
+  const stale = {
+    paused: false,
+    siteDisabled: false,
+    disabledSites: [],
+    userDictionary: [],
+  };
+  for (let i = 0; i < 5; i += 1) {
+    h.messageHandler({
+      type: "lexicon:settings-changed",
+      settings: { paused: false, siteDisabled: true, disabledSites: ["bank.example"] },
+    });
+    assert.equal(h.messageHandler({ type: "lexicon:get-text" }).error, "settings-not-ready");
+    resolvers.shift()(stale);
+    await flushDeep();
+  }
+
+  assert.equal(calls, 5);
+  assert.equal(h.messageHandler({ type: "lexicon:get-text" }).error, "site-disabled");
+});
+
 

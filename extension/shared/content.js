@@ -97,13 +97,37 @@
     }
   }
 
+  const FAIL_CLOSED_SETTINGS = Object.freeze({
+    paused: true,
+    siteDisabled: true,
+    disabledSites: [],
+  });
+
+  function isValidSettingsPayload(payload) {
+    return Boolean(
+      payload &&
+        typeof payload === "object" &&
+        payload.ok !== false &&
+        Array.isArray(payload.disabledSites),
+    );
+  }
+
   function currentSite() {
-    return normalizeSite(location.hostname || "");
+    return normalizeSite(
+      typeof location.href === "string" && location.href
+        ? location.href
+        : location.hostname || "",
+    );
   }
 
   function isSiteDisabledBySettings(nextSettings) {
+    const hasSiteDisabled = typeof nextSettings?.siteDisabled === "boolean";
+    const hasDisabledSites = Array.isArray(nextSettings?.disabledSites);
+    if (!hasSiteDisabled && !hasDisabledSites) {
+      return true;
+    }
     const site = currentSite();
-    const disabledSites = Array.isArray(nextSettings?.disabledSites)
+    const disabledSites = hasDisabledSites
       ? nextSettings.disabledSites.map(normalizeSite).filter(Boolean)
       : [];
     // Background frameSitesByTab can lag behind subframe navigation until the
@@ -112,7 +136,7 @@
     if (site && disabledSites.includes(site)) {
       return true;
     }
-    if (typeof nextSettings?.siteDisabled === "boolean") {
+    if (hasSiteDisabled) {
       return nextSettings.siteDisabled;
     }
     return site ? false : true;
@@ -1657,7 +1681,11 @@
             settingsChangedDuringLoad = true;
             return { ok: true };
           }
-          applySettings(msg.settings || {});
+          if (!isValidSettingsPayload(msg.settings)) {
+            applySettings(FAIL_CLOSED_SETTINGS);
+            return { ok: true };
+          }
+          applySettings(msg.settings);
           return { ok: true };
         }
         case "lexicon:list-fields": {
@@ -1943,16 +1971,20 @@
   async function loadSettings() {
     try {
       let response;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
         settingsChangedDuringLoad = false;
         response = await browser.runtime.sendMessage({
           type: "lexicon:get-settings",
         });
         if (!settingsChangedDuringLoad) break;
       }
-      applySettings(response || {});
+      if (settingsChangedDuringLoad || !isValidSettingsPayload(response)) {
+        applySettings(FAIL_CLOSED_SETTINGS);
+        return;
+      }
+      applySettings(response);
     } catch {
-      applySettings({ paused: true, siteDisabled: true, disabledSites: [] });
+      applySettings(FAIL_CLOSED_SETTINGS);
     }
   }
   sendRuntimeMessage({ type: "lexicon:frame-ready" });
