@@ -119,7 +119,13 @@
 
   function isHelperTextarea(el) {
     if (!el || el.tagName !== "TEXTAREA") return false;
-    if (el.getAttribute?.("aria-hidden") === "true") return true;
+    if (
+      String(el.getAttribute?.("aria-hidden") || "")
+        .trim()
+        .toLowerCase() === "true"
+    ) {
+      return true;
+    }
     if (
       el.hasAttribute?.("data-cangjie-input") ||
       el.hasAttribute?.("data-cangjie-dockey")
@@ -330,16 +336,19 @@
   function findEnclosingForm(el) {
     if (el.form) return el.form;
     const isFormControl = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
-    const formAttr = isFormControl
-      ? String(el.getAttribute?.("form") ?? "").trim()
-      : "";
+    const rawFormAttr = isFormControl ? el.getAttribute?.("form") : null;
+    const formAttr =
+      rawFormAttr !== null && rawFormAttr !== undefined
+        ? String(rawFormAttr)
+        : "";
     if (formAttr) {
       const root =
         typeof el.getRootNode === "function"
           ? el.getRootNode()
           : el.ownerDocument || null;
       if (root && typeof root.getElementById === "function") {
-        return root.getElementById(formAttr) || null;
+        const target = root.getElementById(formAttr);
+        return target && target.tagName === "FORM" ? target : null;
       }
       return null;
     }
@@ -372,10 +381,10 @@
       return false;
     }
     const ceAttr = node.getAttribute?.("contenteditable");
+    if (ceAttr === null || ceAttr === undefined) return false;
+    const value = String(ceAttr).toLowerCase();
     return (
-      ceAttr !== null &&
-      ceAttr !== undefined &&
-      String(ceAttr).toLowerCase() !== "false" &&
+      (value === "" || value === "true" || value === "plaintext-only") &&
       !node.parentElement?.isContentEditable
     );
   }
@@ -467,7 +476,9 @@
           if (visibleCount > 3) return false;
         }
       }
-      const formId = String(form.getAttribute?.("id") ?? "").trim();
+      const rawFormId = form.getAttribute?.("id");
+      const formId =
+        rawFormId !== null && rawFormId !== undefined ? String(rawFormId) : "";
       const formRoot =
         (typeof form.getRootNode === "function" ? form.getRootNode() : null) ||
         form.ownerDocument ||
@@ -480,7 +491,18 @@
           external = [];
         }
         for (const ctrl of external) {
-          if (String(ctrl?.getAttribute?.("form") ?? "").trim() === formId) {
+          if (
+            !ctrl ||
+            (ctrl.tagName !== "INPUT" && ctrl.tagName !== "TEXTAREA")
+          ) {
+            continue;
+          }
+          const rawCtrlForm = ctrl.getAttribute?.("form");
+          if (
+            rawCtrlForm !== null &&
+            rawCtrlForm !== undefined &&
+            String(rawCtrlForm) === formId
+          ) {
             visitControl(ctrl);
             if (visibleCount > 3) return false;
           }
@@ -489,6 +511,26 @@
     }
 
     scanRoot(container);
+    if (!form) {
+      let currentRoot = container;
+      while (!hasPassword && visibleCount <= 3) {
+        const host = currentRoot.host;
+        const nextRoot =
+          host && typeof host.getRootNode === "function"
+            ? host.getRootNode()
+            : null;
+        if (
+          !nextRoot ||
+          !nextRoot.host ||
+          nextRoot === el.ownerDocument ||
+          seenRoots.has(nextRoot)
+        ) {
+          break;
+        }
+        currentRoot = nextRoot;
+        scanRoot(currentRoot);
+      }
+    }
     visitControl(el);
     return hasPassword && visibleCount <= 3;
   }
