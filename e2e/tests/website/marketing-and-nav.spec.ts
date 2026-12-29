@@ -217,5 +217,107 @@ for (const width of [320, 440]) {
         )}`,
       ).toBeLessThanOrEqual(1);
     });
+
+    test("keeps Express in English card height stable across all language and tone states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(() => {
+        const card = document.getElementById("express-demo-card")!;
+        const langBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".express-lang-btn"),
+        );
+        const toneBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".express-tone-btn"),
+        );
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const langBtn of langBtns) {
+          for (const toneBtn of toneBtns) {
+            langBtn.click();
+            toneBtn.click();
+            samples.push({
+              state: `${langBtn.dataset.lang}/${toneBtn.dataset.tone}`,
+              height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+            });
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Express card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
+    });
+
+    test("keeps Appearance Studio card height stable across all typography, paper, and reading states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(() => {
+        const card = document.getElementById("appearance-demo-card")!;
+        const typographyBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="typography"] .appearance-chip',
+          ),
+        );
+        const paperBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="paper"] .appearance-chip',
+          ),
+        );
+        const readingBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="reading"] .appearance-chip',
+          ),
+        );
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const tBtn of typographyBtns) {
+          for (const pBtn of paperBtns) {
+            for (const rBtn of readingBtns) {
+              tBtn.click();
+              pBtn.click();
+              rBtn.click();
+              samples.push({
+                state: `${tBtn.dataset.value}/${pBtn.dataset.value}/${rBtn.dataset.value}`,
+                height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+              });
+            }
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Appearance card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
+    });
   });
 }

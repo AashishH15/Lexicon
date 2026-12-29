@@ -3400,11 +3400,23 @@ section[id] {
   gap: 12px;
 }
 
+#express-demo-card .proofread-live-bar,
+#appearance-demo-card .proofread-live-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .express-pane-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+#express-lang-badge {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .express-source-text {
@@ -3582,6 +3594,11 @@ section[id] {
   .express-source-pane,
   .express-result-pane {
     padding: 18px 18px;
+  }
+  .express-pane-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
   }
   .express-tone-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));

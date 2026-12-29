@@ -939,22 +939,56 @@
       }, 4200);
     }
 
-    // Lock the page to its tallest state (the Mono / Code typography wraps
-    // the widest and renders tallest), so switching presets never resizes
-    // the widget. Measured across every typography stack rather than
-    // hardcoded, so OS font fallbacks can't break the fit. Re-measured on
-    // resize because narrower viewports wrap the text further.
+    // Lock the bar and page to their tallest states so switching typography,
+    // paper texture, or reading mode never resizes the widget (including
+    // metrics label wrapping, Bionic prefixes, and OpenDyslexic metrics).
+    const liveBar = card.querySelector('.proofread-live-bar');
+
     function lockPageHeight() {
+      if (liveBar && metrics) {
+        const savedMetrics = metrics.textContent;
+        liveBar.style.minHeight = '';
+        let maxBar = 0;
+        TYPOGRAPHY_IDS.forEach(function (tId) {
+          PAPER_IDS.forEach(function (pId) {
+            READING_IDS.forEach(function (rId) {
+              metrics.textContent = TYPOGRAPHY[tId].label + ' \u00B7 ' + PAPER[pId].label + ' \u00B7 Reading: ' + READING[rId].label;
+              maxBar = Math.max(maxBar, liveBar.offsetHeight);
+            });
+          });
+        });
+        metrics.textContent = savedMetrics;
+        if (maxBar > 0) liveBar.style.minHeight = maxBar + 'px';
+      }
+
       const savedHeading = page.style.getPropertyValue('--app-heading-font');
       const savedBody = page.style.getPropertyValue('--app-body-font');
+      const savedTitleHtml = titleEl.innerHTML;
+      const savedParHtml = parEls.map(function (el) { return el.innerHTML; });
       page.style.minHeight = '';
       let max = 0;
-      Object.keys(TYPOGRAPHY).forEach(function (id) {
-        const preset = TYPOGRAPHY[id];
-        page.style.setProperty('--app-heading-font', preset.heading);
-        page.style.setProperty('--app-body-font', preset.body);
-        max = Math.max(max, page.offsetHeight);
+      const fontCandidates = Object.keys(TYPOGRAPHY).map(function (id) {
+        return { heading: TYPOGRAPHY[id].heading, body: TYPOGRAPHY[id].body };
       });
+      fontCandidates.push({ heading: OPEN_DYSLEXIC_STACK, body: OPEN_DYSLEXIC_STACK });
+
+      [false, true].forEach(function (bionic) {
+        if (bionic) {
+          titleEl.innerHTML = bionicHtml(SAMPLE.title);
+          parEls.forEach(function (el, i) { el.innerHTML = bionicHtml(SAMPLE['par' + (i + 1)]); });
+        } else {
+          titleEl.textContent = SAMPLE.title;
+          parEls.forEach(function (el, i) { el.textContent = SAMPLE['par' + (i + 1)]; });
+        }
+        fontCandidates.forEach(function (fonts) {
+          page.style.setProperty('--app-heading-font', fonts.heading);
+          page.style.setProperty('--app-body-font', fonts.body);
+          max = Math.max(max, page.offsetHeight);
+        });
+      });
+
+      titleEl.innerHTML = savedTitleHtml;
+      parEls.forEach(function (el, i) { el.innerHTML = savedParHtml[i]; });
       page.style.setProperty('--app-heading-font', savedHeading);
       page.style.setProperty('--app-body-font', savedBody);
       if (max > 0) page.style.minHeight = max + 'px';
@@ -976,6 +1010,7 @@
     });
 
     renderPage();
+    lockPageHeight();
     scheduleHeightLock();
   }
 
@@ -1998,10 +2033,82 @@
       });
     });
 
+    const sourcePane = card.querySelector('.express-source-pane');
+    const resultPane = card.querySelector('.express-result-pane');
+    const resultHeader = resultPane ? resultPane.querySelector('.express-pane-header') : null;
+
+    // Lock source and result panes (plus the hint header) to their tallest
+    // language/tone states so auto-cycling never jumps mobile scroll height.
+    function lockExpressHeights() {
+      const savedBadge = badgeEl.textContent;
+      const savedSource = sourceTextEl.textContent;
+      const savedOutput = outputBoxEl.textContent;
+      const savedHint = toneHintEl.textContent;
+
+      if (sourcePane) {
+        sourcePane.style.minHeight = '';
+        let maxSource = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          badgeEl.textContent = data[langKey].badge;
+          sourceTextEl.textContent = data[langKey].source;
+          maxSource = Math.max(maxSource, sourcePane.offsetHeight);
+        });
+        badgeEl.textContent = savedBadge;
+        sourceTextEl.textContent = savedSource;
+        if (maxSource > 0) sourcePane.style.minHeight = maxSource + 'px';
+      }
+
+      if (resultHeader) {
+        resultHeader.style.minHeight = '';
+        let maxHeader = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          TONE_ORDER.forEach(function (toneKey) {
+            toneHintEl.textContent = data[langKey].tones[toneKey].hint;
+            maxHeader = Math.max(maxHeader, resultHeader.offsetHeight);
+          });
+        });
+        toneHintEl.textContent = savedHint;
+        if (maxHeader > 0) resultHeader.style.minHeight = maxHeader + 'px';
+      }
+
+      if (resultPane) {
+        resultPane.style.minHeight = '';
+        let maxResult = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          TONE_ORDER.forEach(function (toneKey) {
+            const toneData = data[langKey].tones[toneKey];
+            toneHintEl.textContent = toneData.hint;
+            outputBoxEl.textContent = toneData.text;
+            maxResult = Math.max(maxResult, resultPane.offsetHeight);
+          });
+        });
+        toneHintEl.textContent = savedHint;
+        outputBoxEl.textContent = savedOutput;
+        if (maxResult > 0) resultPane.style.minHeight = maxResult + 'px';
+      }
+    }
+
+    function scheduleExpressHeightLock() {
+      const fontsReady = (document.fonts && document.fonts.ready) || Promise.resolve();
+      const fallback = setTimeout(lockExpressHeights, 2000);
+      fontsReady.then(function () {
+        clearTimeout(fallback);
+        lockExpressHeights();
+      });
+    }
+
+    let expressResizeTimer = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(expressResizeTimer);
+      expressResizeTimer = setTimeout(scheduleExpressHeightLock, 150);
+    });
+
     card.addEventListener('mouseenter', stopCycle);
     card.addEventListener('mouseleave', startCycle);
 
     render();
+    lockExpressHeights();
+    scheduleExpressHeightLock();
     startCycle();
   }
 
