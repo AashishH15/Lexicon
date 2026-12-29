@@ -323,6 +323,71 @@ test.describe("Website CSP & Hardening", () => {
     expect(consoleErrors).toEqual([]);
   });
 
+  test("index.html ignores tampered data-store-url when extension store status is live", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const chromeStoreUrl =
+      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+    const firefoxStoreUrl =
+      "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
+
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp);
+
+    await page.route(`${websiteServer.url}/index.html`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text())
+        .replace(
+          `data-store-url="${chromeStoreUrl}"`,
+          'data-store-url="javascript:alert(1)"',
+        )
+        .replace(
+          `data-store-url="${firefoxStoreUrl}"`,
+          'data-store-url="javascript:alert(2)"',
+        );
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": csp },
+        body,
+      });
+    });
+
+    await page.route(`${websiteServer.url}/script.js`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        "const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };",
+        "const EXTENSION_STORE_STATUS = { chrome: 'live', firefox: 'live' };",
+      );
+      await route.fulfill({ response, body });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    const chromeBtn = page.locator("#dl-extension-chrome");
+    await expect(chromeBtn).toHaveAttribute("href", chromeStoreUrl);
+    await expect(chromeBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(chromeBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(chromeBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(chromeBtn).toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText("Chrome Web Store");
+
+    const firefoxBtn = page.locator("#dl-extension-firefox");
+    await expect(firefoxBtn).toHaveAttribute("href", firefoxStoreUrl);
+    await expect(firefoxBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(firefoxBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(firefoxBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText("Firefox Add-ons");
+
+    await expect(page.locator("#extension-store-review-note")).toBeHidden();
+    await expect(page.locator("#extension-manual-install")).toBeHidden();
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
   test("index.html falls back when release html_url fails validation", async ({
     page,
     websiteServer,

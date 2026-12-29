@@ -10,6 +10,16 @@
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
  const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
  const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };
+ const EXTENSION_STORE_LISTINGS = {
+   chrome: {
+     label: 'Chrome Web Store',
+     url: 'https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai',
+   },
+   firefox: {
+     label: 'Firefox Add-ons',
+     url: 'https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/',
+   },
+ };
  const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
  ? window.LexiconReleaseUrl.validateGitHubUrl
  : function () { return null; };
@@ -1792,9 +1802,11 @@
     }
   }
 
-  function applyStoreStatus(btn, status) {
-    const storeLabel = btn.getAttribute('data-store-label') || '';
-    const storeUrl = btn.getAttribute('data-store-url') || '';
+  function applyStoreStatus(btn, status, storeKey) {
+    const listing = Object.prototype.hasOwnProperty.call(EXTENSION_STORE_LISTINGS, storeKey)
+      ? EXTENSION_STORE_LISTINGS[storeKey]
+      : null;
+    if (!listing) return false;
     const tagEl = btn.querySelector('.extension-dl-tag');
     const isPending = status !== 'live';
 
@@ -1805,13 +1817,13 @@
       btn.classList.add('is-store-pending');
       btn.classList.remove('btn-primary-cta');
       btn.classList.add('btn-secondary');
-      if (tagEl) tagEl.textContent = storeLabel + ' \u00B7 In review';
+      if (tagEl) tagEl.textContent = listing.label + ' \u00B7 In review';
     } else {
-      if (storeUrl) btn.setAttribute('href', storeUrl);
+      btn.setAttribute('href', listing.url);
       btn.removeAttribute('aria-disabled');
       btn.removeAttribute('tabindex');
       btn.classList.remove('is-store-pending');
-      if (tagEl) tagEl.textContent = storeLabel;
+      if (tagEl) tagEl.textContent = listing.label;
     }
 
     return !isPending;
@@ -1825,8 +1837,8 @@
     const row = document.querySelector('.extension-downloads');
     if (!chromeBtn || !firefoxBtn || !row) return;
 
-    const chromeLive = applyStoreStatus(chromeBtn, EXTENSION_STORE_STATUS.chrome);
-    const firefoxLive = applyStoreStatus(firefoxBtn, EXTENSION_STORE_STATUS.firefox);
+    const chromeLive = applyStoreStatus(chromeBtn, EXTENSION_STORE_STATUS.chrome, 'chrome');
+    const firefoxLive = applyStoreStatus(firefoxBtn, EXTENSION_STORE_STATUS.firefox, 'firefox');
 
     const allStoresLive = chromeLive && firefoxLive;
     if (reviewNote) {
