@@ -129,6 +129,9 @@ for (const width of [320, 440]) {
       page,
       websiteServer,
     }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
       await page.route("https://api.github.com/**", (route) => route.abort());
       await page.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
@@ -162,6 +165,26 @@ for (const width of [320, 440]) {
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#nav-links")).toHaveClass(/\bis-open\b/);
+
+      const chromeBtn = page.locator("#dl-extension-chrome");
+      const firefoxBtn = page.locator("#dl-extension-firefox");
+      await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
+      await expect(chromeBtn).toHaveAttribute(
+        "data-store-url",
+        "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai",
+      );
+      await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
+      await expect(chromeBtn.locator(".extension-dl-tag")).toContainText("In review");
+      await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
+      await expect(firefoxBtn).toHaveAttribute(
+        "data-store-url",
+        "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/",
+      );
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toContainText("In review");
+      expect(pageErrors).toEqual([]);
     });
 
     test("keeps Export & Theme Studio card height stable across all status and theme states", async ({

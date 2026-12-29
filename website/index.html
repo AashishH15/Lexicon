@@ -773,8 +773,11 @@
         </div>
 
         <div class="extension-downloads">
-          <a id="dl-extension-chrome" href="https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai"
-            target="_blank" rel="noopener" class="btn-primary-cta">
+          <a id="dl-extension-chrome"
+            data-store-url="https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai"
+            data-store-label="Chrome Web Store"
+            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+            class="btn-secondary is-store-pending">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -782,10 +785,13 @@
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
             <span>Get for Chrome</span>
-            <span class="extension-dl-tag">Chrome Web Store</span>
+            <span class="extension-dl-tag">Chrome Web Store &middot; In review</span>
           </a>
-          <a id="dl-extension-firefox" href="https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/"
-            target="_blank" rel="noopener" class="btn-secondary">
+          <a id="dl-extension-firefox"
+            data-store-url="https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/"
+            data-store-label="Firefox Add-ons"
+            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+            class="btn-secondary is-store-pending">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
@@ -794,8 +800,12 @@
                 d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
             </svg>
             <span>Get for Firefox</span>
-            <span class="extension-dl-tag">Firefox Add-ons</span>
+            <span class="extension-dl-tag">Firefox Add-ons &middot; In review</span>
           </a>
+          <p class="extension-dl-note extension-store-review-note" id="extension-store-review-note">
+            Extension v0.1.1 is awaiting store review — direct install buttons activate as soon as Chrome Web Store and
+            Firefox Add-ons approve.
+          </p>
           <p class="extension-dl-note">
             Powered by the free Lexicon desktop app (v0.11.0+) running locally on your computer. No Lexicon account or
             cloud document sync. Both extensions require the desktop app to be running; Firefox 142 or later is required.

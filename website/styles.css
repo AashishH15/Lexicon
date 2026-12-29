@@ -3180,9 +3180,50 @@ section[id] {
   border-color: var(--border-dark);
 }
 
+.extension-downloads .is-store-pending,
+.extension-downloads .is-store-pending:hover,
+.extension-downloads .is-store-pending:focus-visible {
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-dark);
+  color: #50504D;
+  opacity: 0.92;
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+  text-decoration: none;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
+
+.extension-downloads .is-store-pending::after {
+  content: none;
+}
+
+.extension-downloads .is-store-pending .extension-dl-tag {
+  background: rgba(0, 0, 0, 0.06);
+  color: #50504D;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  opacity: 1;
+}
+
+.extension-store-review-note {
+  color: var(--text-secondary);
+}
+
 @media (max-width: 640px) {
   .extension-dl-tag {
     display: none;
+  }
+
+  .extension-downloads .is-store-pending {
+    width: min(300px, 100%);
+    row-gap: 6px;
+  }
+
+  .extension-downloads .is-store-pending .extension-dl-tag {
+    display: inline-flex;
   }
 
   .extension-live-body {

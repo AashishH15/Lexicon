@@ -8,6 +8,7 @@
  const API_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
+ const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };
  const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
  ? window.LexiconReleaseUrl.validateGitHubUrl
  : function () { return null; };
@@ -1763,11 +1764,44 @@
     }
   }
 
+  function applyStoreStatus(btn, status) {
+    const storeLabel = btn.getAttribute('data-store-label') || '';
+    const storeUrl = btn.getAttribute('data-store-url') || '';
+    const tagEl = btn.querySelector('.extension-dl-tag');
+    const isPending = status !== 'live';
+
+    if (isPending) {
+      btn.removeAttribute('href');
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('tabindex', '-1');
+      btn.classList.add('is-store-pending');
+      btn.classList.remove('btn-primary-cta');
+      btn.classList.add('btn-secondary');
+      if (tagEl) tagEl.textContent = storeLabel + ' \u00B7 In review';
+    } else {
+      if (storeUrl) btn.setAttribute('href', storeUrl);
+      btn.removeAttribute('aria-disabled');
+      btn.removeAttribute('tabindex');
+      btn.classList.remove('is-store-pending');
+      if (tagEl) tagEl.textContent = storeLabel;
+    }
+
+    return !isPending;
+  }
+
   function initExtensionDownloadHighlight() {
     const chromeBtn = document.getElementById('dl-extension-chrome');
     const firefoxBtn = document.getElementById('dl-extension-firefox');
+    const reviewNote = document.getElementById('extension-store-review-note');
     const row = document.querySelector('.extension-downloads');
     if (!chromeBtn || !firefoxBtn || !row) return;
+
+    const chromeLive = applyStoreStatus(chromeBtn, EXTENSION_STORE_STATUS.chrome);
+    const firefoxLive = applyStoreStatus(firefoxBtn, EXTENSION_STORE_STATUS.firefox);
+
+    if (reviewNote) {
+      reviewNote.hidden = chromeLive && firefoxLive;
+    }
 
     const ua = navigator.userAgent || '';
     // Prefer Firefox when that engine is present. Everything Chromium-based
@@ -1776,11 +1810,21 @@
 
     const primary = preferFirefox ? firefoxBtn : chromeBtn;
     const secondary = preferFirefox ? chromeBtn : firefoxBtn;
+    const primaryLive = preferFirefox ? firefoxLive : chromeLive;
+    const secondaryLive = preferFirefox ? chromeLive : firefoxLive;
 
-    primary.classList.remove('btn-secondary');
-    primary.classList.add('btn-primary-cta');
-    secondary.classList.remove('btn-primary-cta');
-    secondary.classList.add('btn-secondary');
+    primary.classList.remove('btn-primary-cta', 'btn-secondary');
+    secondary.classList.remove('btn-primary-cta', 'btn-secondary');
+    if (primaryLive) {
+      primary.classList.add('btn-primary-cta');
+      secondary.classList.add('btn-secondary');
+    } else if (secondaryLive) {
+      primary.classList.add('btn-secondary');
+      secondary.classList.add('btn-primary-cta');
+    } else {
+      primary.classList.add('btn-secondary');
+      secondary.classList.add('btn-secondary');
+    }
 
     // Put the matching browser first so it leads on wrap/mobile too.
     const note = row.querySelector('.extension-dl-note');

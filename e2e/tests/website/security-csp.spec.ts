@@ -278,14 +278,30 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-mac-arm64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-x64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
-    await expect(page.locator("#dl-extension-chrome")).toHaveAttribute("href", chromeStoreUrl);
-    await expect(page.locator("#dl-extension-chrome .extension-dl-tag")).toHaveText(
-      "Chrome Web Store",
+    const chromeBtn = page.locator("#dl-extension-chrome");
+    await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(chromeBtn).toHaveAttribute("tabindex", "-1");
+    await expect(chromeBtn).toHaveAttribute("data-store-url", chromeStoreUrl);
+    await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
+    await expect(chromeBtn).toHaveClass(/\bis-store-pending\b/);
+    await expect(chromeBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText(
+      "Chrome Web Store · In review",
     );
-    await expect(page.locator("#dl-extension-firefox")).toHaveAttribute("href", firefoxStoreUrl);
-    await expect(page.locator("#dl-extension-firefox .extension-dl-tag")).toHaveText(
-      "Firefox Add-ons",
+    await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
+
+    const firefoxBtn = page.locator("#dl-extension-firefox");
+    await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(firefoxBtn).toHaveAttribute("tabindex", "-1");
+    await expect(firefoxBtn).toHaveAttribute("data-store-url", firefoxStoreUrl);
+    await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
+    await expect(firefoxBtn).toHaveClass(/\bis-store-pending\b/);
+    await expect(firefoxBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText(
+      "Firefox Add-ons · In review",
     );
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
+    await expect(page.locator("#extension-store-review-note")).toBeVisible();
     await expect(page.locator("#github-stars-count")).toHaveText("42");
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();
