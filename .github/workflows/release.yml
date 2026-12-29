@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "v*.*.*"
+  release:
+    types:
+      - published
 
 permissions:
   contents: read
@@ -11,6 +14,7 @@ permissions:
 jobs:
   desktop:
     name: Build ${{ matrix.name }}
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -457,6 +461,7 @@ jobs:
 
   extension-chrome:
     name: Build Chrome extension (zip)
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -489,6 +494,7 @@ jobs:
 
   extension-firefox:
     name: Build Firefox extension (xpi)
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -542,6 +548,7 @@ jobs:
 
   flatpak:
     name: Build Linux Flatpak bundle
+    if: github.event_name == 'push'
     needs: desktop
     runs-on: ubuntu-latest
     permissions:
@@ -634,6 +641,7 @@ jobs:
           if-no-files-found: error
 
   release:
+    if: github.event_name == 'push'
     needs: [desktop, flatpak, extension-chrome, extension-firefox]
     runs-on: ubuntu-latest
     permissions:
@@ -643,6 +651,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -764,8 +773,9 @@ jobs:
               "pub_date": datetime.now(timezone.utc).isoformat(),
               "platforms": platforms,
           }
-          # Stable builds publish latest.json as a release asset (the app's
-          # stable endpoint). Beta builds publish beta.json to the gh-pages
+          # Stable builds publish latest.json as a release asset. The
+          # publish-beta-manifest job copies beta.json to gh-pages after any
+          # release (beta or stable) is published, never while it is a draft.
           manifest_name = "latest.json"
           (root / "latest.json").write_text(
               json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
@@ -776,24 +786,6 @@ jobs:
           (root / "release_notes.txt").write_text(notes_body, encoding="utf-8")
           print(json.dumps(manifest, indent=2))
           PY
-
-      - name: Publish beta manifest to gh-pages
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: |
-          set -euo pipefail
-          git config user.name "Aashish Harishchandre"
-          git config user.email "AashishH15@users.noreply.github.com"
-          if git rev-parse --verify origin/gh-pages >/dev/null 2>&1; then
-            git checkout -B gh-pages origin/gh-pages
-          else
-            git checkout --orphan gh-pages
-            git rm -rf . 2>/dev/null || true
-          fi
-          cp artifacts/beta.json beta.json
-          git add beta.json
-          git commit -m "Update beta manifest for $RELEASE_TAG" || true
-          git push origin gh-pages
 
       - name: Publish release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
@@ -814,3 +806,145 @@ jobs:
             artifacts/lexicon-firefox-extension/*
             artifacts/latest.json
             artifacts/beta.json
+
+  # Beta installs poll only gh-pages/beta.json, so publish it when any
+  # release (beta or stable) leaves draft. Stable publishes graduate beta
+  # testers to the stable release.
+  publish-beta-manifest:
+    name: Publish beta manifest to gh-pages
+    if: github.event_name == 'release' && !github.event.release.draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: gh-pages-beta-manifest
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Download release beta.json and push to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          gh release download "$RELEASE_TAG" \
+            --repo "$REPOSITORY" \
+            --pattern "beta.json" \
+            --dir "$tmp_dir"
+
+          git config user.name "Aashish Harishchandre"
+          git config user.email "AashishH15@users.noreply.github.com"
+          set +e
+          git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1
+          ls_status=$?
+          set -e
+          if [[ "$ls_status" -eq 0 ]]; then
+            git fetch origin gh-pages
+            git checkout -B gh-pages FETCH_HEAD
+          elif [[ "$ls_status" -eq 2 ]]; then
+            git checkout --orphan gh-pages
+            git rm -rf . 2>/dev/null || true
+          else
+            echo "Failed to query origin/gh-pages (exit $ls_status)"
+            exit "$ls_status"
+          fi
+
+          python3 - "$tmp_dir/beta.json" "beta.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          SEMVER_RE = re.compile(
+              r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$"
+          )
+
+          def parse_semver(value):
+              if not isinstance(value, str):
+                  return None
+              match = SEMVER_RE.fullmatch(value.strip())
+              if not match:
+                  return None
+              major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+              prerelease = tuple(match.group(4).split(".")) if match.group(4) else ()
+              return (major, minor, patch, prerelease)
+
+          def compare_semver(left, right):
+              if left[:3] != right[:3]:
+                  return -1 if left[:3] < right[:3] else 1
+              pa, pb = left[3], right[3]
+              if pa == pb:
+                  return 0
+              if not pa:
+                  return 1
+              if not pb:
+                  return -1
+              for ia, ib in zip(pa, pb):
+                  if ia == ib:
+                      continue
+                  na, nb = ia.isdigit(), ib.isdigit()
+                  if na and nb:
+                      return -1 if int(ia) < int(ib) else 1
+                  if na != nb:
+                      return -1 if na else 1
+                  return -1 if ia < ib else 1
+              return -1 if len(pa) < len(pb) else 1
+
+          incoming_path = Path(sys.argv[1])
+          target_path = Path(sys.argv[2])
+          manifest = json.loads(incoming_path.read_text(encoding="utf-8"))
+          if not isinstance(manifest, dict):
+              raise SystemExit("beta.json must be a JSON object")
+          if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
+              raise SystemExit("beta.json is missing a valid version")
+          incoming_ver = parse_semver(manifest["version"])
+          if incoming_ver is None:
+              raise SystemExit(f"beta.json has an invalid semver version: {manifest['version']!r}")
+          if not isinstance(manifest.get("platforms"), dict) or not manifest["platforms"]:
+              raise SystemExit("beta.json is missing platform entries")
+
+          if target_path.is_file():
+              try:
+                  existing = json.loads(target_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  existing = None
+              existing_ver = parse_semver(existing.get("version")) if isinstance(existing, dict) else None
+              if existing_ver is not None and compare_semver(incoming_ver, existing_ver) < 0:
+                  print(
+                      f"Skipping beta.json update: incoming {manifest['version']} is older than "
+                      f"existing {existing['version']}"
+                  )
+                  raise SystemExit(0)
+
+          release_body = (
+              os.environ.get("RELEASE_BODY", "")
+              .replace("\r\n", "\n")
+              .replace("\r", "\n")
+              .strip()
+          )
+          if release_body:
+              manifest["notes"] = release_body
+
+          target_path.write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+          if [[ -f beta.json ]]; then
+            git add beta.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update beta manifest for $RELEASE_TAG"
+              git push origin gh-pages
+            fi
+          fi

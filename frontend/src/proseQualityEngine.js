@@ -616,7 +616,7 @@ const OPENER_STREAK_MIN = 3;
 
 function detectRepetitiveOpeners(text) {
   const matches = [];
-  const sentenceRegex = /[^.!?]+[.!?]+/g;
+  const sentenceRegex = /[^.!?\n]+[.!?]+/g;
   const sentenceList = [];
   let m;
   while ((m = sentenceRegex.exec(text)) !== null) {
@@ -630,6 +630,17 @@ function detectRepetitiveOpeners(text) {
   for (let i = 0; i <= sentenceList.length - OPENER_STREAK_MIN; i++) {
     const openers = [];
     for (let j = 0; j < OPENER_STREAK_MIN; j++) {
+      if (
+        j > 0 &&
+        text
+          .slice(
+            sentenceList[i + j - 1].offset + sentenceList[i + j - 1].text.length,
+            sentenceList[i + j].offset
+          )
+          .includes("\n")
+      ) {
+        break;
+      }
       const words = sentenceList[i + j].text.trim().match(/\S+/g);
       if (!words || words.length === 0) break;
       const firstWord = words[0].replace(/[^a-zA-Z]/g, "").toLowerCase();
@@ -681,9 +692,9 @@ export function extractSentenceContext(text, offset) {
       before.lastIndexOf("? "),
       before.lastIndexOf("\n")
     ) + 1;
-  let sentEnd = after.search(/[.!?](?:\s|$)/);
+  let sentEnd = after.search(/[.!?](?:\s|$)|\n/);
   if (sentEnd === -1) sentEnd = after.length;
-  else sentEnd += 1;
+  else if (after[sentEnd] !== "\n") sentEnd += 1;
   const raw = text.slice(sentStart, offset + sentEnd);
   const trimmed = raw.trim();
   const leadingWS = raw.indexOf(trimmed[0]);

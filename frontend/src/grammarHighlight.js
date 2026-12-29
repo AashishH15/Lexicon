@@ -13,6 +13,9 @@ export function buildTextWithMap(doc) {
   const map = [];
 
   doc.descendants((node, pos) => {
+    if (node.type.name === "codeBlock") {
+      return false;
+    }
     if (node.isText) {
       for (let i = 0; i < node.text.length; i++) {
         map[text.length] = pos + i;

@@ -2,6 +2,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Editor } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
+import CodeBlockLowlight from "@tiptap/extension-code-block-lowlight";
+import { createLowlight } from "lowlight";
 import TurndownService from "turndown";
 import { marked } from "marked";
 import {
@@ -124,6 +126,82 @@ describe("Editor hydration", () => {
     // after <p>. map[0] must be a valid positive integer.
     expect(typeof map[0]).toBe("number");
     expect(map[0]).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("Code block exclusion in Proofread", () => {
+  it("skips codeBlock text while keeping surrounding paragraph offsets exact", () => {
+    const codeEditor = new Editor({
+      extensions: [
+        StarterKit.configure({ codeBlock: false }),
+        CodeBlockLowlight.configure({ lowlight: createLowlight() }),
+        GrammarHighlight,
+      ],
+    });
+    try {
+      codeEditor.commands.setContent(
+        "<p>First line</p><pre><code>code line</code></pre><p>teh end</p>"
+      );
+      const { text, map } = buildTextWithMap(codeEditor.state.doc);
+      expect(text).toBe("First line\nteh end");
+      expect(text).not.toContain("code line");
+
+      const tehOffset = text.indexOf("teh");
+      const from = map[tehOffset];
+      const to = map[tehOffset + 2] + 1;
+      expect(codeEditor.state.doc.textBetween(from, to)).toBe("teh");
+
+      applyGrammarDecorations(
+        codeEditor,
+        [{ id: 0, offset: tehOffset, length: 3, category: "Spelling" }],
+        map,
+        null
+      );
+      applySuggestion(codeEditor, 0, "the");
+
+      expect(codeEditor.getHTML()).toContain("<pre><code>code line</code></pre>");
+      expect(codeEditor.getHTML()).toContain("<p>the end</p>");
+    } finally {
+      codeEditor.destroy();
+    }
+  });
+
+  it("handles codeBlock-only and trailing codeBlock documents without leaking code", () => {
+    const codeEditor = new Editor({
+      extensions: [
+        StarterKit.configure({ codeBlock: false }),
+        CodeBlockLowlight.configure({ lowlight: createLowlight() }),
+      ],
+    });
+    try {
+      codeEditor.commands.setContent("<pre><code>code line</code></pre>");
+      expect(buildTextWithMap(codeEditor.state.doc)).toEqual({
+        text: "",
+        map: [],
+      });
+
+      const trailingDoc = codeEditor.state.schema.nodeFromJSON({
+        type: "doc",
+        content: [
+          { type: "paragraph", content: [{ type: "text", text: "teh" }] },
+          { type: "codeBlock", content: [{ type: "text", text: "code line" }] },
+        ],
+      });
+      expect(buildTextWithMap(trailingDoc)).toEqual({
+        text: "teh",
+        map: [1, 2, 3],
+      });
+
+      // TipTap appends an empty trailing paragraph after setContent with a trailing codeBlock.
+      codeEditor.commands.setContent(
+        "<p>teh</p><pre><code>code line</code></pre>"
+      );
+      const result = buildTextWithMap(codeEditor.state.doc);
+      expect(result.text).toBe("teh\n");
+      expect(codeEditor.state.doc.textBetween(result.map[0], result.map[2] + 1)).toBe("teh");
+    } finally {
+      codeEditor.destroy();
+    }
   });
 });
 
