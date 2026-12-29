@@ -651,6 +651,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -840,29 +841,6 @@ jobs:
             --repo "$REPOSITORY" \
             --pattern "beta.json" \
             --dir "$tmp_dir"
-          python3 - "$tmp_dir/beta.json" <<'PY'
-          import json
-          import os
-          import sys
-          from pathlib import Path
-
-          manifest_path = Path(sys.argv[1])
-          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-          if not isinstance(manifest, dict):
-              raise SystemExit("beta.json must be a JSON object")
-          if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
-              raise SystemExit("beta.json is missing a valid version")
-          if not isinstance(manifest.get("platforms"), dict) or not manifest["platforms"]:
-              raise SystemExit("beta.json is missing platform entries")
-
-          release_body = os.environ.get("RELEASE_BODY", "").strip()
-          if release_body:
-              manifest["notes"] = release_body
-
-          manifest_path.write_text(
-              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          PY
 
           git config user.name "Aashish Harishchandre"
           git config user.email "AashishH15@users.noreply.github.com"
@@ -880,9 +858,93 @@ jobs:
             echo "Failed to query origin/gh-pages (exit $ls_status)"
             exit "$ls_status"
           fi
-          cp "$tmp_dir/beta.json" beta.json
-          git add beta.json
-          if ! git diff --cached --quiet; then
-            git commit -m "Update beta manifest for $RELEASE_TAG"
-            git push origin gh-pages
+
+          python3 - "$tmp_dir/beta.json" "beta.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          SEMVER_RE = re.compile(
+              r"^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$"
+          )
+
+          def parse_semver(value):
+              if not isinstance(value, str):
+                  return None
+              match = SEMVER_RE.fullmatch(value.strip())
+              if not match:
+                  return None
+              major, minor, patch = int(match.group(1)), int(match.group(2)), int(match.group(3))
+              prerelease = tuple(match.group(4).split(".")) if match.group(4) else ()
+              return (major, minor, patch, prerelease)
+
+          def compare_semver(left, right):
+              if left[:3] != right[:3]:
+                  return -1 if left[:3] < right[:3] else 1
+              pa, pb = left[3], right[3]
+              if pa == pb:
+                  return 0
+              if not pa:
+                  return 1
+              if not pb:
+                  return -1
+              for ia, ib in zip(pa, pb):
+                  if ia == ib:
+                      continue
+                  na, nb = ia.isdigit(), ib.isdigit()
+                  if na and nb:
+                      return -1 if int(ia) < int(ib) else 1
+                  if na != nb:
+                      return -1 if na else 1
+                  return -1 if ia < ib else 1
+              return -1 if len(pa) < len(pb) else 1
+
+          incoming_path = Path(sys.argv[1])
+          target_path = Path(sys.argv[2])
+          manifest = json.loads(incoming_path.read_text(encoding="utf-8"))
+          if not isinstance(manifest, dict):
+              raise SystemExit("beta.json must be a JSON object")
+          if not isinstance(manifest.get("version"), str) or not manifest["version"].strip():
+              raise SystemExit("beta.json is missing a valid version")
+          incoming_ver = parse_semver(manifest["version"])
+          if incoming_ver is None:
+              raise SystemExit(f"beta.json has an invalid semver version: {manifest['version']!r}")
+          if not isinstance(manifest.get("platforms"), dict) or not manifest["platforms"]:
+              raise SystemExit("beta.json is missing platform entries")
+
+          if target_path.is_file():
+              try:
+                  existing = json.loads(target_path.read_text(encoding="utf-8"))
+              except (OSError, json.JSONDecodeError):
+                  existing = None
+              existing_ver = parse_semver(existing.get("version")) if isinstance(existing, dict) else None
+              if existing_ver is not None and compare_semver(incoming_ver, existing_ver) < 0:
+                  print(
+                      f"Skipping beta.json update: incoming {manifest['version']} is older than "
+                      f"existing {existing['version']}"
+                  )
+                  raise SystemExit(0)
+
+          release_body = (
+              os.environ.get("RELEASE_BODY", "")
+              .replace("\r\n", "\n")
+              .replace("\r", "\n")
+              .strip()
+          )
+          if release_body:
+              manifest["notes"] = release_body
+
+          target_path.write_text(
+              json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+          )
+          PY
+
+          if [[ -f beta.json ]]; then
+            git add beta.json
+            if ! git diff --cached --quiet; then
+              git commit -m "Update beta manifest for $RELEASE_TAG"
+              git push origin gh-pages
+            fi
           fi
