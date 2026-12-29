@@ -207,6 +207,8 @@ test.describe("Website CSP & Hardening", () => {
     const csp = readGlobalCspFromHeaders();
     const validWinX64 =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x64-setup.exe";
+    const validLinuxFlatpak =
+      "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x86_64.flatpak";
     const validChromeExt =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1.zip";
     const fallbackLatest = "https://github.com/AashishH15/Lexicon/releases/latest";
@@ -235,6 +237,11 @@ test.describe("Website CSP & Hardening", () => {
           download_count: 5,
           browser_download_url:
             "https://objects.githubusercontent.com/github-production-release-asset/1/Lexicon_0.10.3_x64.dmg",
+        },
+        {
+          name: "Lexicon_0.10.3_x86_64.flatpak",
+          download_count: 5,
+          browser_download_url: validLinuxFlatpak,
         },
       ],
     };
@@ -267,6 +274,7 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-win-x86")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-arm64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-x64")).toHaveAttribute("href", fallbackLatest);
+    await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
     await expect(page.locator("#dl-extension-chrome")).toHaveAttribute("href", validChromeExt);
     await expect(page.locator("#dl-extension-firefox")).toHaveAttribute("href", fallbackReleases);
     await expect(page.locator("#dl-extension-firefox .extension-dl-tag")).toHaveText(

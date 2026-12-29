@@ -109,6 +109,9 @@
  if (key === 'linux_x64') {
  return name.endsWith('.deb') || (name.includes('linux') && name.endsWith('.tar.gz'));
  }
+ if (key === 'linux_flatpak') {
+ return name.endsWith('.flatpak') && (name.includes('x86_64') || name.includes('x64'));
+ }
  if (key === 'win_x64') {
  return name.endsWith('.exe') && name.includes('x64');
  }
@@ -158,7 +161,7 @@
       }
       if (!latestRelease) throw new Error("Could not fetch release info from GitHub API");
 
-      const tagName = latestRelease.tag_name || 'v0.9.0';
+      const tagName = latestRelease.tag_name || 'v0.11.0';
       const latestAssets = latestRelease.assets || [];
 
  if (releaseVersionText) {
@@ -195,7 +198,7 @@
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
-  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64'].forEach(key => {
+  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'].forEach(key => {
   const asset = matchAsset(latestAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
   if (el) {

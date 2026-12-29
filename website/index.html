@@ -232,7 +232,7 @@
         </h1>
 
         <p class="hero-subtitle">
-          A distraction-free desktop editor with local proofreading on demand, local-first Lex rewrites. No account or subscription is required.
+          A distraction-free desktop editor with local proofreading on demand, and local-first Lex rewrites. No account or subscription is required.
         </p>
 
         <!-- Dynamic Download Box -->
@@ -1064,7 +1064,7 @@
                 STANDARDS</p>
             </div>
             <p>
-              Import `.docx`, `.md`, `.markdown`, `.txt`, `.html`, and `.htm` documents. Export to PDF, EPUB, styled HTML, or DOCX.
+              Import <code>.docx</code>, <code>.md</code>, <code>.markdown</code>, <code>.txt</code>, <code>.html</code>, and <code>.htm</code> documents. Export to PDF, EPUB, styled HTML, or DOCX.
               Remove downloaded models in Settings and manage drafts, history, and dictionary entries in the app.
               A full local-data wipe may still require browser or operating-system controls; locked history and the
               current document are not removed by the history controls.
@@ -1082,7 +1082,7 @@
             <h3 class="bento-title">Native GPU acceleration with dynamic VRAM layer offloading</h3>
             <p class="bento-desc">
               Lexicon automatically detects NVIDIA CUDA, Apple Metal, and Vulkan on launch.
-              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering 5-10x generation speedups while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
+              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering substantially faster local generation on supported NVIDIA, AMD, Intel, and Apple Silicon GPUs while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
             </p>
             <div class="hardware-chip-row">
               <span class="hw-tag active">CUDA (NVIDIA)</span>
@@ -1420,7 +1420,7 @@
               <span class="step-number">1. DOWNLOAD</span>
               <h4>Get the Installer</h4>
               <p>Click <strong>Download for Desktop</strong> at the top of this page to get the installer for your OS
-                (Windows `.exe`, macOS `.dmg`, Linux `.deb`, or Linux `.flatpak`).</p>
+                (Windows <code>.exe</code>, macOS <code>.dmg</code>, Linux <code>.deb</code>, or Linux <code>.flatpak</code>).</p>
             </div>
             <div class="setup-step-box">
               <span class="step-number">2. VERIFY</span>
@@ -1492,8 +1492,8 @@
                   </li>
                   <li style="margin-bottom: 8px;"><strong>Option 2 (System Settings):</strong> Open <strong>System Settings
                       &gt; Privacy &amp; Security</strong> &rarr; scroll down and click <strong>Open Anyway</strong>.</li>
-                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -cr
-                      /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.</li>
+                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -dr
+                      com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.</li>
                 </ul>
               </div>
             </div>
