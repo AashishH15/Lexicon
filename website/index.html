@@ -446,8 +446,11 @@
             </div>
             <h3 class="bento-title">Local-first Lex rewrites &amp; tone shifts</h3>
             <p class="bento-desc">
-              Highlight any passage and ask Lex to rewrite, tighten, summarize, or shift tone:
-              Professional, Academic, Friendly, Casual, Formal, or Concise. Continue suggests the next sentences at the cursor, and Expand elaborates a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
+              Highlight any passage and ask Lex to rewrite, tighten, or shift across nine tones:
+              Professional, Academic, Friendly, Casual, Formal, Empathetic, Persuasive, Humorous, or Playful.
+              Use Structure tools for Summary, Key Points, List, and Table outputs.
+              Press <kbd>Ctrl+Alt+N</kbd> (<kbd>Cmd+Alt+N</kbd> on macOS) to Continue with ghost text and <kbd>Tab</kbd> to accept,
+              or <kbd>Ctrl+Alt+E</kbd> to Expand a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
             </p>
           </div>
 
@@ -912,7 +915,7 @@
           <div class="section-tag">Make It Yours</div>
           <h2 class="section-title">The same quiet desk, tuned to you</h2>
           <p class="section-subtitle">
-            Four typeface pairings, five paper surfaces, and two reading modes, live on this page.
+            Four typeface pairings, five Paper Textures, and two reading modes, live on this page.
             The desktop app also offers interface zoom and editor page width.
           </p>
         </div>
@@ -1049,8 +1052,8 @@
               <span class="badge-pill badge-blue">LEX'S ENGINE</span>
             </div>
             <p>
-              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> ~1.15 GB,
-              <strong>Standard</strong> ~3.01 GB, or <strong>Quality</strong> ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
+              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> MiniCPM5-1B ~1.15 GB,
+              <strong>Standard</strong> Qwen3.5-4B ~3.01 GB, or <strong>Quality</strong> Qwen3.8-27B ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
               network URL you configure may receive transform text and prompts; Windows x86 and ARM64 builds do not
               include the native GGUF engine.
               See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on grammar and fluency.
@@ -1522,7 +1525,9 @@
                   On Fedora, Arch, openSUSE, and other x86_64 distributions with Flatpak installed, download the
                   <code>.flatpak</code> file and run
                   <kbd>flatpak install --user Lexicon_&lt;version&gt;_x86_64.flatpak</kbd>.
-                  The Flatpak build does not update itself.
+                  The Flatpak build stores models and app data in <code>~/.local/share/Lexicon</code>,
+                  does not update itself (install the newer <code>.flatpak</code> file to update),
+                  and does not register login autostart.
                 </p>
               </div>
             </div>
