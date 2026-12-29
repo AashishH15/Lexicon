@@ -1,5 +1,6 @@
 import { Extension } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
+import { closeHistory } from "@tiptap/pm/history";
 import { Decoration, DecorationSet } from "@tiptap/pm/view";
 
 export const continueGhostKey = new PluginKey("continueGhost");
@@ -19,12 +20,12 @@ function activeGhost(state) {
   return continueGhostKey.getState(state);
 }
 
-function ensureLeadingSpace(doc, pos, text) {
+export function ensureLeadingSpace(doc, pos, text) {
   if (!text || /^\s/.test(text) || !/^[\p{L}"'“‘(]/u.test(text)) {
     return text;
   }
   const prevChar = doc.textBetween(Math.max(0, pos - 1), pos, "\n", "\n");
-  return /[.!?…"”’)\]]/.test(prevChar) ? ` ${text}` : text;
+  return /[.!?…"”’')\]]/.test(prevChar) ? ` ${text}` : text;
 }
 
 export function acceptContinueSuggestion(view) {
@@ -32,9 +33,9 @@ export function acceptContinueSuggestion(view) {
   if (!ghost || !ghost.text) {
     return false;
   }
-  // One step: insert, drop the ghost, park the cursor after the text.
+  // One step: close any open typing group, insert, drop the ghost, park the cursor.
   view.dispatch(
-    view.state.tr
+    closeHistory(view.state.tr)
       .insertText(ghost.text, ghost.pos)
       .setMeta(continueGhostKey, { clear: true, reason: "accept" })
       .scrollIntoView(),

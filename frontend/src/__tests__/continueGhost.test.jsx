@@ -307,7 +307,6 @@ describe("ContinueGhost suggestion", () => {
     for (const ending of [".", "!", "?"]) {
       await act(async () => {
         editor.commands.setContent(`<p>Local LLMs${ending}</p>`);
-        editor.view.dispatch(closeHistory(editor.state.tr));
         editor.commands.setContinueSuggestion({
           pos: endPos(editor),
           text: "I was testing this.",
@@ -327,6 +326,37 @@ describe("ContinueGhost suggestion", () => {
       });
       expect(editor.getText()).toBe(`Local LLMs${ending}`);
     }
+  });
+
+  it("inserts a leading space after a straight single quote", async () => {
+    const editor = await mountEditor("<p>He said 'hi'</p>");
+    await act(async () => {
+      editor.commands.setContinueSuggestion({
+        pos: endPos(editor),
+        text: "Then he left.",
+      });
+    });
+    expect(
+      ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+    ).toBe(" Then he left.");
+  });
+
+  it("does not merge accepted ghost text with typing inside the 500ms undo group", async () => {
+    const editor = await mountEditor("<p></p>");
+    await act(async () => {
+      editor.commands.insertContent("Draft.");
+      editor.commands.setContinueSuggestion({
+        pos: endPos(editor),
+        text: "More text.",
+      });
+      acceptContinueSuggestion(editor.view);
+    });
+    expect(editor.getText()).toBe("Draft. More text.");
+
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect(editor.getText()).toBe("Draft.");
   });
 
   it("does not add extra spaces when whitespace, punctuation, digits, or non-terminal text abut the cursor", async () => {

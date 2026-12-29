@@ -84,6 +84,7 @@ import {
   ContinueGhost,
   acceptContinueSuggestion,
   continueGhostKey,
+  ensureLeadingSpace,
   resolveTextblockPos,
   restoreContinueSuggestion,
   shouldAcceptGhostTab,
@@ -4599,8 +4600,13 @@ export default function App() {
         editor.state.doc,
         editor.state.selection.to,
       );
+      const textToInsert = ensureLeadingSpace(
+        editor.state.doc,
+        insertPos,
+        entry.resultText,
+      );
       editor.view.dispatch(
-        editor.state.tr.insertText(entry.resultText, insertPos).scrollIntoView(),
+        editor.state.tr.insertText(textToInsert, insertPos).scrollIntoView(),
       );
       editor.view.focus();
       return;

@@ -327,4 +327,54 @@ test.describe("Continue sidebar focus", () => {
     expect(stored[0].sourceText).toBe("Auto draft context.");
     expect(stored[0].resultText).toBe(" and clear structure.");
   });
+
+  test("adds a leading space on Tab and AI Generations Insert and undoes only Continue within 500ms", async ({
+    page,
+    viteServer,
+  }) => {
+    await page.route(
+      (url) =>
+        url.hostname === "127.0.0.1" &&
+        (url.port === "8000" || url.port === "18000") &&
+        url.pathname === "/transform",
+      async (route) => {
+        const req = route.request();
+        const origin = req.headers()["origin"] || "*";
+        const corsHeaders = {
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-headers": "Authorization, Content-Type",
+          vary: "Origin",
+        };
+        if (req.method() === "OPTIONS") {
+          await route.fulfill({ status: 204, headers: corsHeaders });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: "application/json",
+          body: JSON.stringify({ text: "And more." }),
+        });
+      },
+    );
+
+    const editor = await openEditorReady(page, viteServer.url);
+    await editor.click();
+    await page.keyboard.type("Draft.");
+    await toolButton(page, "Continue").click();
+
+    const ghost = editor.locator(".lex-continue-ghost");
+    await expect(ghost).toContainText(" And more.");
+    await page.keyboard.press("Tab");
+    await expect(editor.locator("p").first()).toHaveText("Draft. And more.");
+
+    await page.keyboard.press("Control+z");
+    await expect(editor.locator("p").first()).toHaveText("Draft.");
+
+    const dialog = await openAiGenerationsHistory(page);
+    await dialog.locator('button[aria-label="Insert at cursor"]').click();
+    await dialog.locator('button[aria-label="Close settings"]').click();
+    await expect(editor.locator("p").first()).toHaveText("Draft. And more.");
+  });
 });
