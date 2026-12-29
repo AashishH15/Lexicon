@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Terms of Service | Lexicon</title>
   <meta name="description"
-    content="Terms of Service for Lexicon, the local-first writing app and browser extension beta: license, warranties, liability limits, and governing law." />
+    content="Terms of Service for Lexicon, the local-first writing app and companion browser extensions: license, warranties, liability limits, and governing law." />
   <link rel="canonical" href="https://lexicon-writer.pages.dev/terms.html" />
   <link rel="icon" type="image/png" href="assets/lexicon-logo-windows.png" />
 
@@ -46,11 +46,11 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Terms of Service</h1>
-      <p class="legal-meta">Last updated: December 24, 2026</p>
+      <p class="legal-meta">Last updated: December 29, 2026</p>
 
       <p>
         These Terms govern your use of the Lexicon desktop application, related
-        downloadable builds, optional browser extension beta, and the website at
+        downloadable builds, optional companion browser extensions, and the website at
         <a href="https://lexicon-writer.pages.dev/">lexicon-writer.pages.dev</a>
         (together, the “Service”), operated by
         <strong>Aashish Harishchandre</strong> (“I,” “me,” or “Lexicon”).
@@ -80,30 +80,39 @@
         release notes describe what is live versus stubbed.
       </p>
 
-      <h2>3. Browser extension beta</h2>
+      <h2>3. Browser extensions</h2>
       <p>
-        Lexicon may provide a beta browser extension for Chrome and Firefox.
-        After optional page access is granted, the extension's content scripts
-        match supported URLs and frames and, by default, automatically detect
-        visible editable fields, read their text, send it to the Lexicon
-        desktop application running on the same device, and display
-        proofreading results or suggestions in the page. It also supports Tone
-        and rewrite actions from a field badge. The desktop app must be
-        running for this integration to work. The Published GitHub release
-        artifacts provide a Chrome load-unpacked package and an unsigned,
-        temporary Firefox add-on when available.
+        Lexicon provides companion browser extensions for Chrome (Chrome Web
+        Store, ID <code>mpobgieneiepladgdcdmjneggffjaoai</code>) and Firefox
+        (listed on Firefox Add-ons as <code>lexicon@lexicon.app</code>,
+        requiring Firefox 142 or later). Both manifests request only
+        <code>activeTab</code> and <code>storage</code> permissions and declare
+        content-script matching on <code>&lt;all_urls&gt;</code>; at runtime,
+        the content script restricts processing strictly to <code>http:</code>
+        and <code>https:</code> pages and fails closed on non-HTTP pages,
+        opaque iframes, and malformed settings payloads. By default, the
+        extension detects supported visible editable fields (excluding
+        sensitive fields such as passwords including toggled “show password”
+        inputs, OTP/MFA, payment/SSN/bank/tokens/CAPTCHAs, and small auth forms
+        across inputs, textareas, <code>contenteditable</code>,
+        <code>form="id"</code> associations, and open shadow roots), reads up
+        to 50,000 characters per check, sends that text to the free Lexicon
+        desktop app (v0.11.0+) running on the same device, and displays
+        proofreading results or suggestions in the page. It also supports Tone,
+        rewrite, Deep Proofread, and Express in English actions from a field
+        badge. The desktop app must be running for this integration to work.
       </p>
       <p>
-        The extension is experimental and may be unstable or unavailable on
-        particular sites. Google Docs is not currently supported, and Firefox
-        142 or later is required. You are responsible for reviewing the
-        optional HTTP/HTTPS host permissions, installing packages only from the
-        official Lexicon release page, and deciding where to enable the
-        extension. The extension provides controls to pause proofreading
-        globally or disable Lexicon on a specific website. Pausing does not
-        prevent a manually requested Tone/rewrite action; disabling a website
-        prevents extension processing there. Your use of a website with the
-        extension remains subject to that website’s terms and privacy policy.
+        Some sites may not be compatible. Google Docs is not currently
+        supported, and Firefox 142 or later is required. Install the extensions
+        only from the official Chrome Web Store, Firefox Add-ons, or official
+        Lexicon GitHub Releases page, and decide where to enable them. The
+        extension provides controls to pause proofreading globally or disable
+        Lexicon on a specific website. Pausing stops automatic checks but does
+        not prevent a manually requested Tone/rewrite action; disabling a
+        website prevents extension processing there. Your use of a website with
+        the extension remains subject to that website’s terms and privacy
+        policy.
       </p>
       <p>
         The extension also lets you add or remove words from a personal
@@ -126,9 +135,13 @@
         into the sidecar, and the UI retrieves it through local IPC. Packaged
         builds do not use the HTTP handshake for the desktop UI. Chrome
         obtains a scoped extension token from <code>POST /auth/handshake</code>
-        for the pinned Chrome origin. Firefox never receives a handshake
-        token; you pair it with a one-time desktop code through
-        <code>POST /auth/pair</code>. Local development origins can handshake
+        for the pinned Chrome Web Store origin
+        (<code>mpobgieneiepladgdcdmjneggffjaoai</code>). Firefox never receives
+        a handshake token; you pair it with a one-time desktop code through
+        <code>POST /auth/pair</code> (5-minute expiry, 5-failure lockout).
+        Extension tokens are scoped to an allow-list of grammar, dictionary,
+        transform, status, and AI-settings routes and receive HTTP 403 on other
+        protected endpoints. Local development origins can handshake
         only when <code>LEXICON_DEV_ORIGINS=1</code>; packaged builds reject
         those origins. Public probes <code>/health</code> and
         <code>/extension/ping</code> stay open. The API still uses plaintext
@@ -214,14 +227,19 @@
 
       <h2>8. Updates</h2>
       <p>
-        Packaged builds may automatically check for updates. Installing an
+        Packaged <code>.exe</code>, <code>.dmg</code>, and <code>.deb</code>
+        builds may automatically check for updates. Installing an
         available update is optional and occurs only if you choose to install.
         Enabling beta updates only changes which update channel is checked.
-        Packaged builds enable operating-system startup by default and can run
+        Those builds enable operating-system startup by default and can run
         in the system tray while the main editor window is hidden. This can
         allow an update check to occur in the background. The current build
         has no in-app startup toggle; after initial setup, an
-        operating-system startup disable is respected. You can stop using or
+        operating-system startup disable is respected. The Linux
+        <code>.flatpak</code> build stores models and app data in
+        <code>~/.local/share/Lexicon</code>, does not register login autostart,
+        and does not update itself (install the newer <code>.flatpak</code>
+        file to update). You can stop using or
         uninstall Lexicon through the normal operating-system controls.
       </p>
 
@@ -274,8 +292,9 @@
         Windows CUDA, a companion runtime zip from
         github.com/ggml-org/llama.cpp releases, optional Ollama, LM Studio,
         user-configured AI or LanguageTool-compatible
-        endpoints, GitHub for releases/updates and browser-extension
-        distribution, browser extension APIs, websites where the extension is
+        endpoints, Chrome Web Store and Firefox Add-ons for browser-extension
+        distribution, GitHub for releases/updates and source archives, browser
+        extension APIs, websites where the extension is
         enabled, Discord for community support, and libraries listed in the
         project README). GPU pack downloads verify a pinned SHA-256 checksum
         before unpacking and do not send document text. Source installation
