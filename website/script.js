@@ -636,6 +636,81 @@
       }
     }
 
+    const liveBar = card.querySelector('.proofread-live-bar');
+    const previewHeader = card.querySelector('.export-preview-header');
+
+    // Lock bar, header, and preview heights to their tallest state so auto-cycling
+    // themes, formats, and export status pills never push mobile content up or down.
+    function lockExportHeights() {
+      const savedClass = previewBox ? previewBox.className : '';
+      const savedTag = docTag ? docTag.textContent : '';
+      const savedTitle = titleEl ? titleEl.textContent : '';
+      const savedText = textEl ? textEl.textContent : '';
+      const savedMetric = metricsText ? metricsText.textContent : '';
+      const savedStatus = statusBadge ? statusBadge.textContent : '';
+
+      if (liveBar && metricsText) {
+        liveBar.style.minHeight = '';
+        let maxBar = 0;
+        formatKeys.forEach(function (fmt) {
+          metricsText.textContent = formatsData[fmt];
+          maxBar = Math.max(maxBar, liveBar.offsetHeight);
+        });
+        metricsText.textContent = savedMetric;
+        if (maxBar > 0) liveBar.style.minHeight = maxBar + 'px';
+      }
+
+      if (previewHeader && docTag && statusBadge) {
+        previewHeader.style.minHeight = '';
+        let maxHeader = 0;
+        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX...', 'Export Complete \u2713'];
+        themeKeys.forEach(function (key) {
+          docTag.textContent = themesData[key].tag;
+          statusSamples.forEach(function (statusText) {
+            statusBadge.textContent = statusText;
+            maxHeader = Math.max(maxHeader, previewHeader.offsetHeight);
+          });
+        });
+        docTag.textContent = savedTag;
+        statusBadge.textContent = savedStatus;
+        if (maxHeader > 0) previewHeader.style.minHeight = maxHeader + 'px';
+      }
+
+      if (previewBox && titleEl && textEl) {
+        previewBox.style.minHeight = '';
+        let maxPreview = 0;
+        themeKeys.forEach(function (key) {
+          const tData = themesData[key];
+          previewBox.className = 'export-live-snippet-box ' + tData.class;
+          titleEl.textContent = tData.title;
+          textEl.textContent = tData.text;
+          maxPreview = Math.max(maxPreview, previewBox.offsetHeight);
+        });
+        previewBox.className = savedClass;
+        titleEl.textContent = savedTitle;
+        textEl.textContent = savedText;
+        if (maxPreview > 0) previewBox.style.minHeight = maxPreview + 'px';
+      }
+    }
+
+    function scheduleExportHeightLock() {
+      const fontsReady = (document.fonts && document.fonts.ready) || Promise.resolve();
+      const fallback = setTimeout(lockExportHeights, 2000);
+      fontsReady.then(function () {
+        clearTimeout(fallback);
+        lockExportHeights();
+      });
+    }
+
+    let exportResizeTimer = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(exportResizeTimer);
+      exportResizeTimer = setTimeout(scheduleExportHeightLock, 150);
+    });
+
+    lockExportHeights();
+    scheduleExportHeightLock();
+
     formatButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
         updateState(btn.getAttribute('data-format'), activeTheme, true);

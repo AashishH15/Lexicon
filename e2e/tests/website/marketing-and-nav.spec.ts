@@ -163,5 +163,59 @@ for (const width of [320, 440]) {
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#nav-links")).toHaveClass(/\bis-open\b/);
     });
+
+    test("keeps Export & Theme Studio card height stable across all status and theme states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(async () => {
+        const card = document.getElementById("export-demo-card")!;
+        const statusBadge = document.getElementById("export-status-badge")!;
+        const formatBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".export-chip"),
+        );
+        const themeBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".export-preset-chip"),
+        );
+        const statusTexts = [
+          "Ready for 1-click export",
+          "Rendering DOCX...",
+          "Export Complete ✓",
+        ];
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const formatBtn of formatBtns) {
+          for (const themeBtn of themeBtns) {
+            formatBtn.click();
+            themeBtn.click();
+            for (const text of statusTexts) {
+              statusBadge.textContent = text;
+              samples.push({
+                state: `${formatBtn.dataset.format}/${themeBtn.dataset.theme}/${text}`,
+                height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+              });
+            }
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Export card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
+    });
   });
 }

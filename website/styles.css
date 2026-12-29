@@ -1528,6 +1528,12 @@ b,
     padding: 18px 20px 20px;
   }
 
+  .export-preview-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+
   .faq-item summary {
     font-size: 0.98rem;
     padding: 18px 0;
@@ -2199,11 +2205,17 @@ section[id] {
   padding: 16px 20px 20px;
 }
 
+#export-demo-card .proofread-live-bar {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .export-preview-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
   margin-bottom: 14px;
   font-size: 0.82rem;
 }
@@ -2221,6 +2233,8 @@ section[id] {
   background: var(--pale-green-bg);
   padding: 2px 8px;
   border-radius: var(--radius-pill);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .export-chip-group {
