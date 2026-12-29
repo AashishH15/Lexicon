@@ -301,6 +301,82 @@ describe("ContinueGhost suggestion", () => {
     expect(ghostEl(editor)).toBe(null);
     expect(plugin.props.handleKeyDown(editor.view, makeEscEvent())).toBe(false);
   });
+
+  it("inserts a leading space after terminal punctuation and accepts as one undoable edit", async () => {
+    const editor = await mountEditor("<p>Local LLMs.</p>");
+    for (const ending of [".", "!", "?"]) {
+      await act(async () => {
+        editor.commands.setContent(`<p>Local LLMs${ending}</p>`);
+        editor.view.dispatch(closeHistory(editor.state.tr));
+        editor.commands.setContinueSuggestion({
+          pos: endPos(editor),
+          text: "I was testing this.",
+        });
+      });
+      expect(
+        ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+      ).toBe(" I was testing this.");
+
+      await act(async () => {
+        pressKey(editor, "Tab");
+      });
+      expect(editor.getText()).toBe(`Local LLMs${ending} I was testing this.`);
+
+      await act(async () => {
+        editor.commands.undo();
+      });
+      expect(editor.getText()).toBe(`Local LLMs${ending}`);
+    }
+  });
+
+  it("does not add extra spaces when whitespace, punctuation, digits, or non-terminal text abut the cursor", async () => {
+    const editor = await mountEditor("<p>Local LLMs.</p>");
+    const cases = [
+      { html: "<p>Local LLMs.</p>", text: " I was here.", expected: " I was here." },
+      { html: "<p>hel</p>", text: "lo", expected: "lo" },
+      { html: "<p>Local LLMs.</p>", text: ", more", expected: ", more" },
+      { html: "<p>3.</p>", text: "14", expected: "14" },
+      { html: "<p></p>", text: "Start", expected: "Start" },
+    ];
+    for (const testCase of cases) {
+      await act(async () => {
+        editor.commands.setContent(testCase.html);
+        editor.commands.setContinueSuggestion({
+          pos: endPos(editor),
+          text: testCase.text,
+        });
+      });
+      expect(
+        ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+      ).toBe(testCase.expected);
+    }
+  });
+
+  it("preserves a single leading space when restoring after Escape", async () => {
+    const editor = await mountEditor("<p>Local LLMs.</p>");
+    const pos = endPos(editor);
+    await act(async () => {
+      editor.commands.setContinueSuggestion({ pos, text: "I was here." });
+    });
+    expect(
+      ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+    ).toBe(" I was here.");
+    await act(async () => {
+      pressKey(editor, "Escape");
+    });
+    await act(async () => {
+      restoreContinueSuggestion(editor.view, { pos, text: "I was here." });
+    });
+    expect(
+      ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+    ).toBe(" I was here.");
+    await act(async () => {
+      restoreContinueSuggestion(editor.view, { pos, text: " I was here." });
+    });
+    expect(
+      ghostEl(editor)?.querySelector(".lex-continue-text")?.textContent,
+    ).toBe(" I was here.");
+  });
 });
 
 describe("shouldAcceptGhostTab", () => {

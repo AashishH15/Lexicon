@@ -19,6 +19,14 @@ function activeGhost(state) {
   return continueGhostKey.getState(state);
 }
 
+function ensureLeadingSpace(doc, pos, text) {
+  if (!text || /^\s/.test(text) || !/^[\p{L}"'“‘(]/u.test(text)) {
+    return text;
+  }
+  const prevChar = doc.textBetween(Math.max(0, pos - 1), pos, "\n", "\n");
+  return /[.!?…"”’)\]]/.test(prevChar) ? ` ${text}` : text;
+}
+
 export function acceptContinueSuggestion(view) {
   const ghost = activeGhost(view.state);
   if (!ghost || !ghost.text) {
@@ -141,7 +149,10 @@ export const ContinueGhost = Extension.create({
               return null;
             }
             if (meta && meta.set) {
-              return { text: meta.set.text, pos: meta.set.pos };
+              return {
+                text: ensureLeadingSpace(tr.doc, meta.set.pos, meta.set.text),
+                pos: meta.set.pos,
+              };
             }
             // Any edit or cursor move from elsewhere retires the ghost.
             if (tr.docChanged || tr.selectionSet) {
