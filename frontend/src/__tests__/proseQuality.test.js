@@ -687,6 +687,17 @@ describe("checkProseQuality / Repetitive Openers", () => {
     );
     expect(hits).toHaveLength(0);
   });
+
+  it("does not match repetitive openers across newline block boundaries", () => {
+    const unpunctuatedBreak = "The cat sat\nThe dog ran. The bird flew.";
+    const acrossParagraphs = "The cat sat.\nThe dog ran.\nThe bird flew.";
+    for (const text of [unpunctuatedBreak, acrossParagraphs]) {
+      const hits = checkProseQuality(text).filter((m) =>
+        m.message?.toLowerCase().includes("repetitive sentence openers")
+      );
+      expect(hits).toHaveLength(0);
+    }
+  });
 });
 
 describe("extractSentenceContext", () => {
@@ -738,6 +749,16 @@ describe("extractSentenceContext", () => {
     const offset = text.indexOf("Second paragraph");
     const ctx = extractSentenceContext(text, offset);
     expect(ctx.text).toBe("Second paragraph here.");
+  });
+
+  it("stops sentence end at a newline when a paragraph lacks terminal punctuation", () => {
+    const text = "I think this is fine\nNext line.";
+    const ctx = extractSentenceContext(text, text.indexOf("I think"));
+    expect(ctx).toEqual({
+      text: "I think this is fine",
+      offset: 0,
+      length: "I think this is fine".length,
+    });
   });
 });
 
