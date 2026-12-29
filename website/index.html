@@ -803,8 +803,16 @@
             <span class="extension-dl-tag">Firefox Add-ons &middot; In review</span>
           </a>
           <p class="extension-dl-note extension-store-review-note" id="extension-store-review-note">
-            Extension v0.1.1 is awaiting store review — direct install buttons activate as soon as Chrome Web Store and
-            Firefox Add-ons approve.
+            Extension v0.1.1 is awaiting store review — direct store buttons activate once Chrome Web Store and
+            Firefox Add-ons approve. Available now from GitHub Releases
+            (<span id="extension-github-release-tag">pre-release</span>):
+            <a id="dl-extension-chrome-github" href="https://github.com/AashishH15/Lexicon/releases"
+              target="_blank" rel="noopener">Chrome .zip</a>
+            &middot;
+            <a id="dl-extension-firefox-github" href="https://github.com/AashishH15/Lexicon/releases"
+              target="_blank" rel="noopener">Firefox .xpi</a>
+            &middot;
+            <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">All releases</a>
           </p>
           <p class="extension-dl-note">
             Powered by the free Lexicon desktop app (v0.11.0+) running locally on your computer. No Lexicon account or
@@ -880,6 +888,24 @@
                   <li>Open Lexicon <strong>Settings &rarr; Browser Extensions</strong> and generate a one-time pairing code.</li>
                   <li>Click the Lexicon toolbar icon in Firefox and enter that code to pair. Firefox never receives a handshake token.</li>
                   <li>Your pairing persists across restarts until you revoke it in desktop Settings.</li>
+                </ol>
+              </div>
+            </div>
+          </details>
+
+          <details class="faq-item" id="extension-manual-install">
+            <summary>
+              <span>Install manually while stores review</span>
+              <span class="faq-icon" aria-hidden="true">
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <div class="faq-answer-inner">
+                <ol>
+                  <li><strong>Chrome:</strong> Download the <strong>Chrome .zip</strong> above (not the <code>-cws.zip</code> store archive), unzip it, open <kbd>chrome://extensions</kbd>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
+                  <li><strong>Firefox:</strong> Download the <strong>Firefox .xpi</strong> above, open <kbd>about:debugging</kbd> &rarr; <strong>This Firefox</strong> &rarr; <strong>Load Temporary Add-on</strong>, pick the <code>.xpi</code> file, then pair it from desktop <strong>Settings &rarr; Browser Extensions</strong>. Temporary add-ons stay loaded until Firefox closes.</li>
                 </ol>
               </div>
             </div>

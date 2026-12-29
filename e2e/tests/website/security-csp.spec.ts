@@ -255,6 +255,12 @@ test.describe("Website CSP & Hardening", () => {
       draft: false,
       html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.1",
       assets: [
+        {
+          name: "lexicon-chrome-0.11.0-beta.1-cws.zip",
+          download_count: 1,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1-cws.zip",
+        },
         { name: "lexicon-chrome-0.11.0-beta.1.zip", download_count: 2, browser_download_url: validChromeExt },
         {
           name: "lexicon-firefox-0.11.0-beta.1.zip",
@@ -302,6 +308,13 @@ test.describe("Website CSP & Hardening", () => {
     );
     await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
     await expect(page.locator("#extension-store-review-note")).toBeVisible();
+    await expect(page.locator("#extension-github-release-tag")).toHaveText("v0.11.0-beta.1");
+    await expect(page.locator("#dl-extension-chrome-github")).toHaveAttribute("href", validChromeExt);
+    await expect(page.locator("#dl-extension-firefox-github")).toHaveAttribute(
+      "href",
+      "https://github.com/AashishH15/Lexicon/releases",
+    );
+    await expect(page.locator("#extension-manual-install")).toBeVisible();
     await expect(page.locator("#github-stars-count")).toHaveText("42");
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();

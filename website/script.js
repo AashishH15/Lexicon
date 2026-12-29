@@ -8,6 +8,7 @@
  const API_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
+ const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
  const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };
  const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
  ? window.LexiconReleaseUrl.validateGitHubUrl
@@ -207,6 +208,29 @@
   }
   });
 
+  // Fallback GitHub release links shown while store listings are in review.
+  // Never overwrite #dl-extension-chrome or #dl-extension-firefox store buttons.
+  let extensionRelease = latestRelease;
+  if (Array.isArray(releases)) {
+  const withExtension = releases.find(rel => rel.assets && rel.assets.some(a => /^lexicon-(chrome|firefox)-/i.test(a.name)));
+  if (withExtension) extensionRelease = withExtension;
+  }
+  const extensionAssets = extensionRelease.assets || [];
+  const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
+  const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
+  const extensionTagEl = document.getElementById('extension-github-release-tag');
+  const chromeGithubAsset = extensionAssets.find(a => /^lexicon-chrome-(?!.*-cws\.zip$).*\.zip$/i.test(a.name));
+  const firefoxGithubAsset =
+  extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
+  extensionAssets.find(a => /^lexicon-firefox-.*\.zip$/i.test(a.name));
+  const safeChromeGithubUrl = chromeGithubAsset && validateGitHubUrl(chromeGithubAsset.browser_download_url, 'asset');
+  const safeFirefoxGithubUrl = firefoxGithubAsset && validateGitHubUrl(firefoxGithubAsset.browser_download_url, 'asset');
+  if (chromeGithubLink) chromeGithubLink.href = safeChromeGithubUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+  if (firefoxGithubLink) firefoxGithubLink.href = safeFirefoxGithubUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+  if (extensionTagEl && extensionRelease.tag_name && (safeChromeGithubUrl || safeFirefoxGithubUrl)) {
+  extensionTagEl.textContent = extensionRelease.tag_name;
+  }
+
  } catch (err) {
  console.warn('Could not fetch GitHub release details automatically:', err);
  if (primaryDownloadBtn) {
@@ -216,6 +240,10 @@
  releaseVersionText.textContent = 'Latest release on GitHub';
  }
   // Leave the live download count hidden when GitHub is unavailable.
+ const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
+ const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
+ if (chromeGithubLink) chromeGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
+ if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  }
  }
 
@@ -1793,14 +1821,19 @@
     const chromeBtn = document.getElementById('dl-extension-chrome');
     const firefoxBtn = document.getElementById('dl-extension-firefox');
     const reviewNote = document.getElementById('extension-store-review-note');
+    const manualInstall = document.getElementById('extension-manual-install');
     const row = document.querySelector('.extension-downloads');
     if (!chromeBtn || !firefoxBtn || !row) return;
 
     const chromeLive = applyStoreStatus(chromeBtn, EXTENSION_STORE_STATUS.chrome);
     const firefoxLive = applyStoreStatus(firefoxBtn, EXTENSION_STORE_STATUS.firefox);
 
+    const allStoresLive = chromeLive && firefoxLive;
     if (reviewNote) {
-      reviewNote.hidden = chromeLive && firefoxLive;
+      reviewNote.hidden = allStoresLive;
+    }
+    if (manualInstall) {
+      manualInstall.hidden = allStoresLive;
     }
 
     const ua = navigator.userAgent || '';
