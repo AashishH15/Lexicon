@@ -36,9 +36,27 @@ function assertWellFormedXml(xml) {
 }
 
 describe("buildPlainText", () => {
-  it("reproduces grammar-check plain text with block newlines", () => {
+  it("reproduces grammar-check plain text with block newlines and skips code blocks", () => {
     expect(buildPlainText(SAMPLE_HTML)).toBe(
-      "Chapter\nHello bold and italic.\nOne\nTwo\nFirst\nA quote.\nconst x = 1;\nHead\nCell"
+      "Chapter\nHello bold and italic.\nOne\nTwo\nFirst\nA quote.\nHead\nCell"
+    );
+  });
+
+  it("matches buildTextWithMap newline boundaries for code blocks in every position", () => {
+    expect(buildPlainText("<pre><code>only code</code></pre>")).toBe("");
+    expect(buildPlainText("<pre><code>code</code></pre><p>After.</p>")).toBe(
+      "After."
+    );
+    expect(
+      buildPlainText("<p>Before</p><pre><code>code</code></pre><p>After</p>")
+    ).toBe("Before\nAfter");
+    expect(
+      buildPlainText(
+        "<p>Before</p><pre><code>a</code></pre><pre><code>b</code></pre><p>After</p>"
+      )
+    ).toBe("Before\nAfter");
+    expect(buildPlainText("<p>Before</p><pre><code>code</code></pre>")).toBe(
+      "Before"
     );
   });
 
@@ -195,6 +213,33 @@ describe("buildDocx — tracked changes", () => {
     });
     const { files } = await loadDocx(blob);
     expect((files["word/document.xml"].match(/<w:del /g) || []).length).toBe(1);
+  });
+
+  it("keeps tracked changes aligned around code blocks without mutating code", async () => {
+    const html =
+      "<p>teh first</p><pre><code>code line</code></pre><p>teh second</p>";
+    const plain = buildPlainText(html);
+    expect(plain).toBe("teh first\nteh second");
+    const revisions = [
+      { offset: plain.indexOf("teh first"), length: 3, suggestion: "the" },
+      { offset: plain.indexOf("teh second"), length: 3, suggestion: "the" },
+    ];
+    const blob = await buildDocx({
+      html,
+      revisions,
+      author: "Lex",
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    const doc = files["word/document.xml"];
+    assertWellFormedXml(doc);
+    expect((doc.match(/<w:del /g) || []).length).toBe(2);
+    expect((doc.match(/<w:ins /g) || []).length).toBe(2);
+    expect((doc.match(/<w:delText>teh<\/w:delText>/g) || []).length).toBe(2);
+    expect(doc).toContain("<w:t> first</w:t>");
+    expect(doc).toContain("<w:t> second</w:t>");
+    expect(doc).toContain("<w:t>code line</w:t>");
+    expect(doc).not.toContain("<w:delText>code");
   });
 });
 

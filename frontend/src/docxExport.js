@@ -53,7 +53,7 @@ function parseDocument(html) {
 
   function pushRun(run) {
     current.runs.push(run);
-    if (!run.math && !run.image) {
+    if (!run.math && !run.image && !run.code) {
       result.plainText += run.text;
     }
   }
@@ -114,9 +114,9 @@ function parseDocument(html) {
       plainStart: result.plainText.length,
     };
     if (style.type === "code") {
-      // pre > code: collect text directly
+      // pre > code: collect text directly, opaque to grammar-check offsets
       const codeEl = el.querySelector("code") || el;
-      pushRun({ text: codeEl.textContent || "" });
+      pushRun({ text: codeEl.textContent || "", code: true });
     } else if (isBlockMathDiv(el)) {
       // block math contributes no plain text but renders its LaTeX source
       pushRun({
@@ -224,7 +224,13 @@ function parseDocument(html) {
       }
       return;
     }
-    if (tag === "p" || tag === "pre" || /^h[1-6]$/.test(tag) || tag === "hr") {
+    if (tag === "pre") {
+      // Skip pushBoundary so trailing code blocks match buildTextWithMap; the
+      // next non-code block emits the single separating newline.
+      emitParagraph(node, ctx);
+      return;
+    }
+    if (tag === "p" || /^h[1-6]$/.test(tag) || tag === "hr") {
       pushBoundary();
       emitParagraph(node, ctx);
       return;
@@ -356,7 +362,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
   const units = [];
   let pos = paragraph.plainStart;
   for (const run of runs) {
-    if (run.math || run.image || run.marker) {
+    if (run.math || run.image || run.marker || run.code) {
       units.push({ run, start: pos, end: pos, opaque: true });
     } else {
       units.push({ run, start: pos, end: pos + run.text.length });

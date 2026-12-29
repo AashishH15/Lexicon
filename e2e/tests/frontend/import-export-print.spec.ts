@@ -383,4 +383,90 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
       expect(await remoteRequestsFrom(context, html)).toEqual([]);
     });
   });
+
+  test("exports DOCX tracked changes aligned around code blocks without altering code", async ({
+    page,
+    viteServer,
+  }) => {
+    await page.route(
+      (url) =>
+        url.hostname === "127.0.0.1" &&
+        (url.port === "8000" || url.port === "18000") &&
+        url.pathname === "/grammar/check",
+      async (route) => {
+        const req = route.request();
+        const origin = req.headers()["origin"] || "*";
+        const corsHeaders = {
+          "access-control-allow-origin": origin,
+          "access-control-allow-methods": "GET, POST, OPTIONS",
+          "access-control-allow-headers": "Authorization, Content-Type",
+          vary: "Origin",
+        };
+        if (req.method() === "OPTIONS") {
+          await route.fulfill({ status: 204, headers: corsHeaders });
+          return;
+        }
+        const body = req.postDataJSON() as { text?: string };
+        const text = String(body?.text || "");
+        const matches = [];
+        let cursor = 0;
+        while ((cursor = text.indexOf("teh", cursor)) >= 0) {
+          matches.push({
+            offset: cursor,
+            length: 3,
+            message: "Possible spelling mistake found.",
+            replacements: ["the"],
+            category: "TYPOS",
+          });
+          cursor += 3;
+        }
+        await route.fulfill({
+          status: 200,
+          headers: corsHeaders,
+          contentType: "application/json",
+          body: JSON.stringify({ matches }),
+        });
+      },
+    );
+
+    await page.addInitScript(() => {
+      localStorage.setItem("lexicon:aiSetupDone", "true");
+    });
+    await page.goto(viteServer.url);
+    const editor = page.locator(".ProseMirror");
+    await expect(editor).toBeVisible();
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "code-block-track.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        "<p>teh first</p><pre><code>code line</code></pre><p>teh second</p>",
+      ),
+    });
+    await page.getByRole("button", { name: "Import File", exact: true }).click();
+    await expect(editor).toContainText("code line");
+
+    await page
+      .locator('nav[aria-label="Tool actions"] button')
+      .filter({ hasText: /^Proofread/ })
+      .click();
+    await expect(editor.locator(".lex-error")).toHaveCount(2);
+
+    await page.locator('button[aria-label="Import / Export"]').click();
+    await page.getByRole("button", { name: "Export as DOCX…" }).click();
+    await expect(
+      page.getByLabel("Export with Tracked Suggestions"),
+    ).toBeChecked();
+    const downloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Generate .docx" }).click();
+    const files = readZipEntries(await readDownload(await downloadPromise));
+    const xml = files.get("word/document.xml")!.toString("utf8");
+
+    expect((xml.match(/<w:delText>teh<\/w:delText>/g) || []).length).toBe(2);
+    expect(xml).toContain("<w:t> first</w:t>");
+    expect(xml).toContain("<w:t> second</w:t>");
+    expect(xml).toContain("<w:t>code line</w:t>");
+    expect(xml).not.toContain("<w:delText>code");
+  });
 });
