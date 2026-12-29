@@ -211,8 +211,11 @@ test.describe("Website CSP & Hardening", () => {
       "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x86_64.flatpak";
     const validChromeExt =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1.zip";
+    const chromeStoreUrl =
+      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+    const firefoxStoreUrl =
+      "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
     const fallbackLatest = "https://github.com/AashishH15/Lexicon/releases/latest";
-    const fallbackReleases = "https://github.com/AashishH15/Lexicon/releases";
 
     const latestRelease = {
       tag_name: "v0.10.3",
@@ -275,10 +278,13 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-mac-arm64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-x64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
-    await expect(page.locator("#dl-extension-chrome")).toHaveAttribute("href", validChromeExt);
-    await expect(page.locator("#dl-extension-firefox")).toHaveAttribute("href", fallbackReleases);
+    await expect(page.locator("#dl-extension-chrome")).toHaveAttribute("href", chromeStoreUrl);
+    await expect(page.locator("#dl-extension-chrome .extension-dl-tag")).toHaveText(
+      "Chrome Web Store",
+    );
+    await expect(page.locator("#dl-extension-firefox")).toHaveAttribute("href", firefoxStoreUrl);
     await expect(page.locator("#dl-extension-firefox .extension-dl-tag")).toHaveText(
-      ".xpi · temporary add-on",
+      "Firefox Add-ons",
     );
     await expect(page.locator("#github-stars-count")).toHaveText("42");
 

@@ -8,7 +8,6 @@
  const API_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
- const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
  const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
  ? window.LexiconReleaseUrl.validateGitHubUrl
  : function () { return null; };
@@ -207,36 +206,6 @@
   }
   });
 
-  // Browser extension downloads: pick the newest release that actually
-  // carries extension assets (beta releases until the extension goes stable).
-  let extensionRelease = latestRelease;
-  if (Array.isArray(releases)) {
-  const withExtension = releases.find(rel => rel.assets && rel.assets.some(a => /^lexicon-(chrome|firefox)-/i.test(a.name)));
-  if (withExtension) extensionRelease = withExtension;
-  }
-  const extensionAssets = extensionRelease.assets || [];
-  const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
-  const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
-  const chromeExtensionAsset = extensionAssets.find(a => /^lexicon-chrome-.*\.zip$/i.test(a.name));
-  // Prefer a signed/temp .xpi when present; the Firefox build produces an .xpi.
-  const firefoxExtensionAsset =
-  extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
-  extensionAssets.find(a => /^lexicon-firefox-.*\.zip$/i.test(a.name));
-  const safeChromeUrl = chromeExtensionAsset && validateGitHubUrl(chromeExtensionAsset.browser_download_url, 'asset');
-  const safeFirefoxUrl = firefoxExtensionAsset && validateGitHubUrl(firefoxExtensionAsset.browser_download_url, 'asset');
-  if (chromeExtensionBtn) {
-  chromeExtensionBtn.href = safeChromeUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
-  }
-  if (firefoxExtensionBtn) {
-  firefoxExtensionBtn.href = safeFirefoxUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
-  const firefoxTag = firefoxExtensionBtn.querySelector('.extension-dl-tag');
-  if (firefoxTag && safeFirefoxUrl && firefoxExtensionAsset) {
-  firefoxTag.textContent = /\.xpi$/i.test(firefoxExtensionAsset.name)
-  ? '.xpi · temporary add-on'
-  : '.zip · temporary add-on';
-  }
-  }
-
  } catch (err) {
  console.warn('Could not fetch GitHub release details automatically:', err);
  if (primaryDownloadBtn) {
@@ -246,10 +215,6 @@
  releaseVersionText.textContent = 'Latest release on GitHub';
  }
   // Leave the live download count hidden when GitHub is unavailable.
- const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
- const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
- if (chromeExtensionBtn) chromeExtensionBtn.href = FALLBACK_EXTENSION_RELEASES_PAGE;
- if (firefoxExtensionBtn) firefoxExtensionBtn.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  }
  }
 
