@@ -821,8 +821,18 @@
           </div>
 
           <p class="gallery-caption" id="gallery-caption">Desktop Editor: populated Clarity &amp; Tone header, inline code left untouched, and unclipped Review cards.</p>
+          <button type="button" class="gallery-zoom-btn" id="gallery-zoom-btn">Tap image to enlarge</button>
         </div>
       </div>
+      <dialog class="gallery-lightbox" id="gallery-lightbox" aria-label="Full-size screenshot preview">
+        <div class="gallery-lightbox-bar">
+          <span class="gallery-lightbox-title" id="gallery-lightbox-caption"></span>
+          <button type="button" class="gallery-lightbox-close" id="gallery-lightbox-close" aria-label="Close screenshot preview">&times;</button>
+        </div>
+        <div class="gallery-lightbox-scroll">
+          <img id="gallery-lightbox-img" src="assets/gallery-desktop-editor.webp" alt="" width="1920" height="1080" loading="lazy" decoding="async" />
+        </div>
+      </dialog>
     </section>
 
     <!-- Browser Extension Section -->

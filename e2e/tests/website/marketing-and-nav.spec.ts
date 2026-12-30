@@ -430,6 +430,42 @@ test.describe("Website Marketing Pages & Navigation", () => {
 
     await context.close();
   });
+
+  test("opens native gallery lightbox on mobile and ensures 24px footer tap targets", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    const zoomBtn = page.locator("#gallery-zoom-btn");
+    const dialog = page.locator("#gallery-lightbox");
+    await expect(zoomBtn).toBeVisible();
+    await page.locator("#gallery-tab-themes").click();
+    await zoomBtn.click();
+    await expect(dialog).toHaveAttribute("open", "");
+    await expect(page.locator("#gallery-lightbox-img")).toHaveAttribute(
+      "src",
+      /gallery-themes-export\.webp/,
+    );
+    await expect(page.locator("#gallery-lightbox-caption")).toContainText("Dark Slate");
+    await page.locator("#gallery-lightbox-close").click();
+    await expect(dialog).not.toHaveAttribute("open", "");
+
+    const minFooterHeight = await page.evaluate(() =>
+      Math.min(
+        ...Array.from(document.querySelectorAll(".footer-links a")).map(
+          (el) => el.getBoundingClientRect().height,
+        ),
+      ),
+    );
+    expect(minFooterHeight).toBeGreaterThanOrEqual(24);
+  });
 });
 
 for (const width of [320, 440]) {

@@ -2442,6 +2442,43 @@
       });
     });
 
+    const lightbox = document.getElementById('gallery-lightbox');
+    const lightboxImg = document.getElementById('gallery-lightbox-img');
+    const lightboxCaption = document.getElementById('gallery-lightbox-caption');
+    const lightboxClose = document.getElementById('gallery-lightbox-close');
+    const zoomBtn = document.getElementById('gallery-zoom-btn');
+    const mobileQuery = window.matchMedia('(max-width: 640px)');
+
+    function openLightbox() {
+      if (!lightbox || !lightboxImg || typeof lightbox.showModal !== 'function') return;
+      if (!mobileQuery.matches) return;
+      const activePanel = root.querySelector('.gallery-panel.is-active');
+      const img = activePanel ? activePanel.querySelector('img') : null;
+      if (!img) return;
+      lightboxImg.src = img.currentSrc || img.src;
+      lightboxImg.alt = img.alt || '';
+      if (lightboxCaption && captionEl) {
+        lightboxCaption.textContent = captionEl.textContent || '';
+      }
+      lightbox.showModal();
+    }
+
+    if (lightbox) {
+      panels.forEach(function (panel) {
+        const img = panel.querySelector('img');
+        if (img) img.addEventListener('click', openLightbox);
+      });
+      if (zoomBtn) zoomBtn.addEventListener('click', openLightbox);
+      if (lightboxClose) {
+        lightboxClose.addEventListener('click', function () {
+          lightbox.close();
+        });
+      }
+      lightbox.addEventListener('click', function (event) {
+        if (event.target === lightbox) lightbox.close();
+      });
+    }
+
     selectTab(0, false);
   }
 
