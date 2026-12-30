@@ -284,6 +284,7 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-mac-arm64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-x64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
+    await expect(page.locator("#dl-linux-flatpak-beta")).toBeHidden();
     const chromeBtn = page.locator("#dl-extension-chrome");
     await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
     await expect(chromeBtn).toHaveAttribute("tabindex", "-1");
@@ -420,6 +421,82 @@ test.describe("Website CSP & Hardening", () => {
     await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
     await expect(page.locator("#release-version")).toHaveText("Latest version: v0.11.0");
     await expect(page.locator("#beta-release-note")).toBeHidden();
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html resolves Flatpak to newest pre-release with Beta badge when stable lacks it", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const beta10Flatpak =
+      "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/Lexicon_0.11.0-beta.10_x86_64.flatpak";
+    const beta9Flatpak =
+      "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.9/Lexicon_0.11.0-beta.9_x86_64.flatpak";
+    const releases = [
+      {
+        tag_name: "v0.12.0-beta.1",
+        prerelease: true,
+        draft: true,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.12.0-beta.1",
+        assets: [
+          {
+            name: "Lexicon_0.12.0-beta.1_x86_64.flatpak",
+            download_count: 1,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.12.0-beta.1/Lexicon_0.12.0-beta.1_x86_64.flatpak",
+          },
+        ],
+      },
+      {
+        tag_name: "v0.11.0-beta.9",
+        prerelease: true,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.9",
+        assets: [
+          { name: "Lexicon_0.11.0-beta.9_x86_64.flatpak", download_count: 2, browser_download_url: beta9Flatpak },
+        ],
+      },
+      {
+        tag_name: "v0.11.0-beta.10",
+        prerelease: true,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10",
+        assets: [
+          { name: "Lexicon_0.11.0-beta.10_x86_64.flatpak", download_count: 4, browser_download_url: beta10Flatpak },
+        ],
+      },
+      {
+        tag_name: "v0.10.3",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+        assets: [
+          {
+            name: "Lexicon_0.10.3_amd64.deb",
+            download_count: 20,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_amd64.deb",
+          },
+        ],
+      },
+    ];
+
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp, {
+      latest: releases[3],
+      releases,
+      repo: { stargazers_count: 50 },
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await page.click("#platform-toggle");
+    await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", beta10Flatpak);
+    await expect(page.locator("#dl-linux-flatpak-beta")).toBeVisible();
+    await expect(page.locator("#dl-linux-flatpak-beta")).toHaveText("Beta");
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();
     expect(violations).toEqual([]);

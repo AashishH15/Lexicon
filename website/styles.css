@@ -688,6 +688,22 @@ b,
   background: var(--bg-canvas);
 }
 
+.platform-item-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.platform-beta-badge {
+  padding: 1px 6px;
+  font-size: 0.62rem;
+  letter-spacing: 0.05em;
+}
+
+.platform-beta-badge[hidden] {
+  display: none;
+}
+
 .platform-size {
   font-family: var(--font-mono);
   font-size: 0.75rem;

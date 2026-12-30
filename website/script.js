@@ -173,6 +173,24 @@
    return best ? best.release : null;
  }
 
+ function findNewestReleaseWithAsset(releases, key) {
+   if (!Array.isArray(releases)) return null;
+   let best = null;
+   for (const rel of releases) {
+     if (!rel || rel.draft) continue;
+     const asset = matchAsset(rel.assets || [], key);
+     if (!asset) continue;
+     const safeUrl = validateGitHubUrl(asset.browser_download_url, 'asset');
+     if (!safeUrl) continue;
+     const ver = parseSemver(rel.tag_name);
+     if (!ver) continue;
+     if (!best || compareSemver(ver, best.ver) > 0) {
+       best = { release: rel, assetUrl: safeUrl, ver };
+     }
+   }
+   return best;
+ }
+
  function matchAsset(assets, key) {
  if (!assets || !assets.length) return null;
 
@@ -304,13 +322,29 @@
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
+  const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
   ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'].forEach(key => {
   const asset = matchAsset(latestAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
-  if (el) {
+  if (!el) return;
   const safeAssetUrl = asset && validateGitHubUrl(asset.browser_download_url, 'asset');
-  el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
+  if (key === 'linux_flatpak') {
+    if (safeAssetUrl) {
+      el.href = safeAssetUrl;
+      if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
+    } else {
+      const fallbackFlatpak = findNewestReleaseWithAsset(releases, 'linux_flatpak');
+      if (fallbackFlatpak) {
+        el.href = fallbackFlatpak.assetUrl;
+        if (flatpakBetaBadge) flatpakBetaBadge.hidden = !fallbackFlatpak.release.prerelease;
+      } else {
+        el.href = FALLBACK_RELEASE_PAGE;
+        if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
+      }
+    }
+    return;
   }
+  el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
   });
 
   // Fallback GitHub release links shown while store listings are in review.
@@ -351,6 +385,8 @@
  if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  const betaReleaseNote = document.getElementById('beta-release-note');
  if (betaReleaseNote) betaReleaseNote.hidden = true;
+ const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
+ if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
  }
  }
 
