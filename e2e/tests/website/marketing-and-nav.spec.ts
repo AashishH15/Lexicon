@@ -390,6 +390,25 @@ test.describe("Website Marketing Pages & Navigation", () => {
       await expect(menu).not.toHaveClass(/\bactive\b/);
       await expect(toggle).toBeFocused();
     }
+
+    await page.setViewportSize({ width: 320, height: 640 });
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await page.click("#platform-toggle");
+    const mobileMenu = await page.evaluate(() => {
+      const m = document.getElementById("platform-menu")!.getBoundingClientRect();
+      const nav = document.getElementById("navbar")!.getBoundingClientRect();
+      return {
+        top: Math.round(m.top),
+        bottom: Math.round(m.bottom),
+        navBottom: Math.round(nav.bottom),
+        innerHeight: window.innerHeight,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      };
+    });
+    expect(mobileMenu.top).toBeGreaterThanOrEqual(mobileMenu.navBottom);
+    expect(mobileMenu.bottom).toBeLessThanOrEqual(mobileMenu.innerHeight);
+    expect(mobileMenu.scrollWidth).toBeLessThanOrEqual(mobileMenu.innerWidth);
   });
 
   test("gives hero preview link an accessible name and pauses video under reduced motion", async ({

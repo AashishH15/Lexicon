@@ -429,11 +429,14 @@
  if (!platformToggleBtn || !platformMenu || !platformMenu.classList.contains('active')) return;
  platformMenu.classList.remove('open-up');
  platformMenu.style.removeProperty('--platform-menu-max-h');
- const toggleRect = platformToggleBtn.getBoundingClientRect();
+ const anchorEl = platformMenu.offsetParent || platformToggleBtn;
+ const anchorRect = anchorEl.getBoundingClientRect();
  const menuHeight = platformMenu.scrollHeight;
  const margin = 16;
- const spaceBelow = window.innerHeight - toggleRect.bottom - margin;
- const spaceAbove = toggleRect.top - margin;
+ const navEl = document.getElementById('navbar');
+ const navBottom = navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0;
+ const spaceBelow = window.innerHeight - anchorRect.bottom - margin - 8;
+ const spaceAbove = anchorRect.top - navBottom - margin - 8;
  if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
  platformMenu.classList.add('open-up');
  platformMenu.style.setProperty('--platform-menu-max-h', Math.max(160, Math.floor(spaceAbove)) + 'px');
