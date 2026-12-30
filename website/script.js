@@ -54,7 +54,18 @@
  }
 
  
+ function isMobileOrTabletDevice() {
+ const ua = navigator.userAgent || '';
+ if (/Windows/i.test(ua) && !/Windows Phone/i.test(ua)) return false;
+ if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) return true;
+ // iPadOS Safari reports a desktop Macintosh UA with multi-touch points.
+ return /Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+ }
+
  async function detectEnvironment() {
+ if (isMobileOrTabletDevice()) {
+ return { key: 'desktop_overview', label: 'View desktop downloads', isMobileOrTablet: true };
+ }
  const ua = navigator.userAgent || '';
  const isWin = /Windows|Win32|Win64/i.test(ua);
  const isMac = /Macintosh|Mac OS X/i.test(ua);
@@ -203,6 +214,24 @@
       primaryDownloadText.textContent = env.label;
     }
 
+    const mobileNote = document.querySelector('.hero-mobile-note');
+    if (env.isMobileOrTablet) {
+      if (mobileNote) mobileNote.classList.add('is-visible');
+      if (primaryDownloadBtn) {
+        primaryDownloadBtn.href = '#platform-toggle';
+        primaryDownloadBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (platformMenu && !platformMenu.classList.contains('active')) {
+            platformMenu.classList.add('active');
+          }
+          if (platformToggleBtn && typeof platformToggleBtn.scrollIntoView === 'function') {
+            platformToggleBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          }
+        });
+      }
+    }
+
     try {
       const [latestRes, allRes] = await Promise.all([
         fetch(API_LATEST_RELEASE_URL).catch(() => null),
@@ -269,7 +298,7 @@
  }
 
  const matchedPrimary = matchAsset(latestAssets, env.key);
- if (primaryDownloadBtn) {
+ if (primaryDownloadBtn && !env.isMobileOrTablet) {
  const assetUrl = matchedPrimary && validateGitHubUrl(matchedPrimary.browser_download_url, 'asset');
  const pageUrl = validateGitHubUrl(latestRelease.html_url, 'page');
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
@@ -309,7 +338,7 @@
 
  } catch (err) {
  console.warn('Could not fetch GitHub release details automatically:', err);
- if (primaryDownloadBtn) {
+ if (primaryDownloadBtn && !env.isMobileOrTablet) {
  primaryDownloadBtn.href = FALLBACK_RELEASE_PAGE;
  }
  if (releaseVersionText) {

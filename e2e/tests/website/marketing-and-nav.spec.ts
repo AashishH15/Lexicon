@@ -205,6 +205,120 @@ test.describe("Website Marketing Pages & Navigation", () => {
       expect(Math.max(...shellHeights) - Math.min(...shellHeights)).toBe(0);
     }
   });
+
+  test("shows desktop-downloads CTA and mobile note on phones and tablets, not Windows touch laptops", async ({
+    browser,
+    websiteServer,
+  }) => {
+    const cases = [
+      {
+        name: "iPhone 13",
+        viewport: { width: 390, height: 664 },
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        maxTouchPoints: 5,
+        expectMobileCta: true,
+      },
+      {
+        name: "iPad Pro 11",
+        viewport: { width: 834, height: 1194 },
+        ua: "Mozilla/5.0 (iPad; CPU OS 12_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+        maxTouchPoints: 5,
+        expectMobileCta: true,
+      },
+      {
+        name: "iPadOS desktop UA",
+        viewport: { width: 1024, height: 768 },
+        ua: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
+        maxTouchPoints: 5,
+        expectMobileCta: true,
+      },
+      {
+        name: "Pixel 5",
+        viewport: { width: 393, height: 727 },
+        ua: "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36",
+        maxTouchPoints: 5,
+        expectMobileCta: true,
+      },
+      {
+        name: "Windows touch laptop",
+        viewport: { width: 1366, height: 768 },
+        ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+        maxTouchPoints: 10,
+        expectMobileCta: false,
+      },
+    ];
+
+    const latestMock = {
+      tag_name: "v0.10.3",
+      html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+      assets: [
+        {
+          name: "Lexicon_0.10.3_x64-setup.exe",
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x64-setup.exe",
+        },
+        {
+          name: "Lexicon_0.10.3_aarch64.dmg",
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_aarch64.dmg",
+        },
+      ],
+    };
+
+    for (const c of cases) {
+      const context = await browser.newContext({
+        viewport: c.viewport,
+        userAgent: c.ua,
+      });
+      await context.addInitScript((points) => {
+        Object.defineProperty(navigator, "maxTouchPoints", {
+          configurable: true,
+          get: () => points,
+        });
+      }, c.maxTouchPoints);
+      const page = await context.newPage();
+      await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+      await page.route("https://api.github.com/**", (route) => {
+        if (route.request().url().endsWith("/releases/latest")) {
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(latestMock),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([latestMock]),
+        });
+      });
+
+      await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+      if (c.expectMobileCta) {
+        await expect(page.locator("#primary-download-text"), c.name).toHaveText(
+          "View desktop downloads",
+        );
+        await expect(page.locator("#primary-download-btn"), c.name).toHaveAttribute(
+          "href",
+          "#platform-toggle",
+        );
+        await expect(page.locator(".hero-mobile-note"), c.name).toBeVisible();
+      } else {
+        await expect(page.locator("#primary-download-text"), c.name).toHaveText(
+          "Download for Windows (x64)",
+        );
+        await expect(page.locator("#primary-download-btn"), c.name).toHaveAttribute(
+          "href",
+          latestMock.assets[0].browser_download_url,
+        );
+        await expect(page.locator(".hero-mobile-note"), c.name).toBeHidden();
+      }
+      await context.close();
+    }
+  });
 });
 
 for (const width of [320, 440]) {

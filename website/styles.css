@@ -602,6 +602,12 @@ b,
   max-width: 34rem;
 }
 
+.hero-mobile-note.is-visible {
+  display: block;
+  margin-left: auto;
+  margin-right: auto;
+}
+
 .hero-mobile-note a {
   color: var(--pale-blue-text);
   text-decoration: underline;
