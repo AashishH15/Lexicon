@@ -97,6 +97,12 @@ html {
   scroll-behavior: smooth;
   color-scheme: light;
   overflow-x: clip;
+  caret-color: var(--text-primary);
+}
+
+::selection {
+  background: #E9DEC5;
+  color: var(--text-primary);
 }
 
 /* Lenis smooth scroll: neutralize native smooth once Lenis takes over */
@@ -1314,7 +1320,7 @@ b,
   font-family: var(--font-sans);
   font-weight: 600;
   font-size: 1rem;
-  margin: 12px 0 8px;
+  margin: 0 0 8px;
 }
 
 .setup-step-box p {
@@ -3657,13 +3663,6 @@ section[id] {
   border-color: var(--border-dark);
   box-shadow: var(--shadow-card-hover);
   transform: translateY(-3px);
-}
-
-/* Local AI Ecosystem Section */
-.ecosystem-section-wrap {
-  margin-top: 36px;
-  padding-top: 32px;
-  border-top: 1px solid var(--border-color);
 }
 
 /* Extension Grid Balanced Layout */

@@ -209,7 +209,7 @@ for (const width of [320, 440]) {
         );
         const statusTexts = [
           "Ready for 1-click export",
-          "Rendering DOCX...",
+          "Rendering DOCX…",
           "Export Complete ✓",
         ];
         const samples: Array<{ state: string; height: number }> = [];

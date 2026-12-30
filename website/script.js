@@ -693,7 +693,7 @@
       setTimeout(function () {
         progressFill.style.transition = 'width 0.8s ease';
         progressFill.style.width = '100%';
-        if (statusBadge) statusBadge.textContent = 'Rendering ' + fmtKey.toUpperCase() + '...';
+        if (statusBadge) statusBadge.textContent = 'Rendering ' + fmtKey.toUpperCase() + '\u2026';
         setTimeout(function () {
           if (statusBadge) statusBadge.textContent = 'Export Complete ✓';
           setTimeout(function () {
@@ -770,7 +770,7 @@
       if (previewHeader && docTag && statusBadge) {
         previewHeader.style.minHeight = '';
         let maxHeader = 0;
-        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX...', 'Export Complete \u2713'];
+        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX\u2026', 'Export Complete \u2713'];
         themeKeys.forEach(function (key) {
           docTag.textContent = themesData[key].tag;
           statusSamples.forEach(function (statusText) {
@@ -1456,7 +1456,7 @@
       if (statusBadge) {
         statusBadge.textContent = isUserClick
           ? 'Lex \u00B7 ' + toolKey.charAt(0).toUpperCase() + toolKey.slice(1)
-          : 'Lex Rewriting...';
+          : 'Lex Rewriting\u2026';
       }
 
       if (isUserClick && autoTimer) {
@@ -1515,7 +1515,7 @@
       await sleepMs(800);
       if (token !== introToken) return;
 
-      if (statusBadge) statusBadge.textContent = 'Typing Draft...';
+      if (statusBadge) statusBadge.textContent = 'Typing Draft\u2026';
       await typeString('The algorithm works ', 32);
       if (token !== introToken) return;
 
