@@ -468,6 +468,18 @@ test.describe("Website CSP & Hardening", () => {
         html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10",
         assets: [
           { name: "Lexicon_0.11.0-beta.10_x86_64.flatpak", download_count: 4, browser_download_url: beta10Flatpak },
+          {
+            name: "lexicon-chrome-0.1.0.zip",
+            download_count: 3,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/lexicon-chrome-0.1.0.zip",
+          },
+          {
+            name: "lexicon-firefox-0.1.0.xpi",
+            download_count: 3,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/lexicon-firefox-0.1.0.xpi",
+          },
         ],
       },
       {
@@ -497,6 +509,8 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", beta10Flatpak);
     await expect(page.locator("#dl-linux-flatpak-beta")).toBeVisible();
     await expect(page.locator("#dl-linux-flatpak-beta")).toHaveText("Beta");
+    await expect(page.locator("#extension-github-pkg-version")).toHaveText("Earlier v0.1.0");
+    await expect(page.locator("#extension-github-release-tag")).toHaveText("v0.11.0-beta.10");
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();
     expect(violations).toEqual([]);

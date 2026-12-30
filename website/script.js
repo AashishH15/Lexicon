@@ -358,6 +358,7 @@
   const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
   const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
   const extensionTagEl = document.getElementById('extension-github-release-tag');
+  const extensionPkgVersionEl = document.getElementById('extension-github-pkg-version');
   const chromeGithubAsset = extensionAssets.find(a => /^lexicon-chrome-(?!.*-cws\.zip$).*\.zip$/i.test(a.name));
   const firefoxGithubAsset =
   extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
@@ -368,6 +369,17 @@
   if (firefoxGithubLink) firefoxGithubLink.href = safeFirefoxGithubUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
   if (extensionTagEl && extensionRelease.tag_name && (safeChromeGithubUrl || safeFirefoxGithubUrl)) {
   extensionTagEl.textContent = extensionRelease.tag_name;
+  }
+  const matchedExtAsset = (safeChromeGithubUrl && chromeGithubAsset) || (safeFirefoxGithubUrl && firefoxGithubAsset) || null;
+  if (extensionPkgVersionEl && matchedExtAsset) {
+    const verMatch = /^lexicon-(?:chrome|firefox)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.(?:zip|xpi)$/i.exec(matchedExtAsset.name);
+    if (verMatch) {
+      const pkgVer = verMatch[1];
+      const pkgSemver = parseSemver(pkgVer);
+      const targetSemver = parseSemver('0.1.1');
+      const isOlder = pkgSemver && targetSemver && compareSemver(pkgSemver, targetSemver) < 0;
+      extensionPkgVersionEl.textContent = (isOlder ? 'Earlier v' : 'v') + pkgVer;
+    }
   }
 
  } catch (err) {
