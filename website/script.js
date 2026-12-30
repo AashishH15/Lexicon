@@ -110,6 +110,58 @@
  }
 
  
+ const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+ function parseSemver(value) {
+   if (typeof value !== 'string') return null;
+   const match = SEMVER_RE.exec(value.trim());
+   if (!match) return null;
+   return {
+     major: Number(match[1]),
+     minor: Number(match[2]),
+     patch: Number(match[3]),
+     prerelease: match[4] ? match[4].split('.') : [],
+   };
+ }
+
+ function compareSemver(left, right) {
+   if (left.major !== right.major) return left.major < right.major ? -1 : 1;
+   if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1;
+   if (left.patch !== right.patch) return left.patch < right.patch ? -1 : 1;
+   const pa = left.prerelease;
+   const pb = right.prerelease;
+   if (pa.length === 0 && pb.length === 0) return 0;
+   if (pa.length === 0) return 1;
+   if (pb.length === 0) return -1;
+   const len = Math.min(pa.length, pb.length);
+   for (let i = 0; i < len; i++) {
+     if (pa[i] === pb[i]) continue;
+     const na = /^\d+$/.test(pa[i]);
+     const nb = /^\d+$/.test(pb[i]);
+     if (na && nb) return Number(pa[i]) < Number(pb[i]) ? -1 : 1;
+     if (na !== nb) return na ? -1 : 1;
+     return pa[i] < pb[i] ? -1 : 1;
+   }
+   if (pa.length === pb.length) return 0;
+   return pa.length < pb.length ? -1 : 1;
+ }
+
+ function findNewerBetaRelease(releases, stableTagName) {
+   if (!Array.isArray(releases)) return null;
+   const stableVer = parseSemver(stableTagName);
+   let best = null;
+   for (const rel of releases) {
+     if (!rel || rel.draft || !rel.prerelease) continue;
+     const ver = parseSemver(rel.tag_name);
+     if (!ver) continue;
+     if (stableVer && compareSemver(ver, stableVer) <= 0) continue;
+     if (!best || compareSemver(ver, best.ver) > 0) {
+       best = { release: rel, ver };
+     }
+   }
+   return best ? best.release : null;
+ }
+
  function matchAsset(assets, key) {
  if (!assets || !assets.length) return null;
 
@@ -177,6 +229,20 @@
 
  if (releaseVersionText) {
  releaseVersionText.textContent = `Latest version: ${tagName}`;
+ }
+
+ const betaReleaseNote = document.getElementById('beta-release-note');
+ const betaReleaseLink = document.getElementById('beta-release-link');
+ const newerBeta = findNewerBetaRelease(releases, tagName);
+ if (betaReleaseNote && betaReleaseLink) {
+   if (newerBeta) {
+     const safeBetaUrl = validateGitHubUrl(newerBeta.html_url, 'page');
+     betaReleaseLink.textContent = newerBeta.tag_name;
+     betaReleaseLink.href = safeBetaUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+     betaReleaseNote.hidden = false;
+   } else {
+     betaReleaseNote.hidden = true;
+   }
  }
 
  let totalDownloads = 0;
@@ -254,6 +320,8 @@
  const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
  if (chromeGithubLink) chromeGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
+ const betaReleaseNote = document.getElementById('beta-release-note');
+ if (betaReleaseNote) betaReleaseNote.hidden = true;
  }
  }
 

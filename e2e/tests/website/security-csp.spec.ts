@@ -315,7 +315,111 @@ test.describe("Website CSP & Hardening", () => {
       "https://github.com/AashishH15/Lexicon/releases",
     );
     await expect(page.locator("#extension-manual-install")).toBeVisible();
+    await expect(page.locator("#beta-release-note")).toBeVisible();
+    await expect(page.locator("#beta-release-note .beta-release-badge")).toHaveText("Beta");
+    await expect(page.locator("#beta-release-link")).toHaveText("v0.11.0-beta.1");
+    await expect(page.locator("#beta-release-link")).toHaveAttribute(
+      "href",
+      "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.1",
+    );
     await expect(page.locator("#github-stars-count")).toHaveText("42");
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html picks the highest published beta via semver and hides it once stable catches up", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const fallbackReleases = "https://github.com/AashishH15/Lexicon/releases";
+    const releasesWithNewerBeta = [
+      {
+        tag_name: "v0.12.0-beta.1",
+        prerelease: true,
+        draft: true,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.12.0-beta.1",
+        assets: [],
+      },
+      {
+        tag_name: "v0.11.0-beta.9",
+        prerelease: true,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.9",
+        assets: [],
+      },
+      {
+        tag_name: "v0.11.0-beta.10",
+        prerelease: true,
+        draft: false,
+        html_url: "https://evil.example/Lexicon/releases/tag/v0.11.0-beta.10",
+        assets: [],
+      },
+      {
+        tag_name: "v0.10.3",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+        assets: [],
+      },
+    ];
+
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp, {
+      latest: releasesWithNewerBeta[3],
+      releases: releasesWithNewerBeta,
+      repo: { stargazers_count: 50 },
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await expect(page.locator("#release-version")).toHaveText("Latest version: v0.10.3");
+    await expect(page.locator("#beta-release-note")).toBeVisible();
+    await expect(page.locator("#beta-release-link")).toHaveText("v0.11.0-beta.10");
+    await expect(page.locator("#beta-release-link")).toHaveAttribute("href", fallbackReleases);
+
+    await page.route("https://api.github.com/**", (route) => {
+      const url = route.request().url();
+      if (url.endsWith("/releases/latest")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            tag_name: "v0.11.0",
+            prerelease: false,
+            draft: false,
+            html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0",
+            assets: [],
+          }),
+        });
+      }
+      if (url.endsWith("/releases")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            {
+              tag_name: "v0.11.0",
+              prerelease: false,
+              draft: false,
+              html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0",
+              assets: [],
+            },
+            releasesWithNewerBeta[2],
+          ]),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ stargazers_count: 50 }),
+      });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await expect(page.locator("#release-version")).toHaveText("Latest version: v0.11.0");
+    await expect(page.locator("#beta-release-note")).toBeHidden();
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();
     expect(violations).toEqual([]);
