@@ -9,6 +9,17 @@
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
  const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
+ const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };
+ const EXTENSION_STORE_LISTINGS = {
+   chrome: {
+     label: 'Chrome Web Store',
+     url: 'https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai',
+   },
+   firefox: {
+     label: 'Firefox Add-ons',
+     url: 'https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/',
+   },
+ };
  const validateGitHubUrl = (window.LexiconReleaseUrl && window.LexiconReleaseUrl.validateGitHubUrl)
  ? window.LexiconReleaseUrl.validateGitHubUrl
  : function () { return null; };
@@ -99,6 +110,58 @@
  }
 
  
+ const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z.-]+)?$/;
+
+ function parseSemver(value) {
+   if (typeof value !== 'string') return null;
+   const match = SEMVER_RE.exec(value.trim());
+   if (!match) return null;
+   return {
+     major: Number(match[1]),
+     minor: Number(match[2]),
+     patch: Number(match[3]),
+     prerelease: match[4] ? match[4].split('.') : [],
+   };
+ }
+
+ function compareSemver(left, right) {
+   if (left.major !== right.major) return left.major < right.major ? -1 : 1;
+   if (left.minor !== right.minor) return left.minor < right.minor ? -1 : 1;
+   if (left.patch !== right.patch) return left.patch < right.patch ? -1 : 1;
+   const pa = left.prerelease;
+   const pb = right.prerelease;
+   if (pa.length === 0 && pb.length === 0) return 0;
+   if (pa.length === 0) return 1;
+   if (pb.length === 0) return -1;
+   const len = Math.min(pa.length, pb.length);
+   for (let i = 0; i < len; i++) {
+     if (pa[i] === pb[i]) continue;
+     const na = /^\d+$/.test(pa[i]);
+     const nb = /^\d+$/.test(pb[i]);
+     if (na && nb) return Number(pa[i]) < Number(pb[i]) ? -1 : 1;
+     if (na !== nb) return na ? -1 : 1;
+     return pa[i] < pb[i] ? -1 : 1;
+   }
+   if (pa.length === pb.length) return 0;
+   return pa.length < pb.length ? -1 : 1;
+ }
+
+ function findNewerBetaRelease(releases, stableTagName) {
+   if (!Array.isArray(releases)) return null;
+   const stableVer = parseSemver(stableTagName);
+   let best = null;
+   for (const rel of releases) {
+     if (!rel || rel.draft || !rel.prerelease) continue;
+     const ver = parseSemver(rel.tag_name);
+     if (!ver) continue;
+     if (stableVer && compareSemver(ver, stableVer) <= 0) continue;
+     if (!best || compareSemver(ver, best.ver) > 0) {
+       best = { release: rel, ver };
+     }
+   }
+   return best ? best.release : null;
+ }
+
  function matchAsset(assets, key) {
  if (!assets || !assets.length) return null;
 
@@ -108,6 +171,9 @@
 
  if (key === 'linux_x64') {
  return name.endsWith('.deb') || (name.includes('linux') && name.endsWith('.tar.gz'));
+ }
+ if (key === 'linux_flatpak') {
+ return name.endsWith('.flatpak') && (name.includes('x86_64') || name.includes('x64'));
  }
  if (key === 'win_x64') {
  return name.endsWith('.exe') && name.includes('x64');
@@ -158,11 +224,25 @@
       }
       if (!latestRelease) throw new Error("Could not fetch release info from GitHub API");
 
-      const tagName = latestRelease.tag_name || 'v0.9.0';
+      const tagName = latestRelease.tag_name || 'v0.11.0';
       const latestAssets = latestRelease.assets || [];
 
  if (releaseVersionText) {
  releaseVersionText.textContent = `Latest version: ${tagName}`;
+ }
+
+ const betaReleaseNote = document.getElementById('beta-release-note');
+ const betaReleaseLink = document.getElementById('beta-release-link');
+ const newerBeta = findNewerBetaRelease(releases, tagName);
+ if (betaReleaseNote && betaReleaseLink) {
+   if (newerBeta) {
+     const safeBetaUrl = validateGitHubUrl(newerBeta.html_url, 'page');
+     betaReleaseLink.textContent = newerBeta.tag_name;
+     betaReleaseLink.href = safeBetaUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+     betaReleaseNote.hidden = false;
+   } else {
+     betaReleaseNote.hidden = true;
+   }
  }
 
  let totalDownloads = 0;
@@ -195,7 +275,7 @@
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
-  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64'].forEach(key => {
+  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'].forEach(key => {
   const asset = matchAsset(latestAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
   if (el) {
@@ -204,34 +284,27 @@
   }
   });
 
-  // Browser extension downloads: pick the newest release that actually
-  // carries extension assets (beta releases until the extension goes stable).
+  // Fallback GitHub release links shown while store listings are in review.
+  // Never overwrite #dl-extension-chrome or #dl-extension-firefox store buttons.
   let extensionRelease = latestRelease;
   if (Array.isArray(releases)) {
   const withExtension = releases.find(rel => rel.assets && rel.assets.some(a => /^lexicon-(chrome|firefox)-/i.test(a.name)));
   if (withExtension) extensionRelease = withExtension;
   }
   const extensionAssets = extensionRelease.assets || [];
-  const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
-  const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
-  const chromeExtensionAsset = extensionAssets.find(a => /^lexicon-chrome-.*\.zip$/i.test(a.name));
-  // Prefer a signed/temp .xpi when present; the Firefox build produces an .xpi.
-  const firefoxExtensionAsset =
+  const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
+  const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
+  const extensionTagEl = document.getElementById('extension-github-release-tag');
+  const chromeGithubAsset = extensionAssets.find(a => /^lexicon-chrome-(?!.*-cws\.zip$).*\.zip$/i.test(a.name));
+  const firefoxGithubAsset =
   extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
   extensionAssets.find(a => /^lexicon-firefox-.*\.zip$/i.test(a.name));
-  const safeChromeUrl = chromeExtensionAsset && validateGitHubUrl(chromeExtensionAsset.browser_download_url, 'asset');
-  const safeFirefoxUrl = firefoxExtensionAsset && validateGitHubUrl(firefoxExtensionAsset.browser_download_url, 'asset');
-  if (chromeExtensionBtn) {
-  chromeExtensionBtn.href = safeChromeUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
-  }
-  if (firefoxExtensionBtn) {
-  firefoxExtensionBtn.href = safeFirefoxUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
-  const firefoxTag = firefoxExtensionBtn.querySelector('.extension-dl-tag');
-  if (firefoxTag && safeFirefoxUrl && firefoxExtensionAsset) {
-  firefoxTag.textContent = /\.xpi$/i.test(firefoxExtensionAsset.name)
-  ? '.xpi · temporary add-on'
-  : '.zip · temporary add-on';
-  }
+  const safeChromeGithubUrl = chromeGithubAsset && validateGitHubUrl(chromeGithubAsset.browser_download_url, 'asset');
+  const safeFirefoxGithubUrl = firefoxGithubAsset && validateGitHubUrl(firefoxGithubAsset.browser_download_url, 'asset');
+  if (chromeGithubLink) chromeGithubLink.href = safeChromeGithubUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+  if (firefoxGithubLink) firefoxGithubLink.href = safeFirefoxGithubUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+  if (extensionTagEl && extensionRelease.tag_name && (safeChromeGithubUrl || safeFirefoxGithubUrl)) {
+  extensionTagEl.textContent = extensionRelease.tag_name;
   }
 
  } catch (err) {
@@ -243,10 +316,12 @@
  releaseVersionText.textContent = 'Latest release on GitHub';
  }
   // Leave the live download count hidden when GitHub is unavailable.
- const chromeExtensionBtn = document.getElementById('dl-extension-chrome');
- const firefoxExtensionBtn = document.getElementById('dl-extension-firefox');
- if (chromeExtensionBtn) chromeExtensionBtn.href = FALLBACK_EXTENSION_RELEASES_PAGE;
- if (firefoxExtensionBtn) firefoxExtensionBtn.href = FALLBACK_EXTENSION_RELEASES_PAGE;
+ const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
+ const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
+ if (chromeGithubLink) chromeGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
+ if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
+ const betaReleaseNote = document.getElementById('beta-release-note');
+ if (betaReleaseNote) betaReleaseNote.hidden = true;
  }
  }
 
@@ -668,6 +743,81 @@
       }
     }
 
+    const liveBar = card.querySelector('.proofread-live-bar');
+    const previewHeader = card.querySelector('.export-preview-header');
+
+    // Lock bar, header, and preview heights to their tallest state so auto-cycling
+    // themes, formats, and export status pills never push mobile content up or down.
+    function lockExportHeights() {
+      const savedClass = previewBox ? previewBox.className : '';
+      const savedTag = docTag ? docTag.textContent : '';
+      const savedTitle = titleEl ? titleEl.textContent : '';
+      const savedText = textEl ? textEl.textContent : '';
+      const savedMetric = metricsText ? metricsText.textContent : '';
+      const savedStatus = statusBadge ? statusBadge.textContent : '';
+
+      if (liveBar && metricsText) {
+        liveBar.style.minHeight = '';
+        let maxBar = 0;
+        formatKeys.forEach(function (fmt) {
+          metricsText.textContent = formatsData[fmt];
+          maxBar = Math.max(maxBar, liveBar.offsetHeight);
+        });
+        metricsText.textContent = savedMetric;
+        if (maxBar > 0) liveBar.style.minHeight = maxBar + 'px';
+      }
+
+      if (previewHeader && docTag && statusBadge) {
+        previewHeader.style.minHeight = '';
+        let maxHeader = 0;
+        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX...', 'Export Complete \u2713'];
+        themeKeys.forEach(function (key) {
+          docTag.textContent = themesData[key].tag;
+          statusSamples.forEach(function (statusText) {
+            statusBadge.textContent = statusText;
+            maxHeader = Math.max(maxHeader, previewHeader.offsetHeight);
+          });
+        });
+        docTag.textContent = savedTag;
+        statusBadge.textContent = savedStatus;
+        if (maxHeader > 0) previewHeader.style.minHeight = maxHeader + 'px';
+      }
+
+      if (previewBox && titleEl && textEl) {
+        previewBox.style.minHeight = '';
+        let maxPreview = 0;
+        themeKeys.forEach(function (key) {
+          const tData = themesData[key];
+          previewBox.className = 'export-live-snippet-box ' + tData.class;
+          titleEl.textContent = tData.title;
+          textEl.textContent = tData.text;
+          maxPreview = Math.max(maxPreview, previewBox.offsetHeight);
+        });
+        previewBox.className = savedClass;
+        titleEl.textContent = savedTitle;
+        textEl.textContent = savedText;
+        if (maxPreview > 0) previewBox.style.minHeight = maxPreview + 'px';
+      }
+    }
+
+    function scheduleExportHeightLock() {
+      const fontsReady = (document.fonts && document.fonts.ready) || Promise.resolve();
+      const fallback = setTimeout(lockExportHeights, 2000);
+      fontsReady.then(function () {
+        clearTimeout(fallback);
+        lockExportHeights();
+      });
+    }
+
+    let exportResizeTimer = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(exportResizeTimer);
+      exportResizeTimer = setTimeout(scheduleExportHeightLock, 150);
+    });
+
+    lockExportHeights();
+    scheduleExportHeightLock();
+
     formatButtons.forEach(function (btn) {
       btn.addEventListener('click', function () {
         updateState(btn.getAttribute('data-format'), activeTheme, true);
@@ -896,22 +1046,56 @@
       }, 4200);
     }
 
-    // Lock the page to its tallest state (the Mono / Code typography wraps
-    // the widest and renders tallest), so switching presets never resizes
-    // the widget. Measured across every typography stack rather than
-    // hardcoded, so OS font fallbacks can't break the fit. Re-measured on
-    // resize because narrower viewports wrap the text further.
+    // Lock the bar and page to their tallest states so switching typography,
+    // paper texture, or reading mode never resizes the widget (including
+    // metrics label wrapping, Bionic prefixes, and OpenDyslexic metrics).
+    const liveBar = card.querySelector('.proofread-live-bar');
+
     function lockPageHeight() {
+      if (liveBar && metrics) {
+        const savedMetrics = metrics.textContent;
+        liveBar.style.minHeight = '';
+        let maxBar = 0;
+        TYPOGRAPHY_IDS.forEach(function (tId) {
+          PAPER_IDS.forEach(function (pId) {
+            READING_IDS.forEach(function (rId) {
+              metrics.textContent = TYPOGRAPHY[tId].label + ' \u00B7 ' + PAPER[pId].label + ' \u00B7 Reading: ' + READING[rId].label;
+              maxBar = Math.max(maxBar, liveBar.offsetHeight);
+            });
+          });
+        });
+        metrics.textContent = savedMetrics;
+        if (maxBar > 0) liveBar.style.minHeight = maxBar + 'px';
+      }
+
       const savedHeading = page.style.getPropertyValue('--app-heading-font');
       const savedBody = page.style.getPropertyValue('--app-body-font');
+      const savedTitleHtml = titleEl.innerHTML;
+      const savedParHtml = parEls.map(function (el) { return el.innerHTML; });
       page.style.minHeight = '';
       let max = 0;
-      Object.keys(TYPOGRAPHY).forEach(function (id) {
-        const preset = TYPOGRAPHY[id];
-        page.style.setProperty('--app-heading-font', preset.heading);
-        page.style.setProperty('--app-body-font', preset.body);
-        max = Math.max(max, page.offsetHeight);
+      const fontCandidates = Object.keys(TYPOGRAPHY).map(function (id) {
+        return { heading: TYPOGRAPHY[id].heading, body: TYPOGRAPHY[id].body };
       });
+      fontCandidates.push({ heading: OPEN_DYSLEXIC_STACK, body: OPEN_DYSLEXIC_STACK });
+
+      [false, true].forEach(function (bionic) {
+        if (bionic) {
+          titleEl.innerHTML = bionicHtml(SAMPLE.title);
+          parEls.forEach(function (el, i) { el.innerHTML = bionicHtml(SAMPLE['par' + (i + 1)]); });
+        } else {
+          titleEl.textContent = SAMPLE.title;
+          parEls.forEach(function (el, i) { el.textContent = SAMPLE['par' + (i + 1)]; });
+        }
+        fontCandidates.forEach(function (fonts) {
+          page.style.setProperty('--app-heading-font', fonts.heading);
+          page.style.setProperty('--app-body-font', fonts.body);
+          max = Math.max(max, page.offsetHeight);
+        });
+      });
+
+      titleEl.innerHTML = savedTitleHtml;
+      parEls.forEach(function (el, i) { el.innerHTML = savedParHtml[i]; });
       page.style.setProperty('--app-heading-font', savedHeading);
       page.style.setProperty('--app-body-font', savedBody);
       if (max > 0) page.style.minHeight = max + 'px';
@@ -933,6 +1117,7 @@
     });
 
     renderPage();
+    lockPageHeight();
     scheduleHeightLock();
   }
 
@@ -1685,11 +1870,51 @@
     }
   }
 
+  function applyStoreStatus(btn, status, storeKey) {
+    const listing = Object.prototype.hasOwnProperty.call(EXTENSION_STORE_LISTINGS, storeKey)
+      ? EXTENSION_STORE_LISTINGS[storeKey]
+      : null;
+    if (!listing) return false;
+    const tagEl = btn.querySelector('.extension-dl-tag');
+    const isPending = status !== 'live';
+
+    if (isPending) {
+      btn.removeAttribute('href');
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('tabindex', '-1');
+      btn.classList.add('is-store-pending');
+      btn.classList.remove('btn-primary-cta');
+      btn.classList.add('btn-secondary');
+      if (tagEl) tagEl.textContent = listing.label + ' \u00B7 In review';
+    } else {
+      btn.setAttribute('href', listing.url);
+      btn.removeAttribute('aria-disabled');
+      btn.removeAttribute('tabindex');
+      btn.classList.remove('is-store-pending');
+      if (tagEl) tagEl.textContent = listing.label;
+    }
+
+    return !isPending;
+  }
+
   function initExtensionDownloadHighlight() {
     const chromeBtn = document.getElementById('dl-extension-chrome');
     const firefoxBtn = document.getElementById('dl-extension-firefox');
+    const reviewNote = document.getElementById('extension-store-review-note');
+    const manualInstall = document.getElementById('extension-manual-install');
     const row = document.querySelector('.extension-downloads');
     if (!chromeBtn || !firefoxBtn || !row) return;
+
+    const chromeLive = applyStoreStatus(chromeBtn, EXTENSION_STORE_STATUS.chrome, 'chrome');
+    const firefoxLive = applyStoreStatus(firefoxBtn, EXTENSION_STORE_STATUS.firefox, 'firefox');
+
+    const allStoresLive = chromeLive && firefoxLive;
+    if (reviewNote) {
+      reviewNote.hidden = allStoresLive;
+    }
+    if (manualInstall) {
+      manualInstall.hidden = allStoresLive;
+    }
 
     const ua = navigator.userAgent || '';
     // Prefer Firefox when that engine is present. Everything Chromium-based
@@ -1698,11 +1923,21 @@
 
     const primary = preferFirefox ? firefoxBtn : chromeBtn;
     const secondary = preferFirefox ? chromeBtn : firefoxBtn;
+    const primaryLive = preferFirefox ? firefoxLive : chromeLive;
+    const secondaryLive = preferFirefox ? chromeLive : firefoxLive;
 
-    primary.classList.remove('btn-secondary');
-    primary.classList.add('btn-primary-cta');
-    secondary.classList.remove('btn-primary-cta');
-    secondary.classList.add('btn-secondary');
+    primary.classList.remove('btn-primary-cta', 'btn-secondary');
+    secondary.classList.remove('btn-primary-cta', 'btn-secondary');
+    if (primaryLive) {
+      primary.classList.add('btn-primary-cta');
+      secondary.classList.add('btn-secondary');
+    } else if (secondaryLive) {
+      primary.classList.add('btn-secondary');
+      secondary.classList.add('btn-primary-cta');
+    } else {
+      primary.classList.add('btn-secondary');
+      secondary.classList.add('btn-secondary');
+    }
 
     // Put the matching browser first so it leads on wrap/mobile too.
     const note = row.querySelector('.extension-dl-note');
@@ -1955,10 +2190,82 @@
       });
     });
 
+    const sourcePane = card.querySelector('.express-source-pane');
+    const resultPane = card.querySelector('.express-result-pane');
+    const resultHeader = resultPane ? resultPane.querySelector('.express-pane-header') : null;
+
+    // Lock source and result panes (plus the hint header) to their tallest
+    // language/tone states so auto-cycling never jumps mobile scroll height.
+    function lockExpressHeights() {
+      const savedBadge = badgeEl.textContent;
+      const savedSource = sourceTextEl.textContent;
+      const savedOutput = outputBoxEl.textContent;
+      const savedHint = toneHintEl.textContent;
+
+      if (sourcePane) {
+        sourcePane.style.minHeight = '';
+        let maxSource = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          badgeEl.textContent = data[langKey].badge;
+          sourceTextEl.textContent = data[langKey].source;
+          maxSource = Math.max(maxSource, sourcePane.offsetHeight);
+        });
+        badgeEl.textContent = savedBadge;
+        sourceTextEl.textContent = savedSource;
+        if (maxSource > 0) sourcePane.style.minHeight = maxSource + 'px';
+      }
+
+      if (resultHeader) {
+        resultHeader.style.minHeight = '';
+        let maxHeader = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          TONE_ORDER.forEach(function (toneKey) {
+            toneHintEl.textContent = data[langKey].tones[toneKey].hint;
+            maxHeader = Math.max(maxHeader, resultHeader.offsetHeight);
+          });
+        });
+        toneHintEl.textContent = savedHint;
+        if (maxHeader > 0) resultHeader.style.minHeight = maxHeader + 'px';
+      }
+
+      if (resultPane) {
+        resultPane.style.minHeight = '';
+        let maxResult = 0;
+        LANG_ORDER.forEach(function (langKey) {
+          TONE_ORDER.forEach(function (toneKey) {
+            const toneData = data[langKey].tones[toneKey];
+            toneHintEl.textContent = toneData.hint;
+            outputBoxEl.textContent = toneData.text;
+            maxResult = Math.max(maxResult, resultPane.offsetHeight);
+          });
+        });
+        toneHintEl.textContent = savedHint;
+        outputBoxEl.textContent = savedOutput;
+        if (maxResult > 0) resultPane.style.minHeight = maxResult + 'px';
+      }
+    }
+
+    function scheduleExpressHeightLock() {
+      const fontsReady = (document.fonts && document.fonts.ready) || Promise.resolve();
+      const fallback = setTimeout(lockExpressHeights, 2000);
+      fontsReady.then(function () {
+        clearTimeout(fallback);
+        lockExpressHeights();
+      });
+    }
+
+    let expressResizeTimer = null;
+    window.addEventListener('resize', function () {
+      clearTimeout(expressResizeTimer);
+      expressResizeTimer = setTimeout(scheduleExpressHeightLock, 150);
+    });
+
     card.addEventListener('mouseenter', stopCycle);
     card.addEventListener('mouseleave', startCycle);
 
     render();
+    lockExpressHeights();
+    scheduleExpressHeightLock();
     startCycle();
   }
 

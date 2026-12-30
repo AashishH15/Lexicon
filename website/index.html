@@ -118,7 +118,7 @@
         "name": "Is there a browser extension?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. A beta browser extension for Chrome and Firefox proofreads multiple visible text fields, including supported frames, through the desktop app on pages where optional access is granted. It also offers Tone and rewrite actions from field badges. Chrome authenticates with a pinned handshake. Firefox requires a one-time pairing code from desktop Settings. Google Docs is not supported yet, Firefox 142 or later is required, the Firefox package is unsigned, and the desktop app must be running."
+          "text": "Yes. Browser extensions for Chrome (Chrome Web Store) and Firefox (Firefox Add-ons) proofread multiple visible text fields, including supported frames, on HTTP and HTTPS pages through the free Lexicon desktop app (v0.11.0+). They also offer Tone, rewrite, Deep Proofread, and Express in English actions from field badges. Chrome authenticates with a pinned handshake. Firefox requires a one-time pairing code from desktop Settings. Google Docs is not supported yet, Firefox 142 or later is required, and the desktop app must be running."
         }
       },
       {
@@ -232,7 +232,7 @@
         </h1>
 
         <p class="hero-subtitle">
-          A distraction-free desktop editor with local proofreading on demand, local-first Lex rewrites. No account or subscription is required.
+          A distraction-free desktop editor with local proofreading on demand, and local-first Lex rewrites. No account or subscription is required.
         </p>
 
         <!-- Dynamic Download Box -->
@@ -302,6 +302,13 @@
               </div>
             </div>
           </div>
+
+          <p class="beta-release-note" id="beta-release-note" hidden>
+            <span class="badge-pill badge-blue beta-release-badge">Beta</span>
+            <span>Newest pre-release:</span>
+            <a id="beta-release-link" href="https://github.com/AashishH15/Lexicon/releases"
+              target="_blank" rel="noopener">Pre-release</a>
+          </p>
         </div>
 
         <!-- Faux OS Window Chrome Demo with YouTube Video Link Overlay -->
@@ -446,8 +453,11 @@
             </div>
             <h3 class="bento-title">Local-first Lex rewrites &amp; tone shifts</h3>
             <p class="bento-desc">
-              Highlight any passage and ask Lex to rewrite, tighten, summarize, or shift tone:
-              Professional, Academic, Friendly, Casual, Formal, or Concise. Continue suggests the next sentences at the cursor, and Expand elaborates a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
+              Highlight any passage and ask Lex to rewrite, tighten, or shift across nine tones:
+              Professional, Academic, Friendly, Casual, Formal, Empathetic, Persuasive, Humorous, or Playful.
+              Use Structure tools for Summary, Key Points, List, and Table outputs.
+              Press <kbd>Ctrl+Alt+N</kbd> (<kbd>Cmd+Alt+N</kbd> on macOS) to Continue with ghost text and <kbd>Tab</kbd> to accept,
+              or <kbd>Ctrl+Alt+E</kbd> to Expand a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
             </p>
           </div>
 
@@ -695,12 +705,12 @@
     <section class="extension-section" id="extension">
       <div class="container">
         <div class="section-header">
-          <div class="section-tag">The Browser Extension <span class="badge-pill badge-blue">Beta</span></div>
+          <div class="section-tag">The Browser Extension</div>
           <h2 class="section-title">Proofread across supported web fields.</h2>
           <p class="section-subtitle">
             Lexicon for Chrome &amp; Firefox checks supported visible editable fields, including supported frames, on
-            pages where you grant access. Checks run automatically by default until you pause or disable Lexicon for
-            that site. It uses the same local-first desktop app and can forward text to a server you configure.
+            HTTP and HTTPS pages. Checks run automatically by default until you pause or disable Lexicon for
+            that site. It uses the same free local-first desktop app and can forward text to a server you configure.
           </p>
         </div>
 
@@ -770,8 +780,11 @@
         </div>
 
         <div class="extension-downloads">
-          <a id="dl-extension-chrome" href="https://github.com/AashishH15/Lexicon/releases"
-            target="_blank" rel="noopener" class="btn-primary-cta">
+          <a id="dl-extension-chrome"
+            data-store-url="https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai"
+            data-store-label="Chrome Web Store"
+            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+            class="btn-secondary is-store-pending">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
@@ -779,10 +792,13 @@
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
             <span>Get for Chrome</span>
-            <span class="extension-dl-tag">.zip &middot; load unpacked</span>
+            <span class="extension-dl-tag">Chrome Web Store &middot; In review</span>
           </a>
-          <a id="dl-extension-firefox" href="https://github.com/AashishH15/Lexicon/releases"
-            target="_blank" rel="noopener" class="btn-secondary">
+          <a id="dl-extension-firefox"
+            data-store-url="https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/"
+            data-store-label="Firefox Add-ons"
+            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+            class="btn-secondary is-store-pending">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="10"></circle>
@@ -791,12 +807,23 @@
                 d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
             </svg>
             <span>Get for Firefox</span>
-            <span class="extension-dl-tag">.xpi &middot; temporary add-on</span>
+            <span class="extension-dl-tag">Firefox Add-ons &middot; In review</span>
           </a>
+          <p class="extension-dl-note extension-store-review-note" id="extension-store-review-note">
+            Extension v0.1.1 is awaiting store review — direct store buttons activate once Chrome Web Store and
+            Firefox Add-ons approve. Available now from GitHub Releases
+            (<span id="extension-github-release-tag">pre-release</span>):
+            <a id="dl-extension-chrome-github" href="https://github.com/AashishH15/Lexicon/releases"
+              target="_blank" rel="noopener">Chrome .zip</a>
+            &middot;
+            <a id="dl-extension-firefox-github" href="https://github.com/AashishH15/Lexicon/releases"
+              target="_blank" rel="noopener">Firefox .xpi</a>
+            &middot;
+            <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">All releases</a>
+          </p>
           <p class="extension-dl-note">
-            Beta build. Pairs with the desktop app (v0.11.0-beta.1+). It requests optional HTTP/HTTPS page access;
-            when granted, it can inspect supported visible editable fields in frames. It does not work with stable
-            v0.10.3, and the desktop app must be running.
+            Powered by the free Lexicon desktop app (v0.11.0+) running locally on your computer. No Lexicon account or
+            cloud document sync. Both extensions require the desktop app to be running; Firefox 142 or later is required.
           </p>
           <p class="extension-dl-note">
             Found a bug? Please
@@ -843,13 +870,10 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ol>
-                  <li>Download the <strong>Chrome extension .zip</strong> from the button above (or GitHub Releases).</li>
-                  <li>Unzip it to a folder you will keep. Loaded unpacked extensions must stay on disk.</li>
-                  <li>Open <kbd>chrome://extensions</kbd>, enable <strong>Developer mode</strong> (top-right).</li>
-                  <li>Click <strong>Load unpacked</strong> and select the unzipped folder (open the inner zip folder
-                    if you see one).</li>
-                  <li>Open <kbd>chrome://extensions/shortcuts</kbd> and make sure <em>Proofread the focused text
-                      field</em> is set to <kbd>Alt + Shift + L</kbd>.</li>
+                  <li>Install Lexicon from the <strong>Chrome Web Store</strong> button above.</li>
+                  <li>Install and open the free Lexicon desktop app (v0.11.0+) on the same computer. It can run in the system tray.</li>
+                  <li>Click a supported text field on an HTTP or HTTPS page to start proofreading automatically.</li>
+                  <li>Open <kbd>chrome://extensions/shortcuts</kbd> if you want to check or remap <em>Proofread the focused text field</em> (<kbd>Alt + Shift + L</kbd>).</li>
                 </ol>
               </div>
             </div>
@@ -866,14 +890,29 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ol>
-                  <li>Download the <strong>Firefox extension</strong> from the button above (or GitHub Releases).</li>
-                  <li>If you got a <code>.zip</code>, unzip it and keep the folder on disk.</li>
-                  <li>Open <kbd>about:debugging</kbd> &rarr; <strong>This Firefox</strong>.</li>
-                  <li>Click <strong>Load Temporary Add-on</strong> and pick the downloaded <code>.xpi</code>, or the
-                    <code>manifest.json</code> inside the unzipped folder.</li>
-                  <li>The add-on stays active until you close Firefox. The package is unsigned for now.</li>
-                  <li>Open Lexicon Settings, generate a pairing code under <strong>Browser extensions</strong>,
-                    then enter that code in the Firefox popup. Firefox does not receive a handshake token.</li>
+                  <li>Install Lexicon from the <strong>Firefox Add-ons</strong> button above (requires Firefox 142 or later).</li>
+                  <li>Install and open the free Lexicon desktop app (v0.11.0+) on the same computer.</li>
+                  <li>Open Lexicon <strong>Settings &rarr; Browser Extensions</strong> and generate a one-time pairing code.</li>
+                  <li>Click the Lexicon toolbar icon in Firefox and enter that code to pair. Firefox never receives a handshake token.</li>
+                  <li>Your pairing persists across restarts until you revoke it in desktop Settings.</li>
+                </ol>
+              </div>
+            </div>
+          </details>
+
+          <details class="faq-item" id="extension-manual-install">
+            <summary>
+              <span>Install manually while stores review</span>
+              <span class="faq-icon" aria-hidden="true">
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+              </span>
+            </summary>
+            <div class="faq-answer">
+              <div class="faq-answer-inner">
+                <ol>
+                  <li><strong>Chrome:</strong> Download the <strong>Chrome .zip</strong> above (not the <code>-cws.zip</code> store archive), unzip it, open <kbd>chrome://extensions</kbd>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
+                  <li><strong>Firefox:</strong> Download the <strong>Firefox .xpi</strong> above, open <kbd>about:debugging</kbd> &rarr; <strong>This Firefox</strong> &rarr; <strong>Load Temporary Add-on</strong>, pick the <code>.xpi</code> file, then pair it from desktop <strong>Settings &rarr; Browser Extensions</strong>. Temporary add-ons stay loaded until Firefox closes.</li>
                 </ol>
               </div>
             </div>
@@ -881,7 +920,7 @@
 
           <details class="faq-item">
             <summary>
-              <span>Known limits (beta)</span>
+              <span>Known limits</span>
               <span class="faq-icon" aria-hidden="true">
                 <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
                 <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
@@ -891,11 +930,11 @@
               <div class="faq-answer-inner">
                 <ul>
                   <li><strong>Google Docs is not supported</strong> yet.</li>
-                  <li>The Firefox package is unsigned and requires Firefox 142 or later. Temporary install only. Pair it with a one-time code from desktop Settings; Firefox does not receive a handshake token.</li>
-                  <li>The desktop app must be running (it can stay in the system tray).</li>
-                  <li>Packaged desktop builds enable operating-system startup by default and may check for updates in the background.</li>
+                  <li>Firefox requires version 142 or later and a one-time pairing code from desktop Settings; Firefox does not receive a handshake token.</li>
+                  <li>The free desktop app (v0.11.0+) must be running (it can stay in the system tray).</li>
+                  <li>Packaged <code>.exe</code>, <code>.dmg</code>, and <code>.deb</code> desktop builds enable operating-system startup by default and may check for updates in the background. The Linux Flatpak build does not register login autostart or update itself.</li>
                   <li>The status badge turns gray when the desktop app is unavailable.</li>
-                  <li>Beta builds may be unstable. Report issues on <a href="https://discord.gg/nDCedWH3SV"
+                  <li>Password, OTP/MFA, payment, and sensitive auth fields are excluded automatically. Report issues on <a href="https://discord.gg/nDCedWH3SV"
                       target="_blank" rel="noopener">Discord</a>.</li>
                 </ul>
               </div>
@@ -912,7 +951,7 @@
           <div class="section-tag">Make It Yours</div>
           <h2 class="section-title">The same quiet desk, tuned to you</h2>
           <p class="section-subtitle">
-            Four typeface pairings, five paper surfaces, and two reading modes, live on this page.
+            Four typeface pairings, five Paper Textures, and two reading modes, live on this page.
             The desktop app also offers interface zoom and editor page width.
           </p>
         </div>
@@ -1049,8 +1088,8 @@
               <span class="badge-pill badge-blue">LEX'S ENGINE</span>
             </div>
             <p>
-              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> ~1.15 GB,
-              <strong>Standard</strong> ~3.01 GB, or <strong>Quality</strong> ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
+              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> MiniCPM5-1B ~1.15 GB,
+              <strong>Standard</strong> Qwen3.5-4B ~3.01 GB, or <strong>Quality</strong> Qwen3.8-27B ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
               network URL you configure may receive transform text and prompts; Windows x86 and ARM64 builds do not
               include the native GGUF engine.
               See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on grammar and fluency.
@@ -1064,7 +1103,7 @@
                 STANDARDS</p>
             </div>
             <p>
-              Import `.docx`, `.md`, `.markdown`, `.txt`, `.html`, and `.htm` documents. Export to PDF, EPUB, styled HTML, or DOCX.
+              Import <code>.docx</code>, <code>.md</code>, <code>.markdown</code>, <code>.txt</code>, <code>.html</code>, and <code>.htm</code> documents. Export to PDF, EPUB, styled HTML, or DOCX.
               Remove downloaded models in Settings and manage drafts, history, and dictionary entries in the app.
               A full local-data wipe may still require browser or operating-system controls; locked history and the
               current document are not removed by the history controls.
@@ -1082,7 +1121,7 @@
             <h3 class="bento-title">Native GPU acceleration with dynamic VRAM layer offloading</h3>
             <p class="bento-desc">
               Lexicon automatically detects NVIDIA CUDA, Apple Metal, and Vulkan on launch.
-              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering 5-10x generation speedups while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
+              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering substantially faster local generation on supported NVIDIA, AMD, Intel, and Apple Silicon GPUs while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
             </p>
             <div class="hardware-chip-row">
               <span class="hw-tag active">CUDA (NVIDIA)</span>
@@ -1283,16 +1322,15 @@
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. A beta browser extension for Chrome and Firefox proofreads
-                multiple visible text fields, including supported frames, through
-                the desktop app. It also offers Tone and rewrite actions from
-                field badges. Chrome authenticates with a pinned handshake.
-                Firefox requires a one-time pairing code from desktop Settings.
-                Google Docs is not supported yet, Firefox 142 or later is
-                required, the Firefox
-                package is unsigned (temporary install only), and the desktop
-                app must be running.
-                See the <a href="#extension">Extension section</a> for downloads and install steps.
+                Yes. Browser extensions for Chrome (Chrome Web Store) and Firefox
+                (Firefox Add-ons) proofread multiple visible text fields, including
+                supported frames, on HTTP and HTTPS pages through the free Lexicon
+                desktop app (v0.11.0+). They also offer Tone, rewrite, Deep Proofread,
+                and Express in English actions from field badges. Chrome authenticates
+                with a pinned handshake. Firefox requires a one-time pairing code from
+                desktop Settings. Google Docs is not supported yet, Firefox 142 or later
+                is required, and the desktop app must be running.
+                See the <a href="#extension">Extension section</a> for store links and setup steps.
               </p>
               </div>
             </div>
@@ -1420,7 +1458,7 @@
               <span class="step-number">1. DOWNLOAD</span>
               <h4>Get the Installer</h4>
               <p>Click <strong>Download for Desktop</strong> at the top of this page to get the installer for your OS
-                (Windows `.exe`, macOS `.dmg`, Linux `.deb`, or Linux `.flatpak`).</p>
+                (Windows <code>.exe</code>, macOS <code>.dmg</code>, Linux <code>.deb</code>, or Linux <code>.flatpak</code>).</p>
             </div>
             <div class="setup-step-box">
               <span class="step-number">2. VERIFY</span>
@@ -1492,8 +1530,8 @@
                   </li>
                   <li style="margin-bottom: 8px;"><strong>Option 2 (System Settings):</strong> Open <strong>System Settings
                       &gt; Privacy &amp; Security</strong> &rarr; scroll down and click <strong>Open Anyway</strong>.</li>
-                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -cr
-                      /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.</li>
+                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -dr
+                      com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.</li>
                 </ul>
               </div>
             </div>
@@ -1522,7 +1560,9 @@
                   On Fedora, Arch, openSUSE, and other x86_64 distributions with Flatpak installed, download the
                   <code>.flatpak</code> file and run
                   <kbd>flatpak install --user Lexicon_&lt;version&gt;_x86_64.flatpak</kbd>.
-                  The Flatpak build does not update itself.
+                  The Flatpak build stores models and app data in <code>~/.local/share/Lexicon</code>,
+                  does not update itself (install the newer <code>.flatpak</code> file to update),
+                  and does not register login autostart.
                 </p>
               </div>
             </div>

@@ -129,6 +129,9 @@ for (const width of [320, 440]) {
       page,
       websiteServer,
     }) => {
+      const pageErrors: string[] = [];
+      page.on("pageerror", (err) => pageErrors.push(err.message));
+
       await page.route("https://api.github.com/**", (route) => route.abort());
       await page.route("https://fonts.googleapis.com/**", (route) =>
         route.abort(),
@@ -162,6 +165,182 @@ for (const width of [320, 440]) {
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(page.locator("#nav-links")).toHaveClass(/\bis-open\b/);
+
+      const chromeBtn = page.locator("#dl-extension-chrome");
+      const firefoxBtn = page.locator("#dl-extension-firefox");
+      await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
+      await expect(chromeBtn).toHaveAttribute(
+        "data-store-url",
+        "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai",
+      );
+      await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
+      await expect(chromeBtn.locator(".extension-dl-tag")).toContainText("In review");
+      await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
+      await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
+      await expect(firefoxBtn).toHaveAttribute(
+        "data-store-url",
+        "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/",
+      );
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toContainText("In review");
+      expect(pageErrors).toEqual([]);
+    });
+
+    test("keeps Export & Theme Studio card height stable across all status and theme states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(async () => {
+        const card = document.getElementById("export-demo-card")!;
+        const statusBadge = document.getElementById("export-status-badge")!;
+        const formatBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".export-chip"),
+        );
+        const themeBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".export-preset-chip"),
+        );
+        const statusTexts = [
+          "Ready for 1-click export",
+          "Rendering DOCX...",
+          "Export Complete ✓",
+        ];
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const formatBtn of formatBtns) {
+          for (const themeBtn of themeBtns) {
+            formatBtn.click();
+            themeBtn.click();
+            for (const text of statusTexts) {
+              statusBadge.textContent = text;
+              samples.push({
+                state: `${formatBtn.dataset.format}/${themeBtn.dataset.theme}/${text}`,
+                height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+              });
+            }
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Export card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
+    });
+
+    test("keeps Express in English card height stable across all language and tone states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(() => {
+        const card = document.getElementById("express-demo-card")!;
+        const langBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".express-lang-btn"),
+        );
+        const toneBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(".express-tone-btn"),
+        );
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const langBtn of langBtns) {
+          for (const toneBtn of toneBtns) {
+            langBtn.click();
+            toneBtn.click();
+            samples.push({
+              state: `${langBtn.dataset.lang}/${toneBtn.dataset.tone}`,
+              height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+            });
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Express card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
+    });
+
+    test("keeps Appearance Studio card height stable across all typography, paper, and reading states", async ({
+      page,
+      websiteServer,
+    }) => {
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
+
+      await page.goto(`${websiteServer.url}/index.html`);
+
+      const heights = await page.evaluate(() => {
+        const card = document.getElementById("appearance-demo-card")!;
+        const typographyBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="typography"] .appearance-chip',
+          ),
+        );
+        const paperBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="paper"] .appearance-chip',
+          ),
+        );
+        const readingBtns = Array.from(
+          card.querySelectorAll<HTMLButtonElement>(
+            '.appearance-chip-group[data-group="reading"] .appearance-chip',
+          ),
+        );
+        const samples: Array<{ state: string; height: number }> = [];
+
+        for (const tBtn of typographyBtns) {
+          for (const pBtn of paperBtns) {
+            for (const rBtn of readingBtns) {
+              tBtn.click();
+              pBtn.click();
+              rBtn.click();
+              samples.push({
+                state: `${tBtn.dataset.value}/${pBtn.dataset.value}/${rBtn.dataset.value}`,
+                height: Math.round(card.getBoundingClientRect().height * 10) / 10,
+              });
+            }
+          }
+        }
+        return samples;
+      });
+
+      const values = heights.map((s) => s.height);
+      const minHeight = Math.min(...values);
+      const maxHeight = Math.max(...values);
+      expect(
+        maxHeight - minHeight,
+        `Appearance card height jumped from ${minHeight}px to ${maxHeight}px: ${JSON.stringify(
+          [heights.find((s) => s.height === minHeight), heights.find((s) => s.height === maxHeight)],
+        )}`,
+      ).toBeLessThanOrEqual(1);
     });
   });
 }

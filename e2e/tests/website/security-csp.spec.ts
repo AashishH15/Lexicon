@@ -207,10 +207,15 @@ test.describe("Website CSP & Hardening", () => {
     const csp = readGlobalCspFromHeaders();
     const validWinX64 =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x64-setup.exe";
+    const validLinuxFlatpak =
+      "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x86_64.flatpak";
     const validChromeExt =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1.zip";
+    const chromeStoreUrl =
+      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+    const firefoxStoreUrl =
+      "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
     const fallbackLatest = "https://github.com/AashishH15/Lexicon/releases/latest";
-    const fallbackReleases = "https://github.com/AashishH15/Lexicon/releases";
 
     const latestRelease = {
       tag_name: "v0.10.3",
@@ -236,6 +241,11 @@ test.describe("Website CSP & Hardening", () => {
           browser_download_url:
             "https://objects.githubusercontent.com/github-production-release-asset/1/Lexicon_0.10.3_x64.dmg",
         },
+        {
+          name: "Lexicon_0.10.3_x86_64.flatpak",
+          download_count: 5,
+          browser_download_url: validLinuxFlatpak,
+        },
       ],
     };
 
@@ -245,6 +255,12 @@ test.describe("Website CSP & Hardening", () => {
       draft: false,
       html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.1",
       assets: [
+        {
+          name: "lexicon-chrome-0.11.0-beta.1-cws.zip",
+          download_count: 1,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1-cws.zip",
+        },
         { name: "lexicon-chrome-0.11.0-beta.1.zip", download_count: 2, browser_download_url: validChromeExt },
         {
           name: "lexicon-firefox-0.11.0-beta.1.zip",
@@ -267,12 +283,208 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-win-x86")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-arm64")).toHaveAttribute("href", fallbackLatest);
     await expect(page.locator("#dl-mac-x64")).toHaveAttribute("href", fallbackLatest);
-    await expect(page.locator("#dl-extension-chrome")).toHaveAttribute("href", validChromeExt);
-    await expect(page.locator("#dl-extension-firefox")).toHaveAttribute("href", fallbackReleases);
-    await expect(page.locator("#dl-extension-firefox .extension-dl-tag")).toHaveText(
-      ".xpi · temporary add-on",
+    await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
+    const chromeBtn = page.locator("#dl-extension-chrome");
+    await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(chromeBtn).toHaveAttribute("tabindex", "-1");
+    await expect(chromeBtn).toHaveAttribute("data-store-url", chromeStoreUrl);
+    await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
+    await expect(chromeBtn).toHaveClass(/\bis-store-pending\b/);
+    await expect(chromeBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText(
+      "Chrome Web Store · In review",
+    );
+    await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
+
+    const firefoxBtn = page.locator("#dl-extension-firefox");
+    await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(firefoxBtn).toHaveAttribute("tabindex", "-1");
+    await expect(firefoxBtn).toHaveAttribute("data-store-url", firefoxStoreUrl);
+    await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
+    await expect(firefoxBtn).toHaveClass(/\bis-store-pending\b/);
+    await expect(firefoxBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText(
+      "Firefox Add-ons · In review",
+    );
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
+    await expect(page.locator("#extension-store-review-note")).toBeVisible();
+    await expect(page.locator("#extension-github-release-tag")).toHaveText("v0.11.0-beta.1");
+    await expect(page.locator("#dl-extension-chrome-github")).toHaveAttribute("href", validChromeExt);
+    await expect(page.locator("#dl-extension-firefox-github")).toHaveAttribute(
+      "href",
+      "https://github.com/AashishH15/Lexicon/releases",
+    );
+    await expect(page.locator("#extension-manual-install")).toBeVisible();
+    await expect(page.locator("#beta-release-note")).toBeVisible();
+    await expect(page.locator("#beta-release-note .beta-release-badge")).toHaveText("Beta");
+    await expect(page.locator("#beta-release-link")).toHaveText("v0.11.0-beta.1");
+    await expect(page.locator("#beta-release-link")).toHaveAttribute(
+      "href",
+      "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.1",
     );
     await expect(page.locator("#github-stars-count")).toHaveText("42");
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html picks the highest published beta via semver and hides it once stable catches up", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const fallbackReleases = "https://github.com/AashishH15/Lexicon/releases";
+    const releasesWithNewerBeta = [
+      {
+        tag_name: "v0.12.0-beta.1",
+        prerelease: true,
+        draft: true,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.12.0-beta.1",
+        assets: [],
+      },
+      {
+        tag_name: "v0.11.0-beta.9",
+        prerelease: true,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.9",
+        assets: [],
+      },
+      {
+        tag_name: "v0.11.0-beta.10",
+        prerelease: true,
+        draft: false,
+        html_url: "https://evil.example/Lexicon/releases/tag/v0.11.0-beta.10",
+        assets: [],
+      },
+      {
+        tag_name: "v0.10.3",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+        assets: [],
+      },
+    ];
+
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp, {
+      latest: releasesWithNewerBeta[3],
+      releases: releasesWithNewerBeta,
+      repo: { stargazers_count: 50 },
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await expect(page.locator("#release-version")).toHaveText("Latest version: v0.10.3");
+    await expect(page.locator("#beta-release-note")).toBeVisible();
+    await expect(page.locator("#beta-release-link")).toHaveText("v0.11.0-beta.10");
+    await expect(page.locator("#beta-release-link")).toHaveAttribute("href", fallbackReleases);
+
+    await page.route("https://api.github.com/**", (route) => {
+      const url = route.request().url();
+      if (url.endsWith("/releases/latest")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            tag_name: "v0.11.0",
+            prerelease: false,
+            draft: false,
+            html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0",
+            assets: [],
+          }),
+        });
+      }
+      if (url.endsWith("/releases")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify([
+            {
+              tag_name: "v0.11.0",
+              prerelease: false,
+              draft: false,
+              html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0",
+              assets: [],
+            },
+            releasesWithNewerBeta[2],
+          ]),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ stargazers_count: 50 }),
+      });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await expect(page.locator("#release-version")).toHaveText("Latest version: v0.11.0");
+    await expect(page.locator("#beta-release-note")).toBeHidden();
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html ignores tampered data-store-url when extension store status is live", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const chromeStoreUrl =
+      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+    const firefoxStoreUrl =
+      "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
+
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp);
+
+    await page.route(`${websiteServer.url}/index.html`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text())
+        .replace(
+          `data-store-url="${chromeStoreUrl}"`,
+          'data-store-url="javascript:alert(1)"',
+        )
+        .replace(
+          `data-store-url="${firefoxStoreUrl}"`,
+          'data-store-url="javascript:alert(2)"',
+        );
+      await route.fulfill({
+        response,
+        headers: { ...response.headers(), "content-security-policy": csp },
+        body,
+      });
+    });
+
+    await page.route(`${websiteServer.url}/script.js`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(
+        "const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };",
+        "const EXTENSION_STORE_STATUS = { chrome: 'live', firefox: 'live' };",
+      );
+      await route.fulfill({ response, body });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    const chromeBtn = page.locator("#dl-extension-chrome");
+    await expect(chromeBtn).toHaveAttribute("href", chromeStoreUrl);
+    await expect(chromeBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(chromeBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(chromeBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(chromeBtn).toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText("Chrome Web Store");
+
+    const firefoxBtn = page.locator("#dl-extension-firefox");
+    await expect(firefoxBtn).toHaveAttribute("href", firefoxStoreUrl);
+    await expect(firefoxBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(firefoxBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(firefoxBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText("Firefox Add-ons");
+
+    await expect(page.locator("#extension-store-review-note")).toBeHidden();
+    await expect(page.locator("#extension-manual-install")).toBeHidden();
 
     const { violations, pageErrors, consoleErrors } = await monitor.collect();
     expect(violations).toEqual([]);

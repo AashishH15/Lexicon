@@ -46,11 +46,11 @@
     <div class="container legal-container">
       <p class="legal-eyebrow">Legal</p>
       <h1>Privacy Policy</h1>
-      <p class="legal-meta">Last updated: December 24, 2026</p>
+      <p class="legal-meta">Last updated: December 29, 2026</p>
 
       <p>
-        Lexicon is a local-first desktop writing app, with an optional browser
-        extension beta, operated by
+        Lexicon is a local-first desktop writing app, with optional companion
+        browser extensions for Chrome and Firefox, operated by
         <strong>Aashish Harishchandre</strong> (“I,” “me,” or “Lexicon”).
         This policy explains what data stays on your device, what limited
         network activity can happen, and how to delete local data.
@@ -132,11 +132,13 @@
         <li><strong>Import/export files</strong> you choose to open or save elsewhere on disk</li>
         <li>
           <strong>Browser-extension settings and dictionary cache</strong> that
-          the browser stores in extension local storage: whether proofreading is
-          paused, the hostnames where Lexicon is disabled, cached dictionary
-          words, the dictionary revision, and pending add/remove operations.
-          Firefox also keeps the paired extension token in that extension local
-          storage. The extension does not store page text in that storage.
+          the browser stores in <code>browser.storage.local</code>: whether
+          proofreading is paused, whether Deep Proofread auto-run is enabled,
+          the hostnames where Lexicon is disabled, cached dictionary words, the
+          dictionary revision, and pending add/remove operations. Firefox also
+          keeps the paired extension token in that extension local storage
+          (<code>lexiconPairedToken</code>). The extension never stores page
+          text in <code>browser.storage.local</code>.
         </li>
       </ul>
       <p>
@@ -154,34 +156,64 @@
       </p>
       <h3>Browser extension controls</h3>
       <p>
-        The beta extension declares content scripts on all HTTP/HTTPS URLs and
-        frames, including supported blank-frame fallbacks, and automatically
-        scans supported visible editable fields. Proofreading is enabled by default:
-        a non-empty visible field is normally checked about 700 milliseconds
-        after input, with at most three field checks running at once. Firefox
-        142 or later is required. You can pause proofreading globally or
-        disable Lexicon for the current website. Pausing stops proofreading
-        checks but does not prevent a manually requested Tone/rewrite action;
-        disabling a website prevents Lexicon extension processing there. These
-        controls are stored locally in the browser extension. You can also add a
-        flagged word to the shared personal dictionary. Dictionary changes are
-        sent over the same-device loopback connection to the Lexicon sidecar,
-        while the extension keeps a local cache and offline queue. The
-        canonical dictionary is stored in Lexicon app data, and dictionary
-        words are not sent to a Lexicon-operated cloud service.
+        Official extension builds are distributed through the Chrome Web Store
+        (pinned ID <code>mpobgieneiepladgdcdmjneggffjaoai</code>) and as a
+        listed Firefox Add-on (<code>lexicon@lexicon.app</code>, requiring
+        Firefox 142 or later). Both manifests request only the
+        <code>activeTab</code> and <code>storage</code> permissions and declare
+        content-script matching on <code>&lt;all_urls&gt;</code> (including
+        supported frames and blank-frame fallbacks) so Lexicon can run without
+        broad scripting or optional-host prompts; at runtime, the content script
+        restricts processing strictly to <code>http:</code> and
+        <code>https:</code> pages. Non-HTTP pages, opaque iframes, and
+        malformed settings payloads fail closed (treated as site-disabled), and
+        subframes ignore stale <code>siteDisabled: false</code> broadcasts when
+        the current hostname is in your disabled list.
+      </p>
+      <p>
+        Proofreading is enabled by default on supported visible editable
+        fields: a non-empty visible field is normally checked about 700
+        milliseconds after input. Checks are capped at <strong>50,000
+        characters</strong> per check, at most <strong>50 tracked fields per
+        frame</strong>, up to <strong>3 concurrent checks per frame</strong>,
+        and <strong>4 running / 32 queued checks per tab</strong>. Sensitive
+        fields are excluded automatically, including password inputs (and any
+        input previously observed as <code>type="password"</code> even after a
+        “show password” toggle), OTP/MFA/2FA fields, payment card, CVV, SSN,
+        bank/IBAN, token, secret, API key, seed phrase, and CAPTCHA fields,
+        matching <code>label[for]</code> / <code>aria-labelledby</code> labels,
+        and small auth forms (three or fewer countable fields with a password
+        input) across <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code>,
+        <code>contenteditable</code> (ignoring <code>aria-hidden="true"</code>),
+        <code>form="id"</code> external associations, and open shadow roots.
+      </p>
+      <p>
+        You can pause proofreading globally or disable Lexicon for the current
+        website. Pausing stops automatic proofreading checks but does not
+        prevent a manually requested Tone/rewrite action; disabling a website
+        prevents Lexicon extension processing there. These controls are stored
+        locally in the browser extension. You can also add a flagged word to
+        the shared personal dictionary. Dictionary changes are sent over the
+        same-device loopback connection to the Lexicon sidecar, while the
+        extension keeps a local cache and offline queue. The canonical
+        dictionary is stored in Lexicon app data, and dictionary words are not
+        sent to a Lexicon-operated cloud service.
+      </p>
+      <p>
         Chrome obtains a scoped extension token from
-        <code>POST /auth/handshake</code> for the pinned Chrome origin.
-        Firefox never receives a handshake token. You generate a one-time
-        pairing code in desktop Settings and enter it in the Firefox popup;
+        <code>POST /auth/handshake</code> for the pinned Chrome Web Store
+        origin (<code>mpobgieneiepladgdcdmjneggffjaoai</code>). Firefox never
+        receives a handshake token. You generate a one-time pairing code in
+        desktop <strong>Settings &rarr; Browser Extensions</strong> (each code
+        expires after <strong>5 minutes</strong> and clears after
+        <strong>5 failed attempts</strong>) and enter it in the Firefox popup;
         the extension then exchanges that code at <code>POST /auth/pair</code>.
-        The sidecar stores only a hash of the paired Firefox token.
-        Firefox keeps the paired token itself in extension local storage, not
-        in page localStorage. If you revoke pairing in desktop Settings, the
-        sidecar deletes that hash; the extension drops its copy after the next
-        unauthorized response. Removing the add-on clears that extension
-        storage by default. Because the current Firefox package is a temporary
-        add-on, closing or restarting Firefox unloads it and default
-        temporary-install storage is cleared.
+        The sidecar stores only a SHA-256 hash of the paired Firefox token.
+        Firefox keeps the paired token itself in
+        <code>browser.storage.local</code>, not in page localStorage. If you
+        revoke pairing in desktop Settings, the sidecar deletes that hash and
+        the extension drops its copy after the next unauthorized response.
+        Removing the extension clears its browser-local storage by default.
       </p>
 
       <h2>3. Deleting local data</h2>
@@ -207,7 +239,8 @@
         </li>
         <li>
           <strong>macOS / Linux:</strong> remove the app bundle or package, then delete
-          Lexicon folders under Application Support / local share if you want a full wipe.
+          Lexicon folders under Application Support or <code>~/.local/share/Lexicon</code>
+          (used by both <code>.deb</code> and <code>.flatpak</code> builds) if you want a full wipe.
         </li>
       </ul>
       <p>
@@ -229,13 +262,14 @@
       </p>
       <ul>
         <li>
-          <strong>Browser extension connection:</strong> when you run the beta
-          extension on a supported page, it may read text from enabled fields
-          in the page and send that text over a loopback connection to the
-          Lexicon desktop app on the same device. This can include the current
-          field text for a Tone or rewrite action. The app returns results to
-          the extension. This local exchange is not a transmission to a
-          Lexicon-operated cloud service.
+          <strong>Browser extension connection:</strong> when you run the
+          extension on a supported HTTP or HTTPS page, it may read text from
+          enabled, non-sensitive fields (up to 50,000 characters per check) and
+          send that text over a loopback connection to the Lexicon desktop app
+          on the same device. This can include the current field text for a
+          Tone or rewrite action. The app returns results to the extension.
+          This local exchange is not a transmission to a Lexicon-operated cloud
+          service.
         </li>
         <li>
           <strong>Shared dictionary synchronization:</strong> the desktop app
@@ -258,7 +292,14 @@
           coordination and for non-Tauri development runs. The file is
           owner-only on macOS and Linux, and uses a current-user DACL on
           Windows. Chrome uses <code>POST /auth/handshake</code>. Firefox uses
-          <code>POST /auth/pair</code>. Local development origins can handshake
+          <code>POST /auth/pair</code> (5-minute code expiry, 5-failure
+          lockout). Extension tokens are scoped to an allow-list of endpoints
+          (<code>POST /grammar/check</code>, <code>GET /dictionary</code>,
+          <code>POST /dictionary/add</code>,
+          <code>POST /dictionary/remove</code>, <code>POST /transform</code>,
+          <code>GET /ai/status</code>, <code>GET /ai/status/lite</code>, and
+          <code>POST /extension/open-ai-settings</code>) and receive HTTP 403
+          on other protected routes. Local development origins can handshake
           only when <code>LEXICON_DEV_ORIGINS=1</code>; packaged builds reject
           those origins. Public probes <code>/health</code> and
           <code>/extension/ping</code> stay open. The API still uses plaintext
@@ -327,13 +368,17 @@
           to that endpoint.
         </li>
         <li>
-          <strong>Automatic update checks:</strong> the packaged desktop app may contact
+          <strong>Automatic update checks:</strong> packaged <code>.exe</code>,
+          <code>.dmg</code>, and <code>.deb</code> builds may contact
           GitHub-hosted update manifests shortly after launch (stable channel by default;
-          beta channel if you enable beta updates). Packaged builds enable operating-system
+          beta channel if you enable beta updates). Those builds enable operating-system
           startup by default and can start in the background with a tray process, so an
           update check can occur without the main editor window being visible. The current
           build has no in-app startup toggle; after initial setup, an operating-system
-          startup disable is respected.
+          startup disable is respected. The Linux <code>.flatpak</code> build is an
+          exception: it stores models and app data in <code>~/.local/share/Lexicon</code>,
+          does not register login autostart, and does not update itself (install the newer
+          <code>.flatpak</code> file to update).
           Checking does not install anything by itself.
           Downloading and installing an update happens only if you choose to.
         </li>
@@ -417,16 +462,20 @@
         public repository metadata from GitHub’s API (for example release or star counts).
         The Lenis scrolling library is self-hosted on this marketing site.
         The marketing site uses cookie-free Cloudflare Web Analytics (no cookies
-        or cross-site tracking) to measure visits and referrers; the desktop
-        app itself does not include this beacon or first-party analytics.
+        or cross-site tracking; loaded from
+        <code>static.cloudflareinsights.com</code> and reporting to
+        <code>cloudflareinsights.com</code>) to measure visits and referrers;
+        the desktop app itself does not include this beacon or first-party analytics.
         The download selector also reads browser architecture, bitness, and limited WebGL
         renderer hints locally, without putting those values in Lexicon request bodies or URLs.
         README status badges can request images from <code>img.shields.io</code> when the
         README is rendered.
         I do not run a first-party analytics product that profiles your writing
-        inside Lexicon. Browser extension packages may be distributed as
-        published GitHub release artifacts, so GitHub may process download
-        connection metadata under its own policies.
+        inside Lexicon. Browser extensions are distributed through the Chrome
+        Web Store (Google) and Firefox Add-ons (Mozilla), and release archives
+        may also be hosted on GitHub Releases, so those store or hosting
+        providers may process download and update connection metadata under
+        their own policies.
       </p>
       <p>
         The extension can interact with text fields on websites where you enable
