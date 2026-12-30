@@ -391,6 +391,45 @@ test.describe("Website Marketing Pages & Navigation", () => {
       await expect(toggle).toBeFocused();
     }
   });
+
+  test("gives hero preview link an accessible name and pauses video under reduced motion", async ({
+    browser,
+    websiteServer,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    await expect(page.locator("a.faux-window-body")).toHaveAttribute(
+      "aria-label",
+      "Watch the Lexicon product launch video on YouTube",
+    );
+    const videoState = await page.evaluate(() => {
+      const video = document.querySelector(".faux-window-body video") as HTMLVideoElement | null;
+      return video
+        ? {
+            autoplay: video.hasAttribute("autoplay"),
+            paused: video.paused,
+            preload: video.getAttribute("preload"),
+          }
+        : null;
+    });
+    expect(videoState).toEqual({
+      autoplay: false,
+      paused: true,
+      preload: "none",
+    });
+
+    await context.close();
+  });
 });
 
 for (const width of [320, 440]) {

@@ -1718,17 +1718,6 @@
     });
   }
 
-  function softenMobileHeroVideo() {
-    if (window.matchMedia('(max-width: 640px)').matches) {
-      const video = document.querySelector('.faux-window-body video');
-      if (video) {
-        video.removeAttribute('autoplay');
-        video.pause();
-        video.setAttribute('preload', 'none');
-      }
-    }
-  }
-
   function initFaqAccordion() {
     const items = Array.prototype.slice.call(document.querySelectorAll('.faq-item'));
     if (!items.length) return;
@@ -1971,6 +1960,15 @@
   function initMobileHeroVideo() {
     const video = document.querySelector('.faux-window-body video');
     if (!video) return;
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const saveData = Boolean(navigator.connection && navigator.connection.saveData);
+    if (reduceMotion || saveData) {
+      video.removeAttribute('autoplay');
+      video.autoplay = false;
+      video.pause();
+      video.setAttribute('preload', 'none');
+      return;
+    }
     video.muted = true;
     video.playsInline = true;
     video.setAttribute('playsinline', '');
