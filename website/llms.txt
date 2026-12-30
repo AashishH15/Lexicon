@@ -12,7 +12,7 @@
 - [Benchmark](https://lexicon-writer.pages.dev/benchmark.html)
 - [Lexicon License (MIT)](https://github.com/AashishH15/Lexicon/blob/master/LICENSE)
 - [Third-party notices](https://github.com/AashishH15/Lexicon/blob/master/THIRD_PARTY_NOTICES.md)
-- [Product Launch Video](https://www.youtube.com/watch?v=LGL-8wP_CAY)
+- [Product Launch Video](https://www.youtube.com/watch?v=ayBduYJZIMU)
 - [Discord](https://discord.gg/nDCedWH3SV)
 
 ## What Lexicon Is
