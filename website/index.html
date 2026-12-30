@@ -268,48 +268,59 @@
               <span class="download-meta-sep">&bull;</span>
             </span>
             <div class="platform-selector">
-              <button class="platform-toggle-btn" id="platform-toggle" type="button">
+              <button class="platform-toggle-btn" id="platform-toggle" type="button" aria-expanded="false"
+                aria-controls="platform-menu" aria-haspopup="menu">
                 <span>All builds &amp; architectures</span>
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <path d="m6 9 6 6 6-6" />
                 </svg>
               </button>
-              <div class="platform-menu" id="platform-menu">
-                <div class="platform-group-title">Windows</div>
-                <a id="dl-win-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows x64 (.exe)</span>
-                  <span class="platform-size">x64</span>
-                </a>
-                <a id="dl-win-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows ARM64 (.exe)</span>
-                  <span class="platform-size">ARM64</span>
-                </a>
-                <a id="dl-win-x86" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows x86 (.exe)</span>
-                  <span class="platform-size">32-bit</span>
-                </a>
-                <div class="platform-group-title">macOS</div>
-                <a id="dl-mac-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>macOS Apple Silicon (.dmg)</span>
-                  <span class="platform-size">M-Series</span>
-                </a>
-                <a id="dl-mac-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>macOS Intel (.dmg)</span>
-                  <span class="platform-size">x64</span>
-                </a>
-                <div class="platform-group-title">Linux</div>
-                <a id="dl-linux-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Linux x64 (.deb)</span>
-                  <span class="platform-size">DEB</span>
-                </a>
-                <a id="dl-linux-flatpak" href="https://github.com/AashishH15/Lexicon/releases/latest"
-                  class="platform-item">
-                  <span class="platform-item-label">
-                    <span>Linux x64 (.flatpak)</span>
-                    <span class="badge-pill badge-blue platform-beta-badge" id="dl-linux-flatpak-beta" hidden>Beta</span>
-                  </span>
-                  <span class="platform-size">Flatpak</span>
-                </a>
+              <div class="platform-menu" id="platform-menu" role="menu" aria-label="Desktop downloads">
+                <div class="platform-menu-col" role="none">
+                  <div class="platform-group-title" role="presentation">Windows</div>
+                  <a id="dl-win-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>Windows x64 (.exe)</span>
+                    <span class="platform-size">x64</span>
+                  </a>
+                  <a id="dl-win-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>Windows ARM64 (.exe)</span>
+                    <span class="platform-size">ARM64</span>
+                  </a>
+                  <a id="dl-win-x86" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>Windows x86 (.exe)</span>
+                    <span class="platform-size">32-bit</span>
+                  </a>
+                </div>
+                <div class="platform-menu-col" role="none">
+                  <div class="platform-group-title" role="presentation">macOS</div>
+                  <a id="dl-mac-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>macOS Apple Silicon (.dmg)</span>
+                    <span class="platform-size">M-Series</span>
+                  </a>
+                  <a id="dl-mac-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>macOS Intel (.dmg)</span>
+                    <span class="platform-size">x64</span>
+                  </a>
+                  <div class="platform-group-title" role="presentation">Linux</div>
+                  <a id="dl-linux-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item"
+                    role="menuitem">
+                    <span>Linux x64 (.deb)</span>
+                    <span class="platform-size">DEB</span>
+                  </a>
+                  <a id="dl-linux-flatpak" href="https://github.com/AashishH15/Lexicon/releases/latest"
+                    class="platform-item" role="menuitem">
+                    <span class="platform-item-label">
+                      <span>Linux x64 (.flatpak)</span>
+                      <span class="badge-pill badge-blue platform-beta-badge" id="dl-linux-flatpak-beta" hidden>Beta</span>
+                    </span>
+                    <span class="platform-size">Flatpak</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>

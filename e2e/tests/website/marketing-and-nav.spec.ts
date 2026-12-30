@@ -319,6 +319,78 @@ test.describe("Website Marketing Pages & Navigation", () => {
       await context.close();
     }
   });
+
+  test("platform dropdown fits viewport with ARIA attributes and closes on Escape", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    for (const vp of [
+      { width: 1366, height: 768 },
+      { width: 1440, height: 900 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+      const toggle = page.locator("#platform-toggle");
+      const menu = page.locator("#platform-menu");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(toggle).toHaveAttribute("aria-controls", "platform-menu");
+      await expect(toggle).toHaveAttribute("aria-haspopup", "menu");
+      await expect(menu).toHaveAttribute("role", "menu");
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(menu).toHaveClass(/\bactive\b/);
+
+      const items = menu.locator('[role="menuitem"]');
+      await expect(items).toHaveCount(7);
+
+      const layout = await page.evaluate(() => {
+        const menuEl = document.getElementById("platform-menu")!;
+        const rect = menuEl.getBoundingClientRect();
+        const itemRects = Array.from(menuEl.querySelectorAll('[role="menuitem"]')).map((el) => {
+          const r = el.getBoundingClientRect();
+          return {
+            id: el.id,
+            top: Math.round(r.top),
+            bottom: Math.round(r.bottom),
+            left: Math.round(r.left),
+            right: Math.round(r.right),
+          };
+        });
+        return {
+          menuTop: Math.round(rect.top),
+          menuBottom: Math.round(rect.bottom),
+          menuLeft: Math.round(rect.left),
+          menuRight: Math.round(rect.right),
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          itemRects,
+        };
+      });
+
+      expect(layout.menuTop, `${vp.width}x${vp.height} menuTop`).toBeGreaterThanOrEqual(0);
+      expect(layout.menuBottom, `${vp.width}x${vp.height} menuBottom`).toBeLessThanOrEqual(layout.innerHeight);
+      expect(layout.menuLeft, `${vp.width}x${vp.height} menuLeft`).toBeGreaterThanOrEqual(0);
+      expect(layout.menuRight, `${vp.width}x${vp.height} menuRight`).toBeLessThanOrEqual(layout.innerWidth);
+      expect(layout.scrollWidth, `${vp.width}x${vp.height} overflow`).toBeLessThanOrEqual(layout.innerWidth);
+      for (const item of layout.itemRects) {
+        expect(item.top, `${vp.width}x${vp.height} ${item.id} top`).toBeGreaterThanOrEqual(layout.menuTop - 1);
+        expect(item.bottom, `${vp.width}x${vp.height} ${item.id} bottom`).toBeLessThanOrEqual(layout.innerHeight);
+      }
+
+      await page.keyboard.press("Escape");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(menu).not.toHaveClass(/\bactive\b/);
+      await expect(toggle).toBeFocused();
+    }
+  });
 });
 
 for (const width of [320, 440]) {
