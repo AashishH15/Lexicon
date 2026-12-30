@@ -1036,7 +1036,7 @@
     const OPEN_DYSLEXIC_STACK = '"OpenDyslexic", "Geist Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
 
     const SAMPLE = {
-      title: 'A quiet desk for your thoughts.',
+      title: 'Notes on clear writing.',
       par1: 'Lexicon proofreads when enabled and can rewrite with a downloaded local model on supported builds. Built-in proofreading and local models run on your machine; configured remote servers are an explicit exception.',
       par2: 'Pick a typeface pairing, warm up the paper, or switch to Bionic or OpenDyslexic. The page follows you instantly.'
     };
