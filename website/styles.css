@@ -1645,6 +1645,13 @@ b,
     padding-right: 8px;
   }
 
+  .beta-release-note a {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 0;
+    min-height: 24px;
+  }
+
   .download-meta {
     position: relative;
   }
@@ -2658,6 +2665,13 @@ section[id] {
     flex-wrap: wrap;
     justify-content: center;
     gap: 10px 20px;
+  }
+
+  .footer-links a {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 0;
+    min-height: 24px;
   }
 
   .footer-socials {
