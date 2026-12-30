@@ -115,6 +115,96 @@ test.describe("Website Marketing Pages & Navigation", () => {
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(links).not.toHaveClass(/\bis-open\b/);
   });
+
+  test("switches 4-tab real-app gallery cleanly with zero height drift at 1440px, 440px, and 320px", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 440, height: 956 },
+      { width: 320, height: 956 },
+    ]) {
+      await page.setViewportSize(vp);
+      await page.goto(`${websiteServer.url}/index.html`, {
+        waitUntil: "networkidle",
+      });
+
+      const gallery = page.locator("#app-gallery");
+      await gallery.scrollIntoViewIfNeeded();
+      const frame = page.locator("#gallery-frame");
+      const tabs = gallery.locator('[role="tab"]');
+      const panels = gallery.locator('[role="tabpanel"]');
+
+      await expect(tabs).toHaveCount(4);
+      await expect(panels).toHaveCount(4);
+
+      const frameHeights: number[] = [];
+      const shellHeights: number[] = [];
+
+      for (let i = 0; i < 4; i++) {
+        if (i === 0) {
+          await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+        } else {
+          await tabs.nth(i - 1).focus();
+          await page.keyboard.press("ArrowRight");
+          await expect(tabs.nth(i)).toHaveAttribute("aria-selected", "true");
+          await expect(tabs.nth(i)).toBeFocused();
+        }
+
+        const panel = panels.nth(i);
+        await expect(panel).toHaveAttribute("aria-hidden", "false");
+        const img = panel.locator("img");
+        await img.evaluate(async (el: HTMLImageElement) => {
+          el.loading = "eager";
+          if (!el.complete) {
+            await new Promise<void>((resolve, reject) => {
+              el.addEventListener("load", () => resolve(), { once: true });
+              el.addEventListener("error", () => reject(new Error(`Failed: ${el.src}`)), { once: true });
+            });
+          }
+          if (el.naturalWidth === 0) {
+            throw new Error(`naturalWidth is 0 for ${el.src}`);
+          }
+        });
+
+        const naturalWidth = await img.evaluate(
+          (el: HTMLImageElement) => el.naturalWidth,
+        );
+        expect(naturalWidth).toBeGreaterThan(0);
+
+        const dims = await page.evaluate(() => ({
+          frameH:
+            Math.round(
+              document.getElementById("gallery-frame")!.getBoundingClientRect()
+                .height * 10,
+            ) / 10,
+          shellH:
+            Math.round(
+              document.getElementById("app-gallery")!.getBoundingClientRect()
+                .height * 10,
+            ) / 10,
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth: window.innerWidth,
+        }));
+        frameHeights.push(dims.frameH);
+        shellHeights.push(dims.shellH);
+        expect(dims.scrollWidth).toBeLessThanOrEqual(dims.innerWidth);
+      }
+
+      // Confirm ArrowLeft wraps cleanly back to tab index 2
+      await page.keyboard.press("ArrowLeft");
+      await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+
+      expect(Math.max(...frameHeights) - Math.min(...frameHeights)).toBe(0);
+      expect(Math.max(...shellHeights) - Math.min(...shellHeights)).toBe(0);
+    }
+  });
 });
 
 for (const width of [320, 440]) {

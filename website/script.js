@@ -2269,6 +2269,64 @@
     startCycle();
   }
 
+  function initAppGallery() {
+    const root = document.getElementById('app-gallery');
+    if (!root) return;
+    const tabs = Array.prototype.slice.call(root.querySelectorAll('[role="tab"]'));
+    const panels = Array.prototype.slice.call(root.querySelectorAll('[role="tabpanel"]'));
+    const captionEl = document.getElementById('gallery-caption');
+    if (!tabs.length || !panels.length) return;
+
+    const captions = [
+      'Desktop Editor: populated Clarity & Tone header, inline code left untouched, and unclipped Review cards.',
+      'Local AI & GPU: Settings \u2192 Lex\u2019s Engine with Light, Standard (GPU active), and Quality tiers.',
+      'Browser Extension: inline suggestion chip, excluded password and OTP fields, and connected popup.',
+      'Themes & Export: Dark Slate paper texture with matching dark review empty state.'
+    ];
+
+    function selectTab(index, moveFocus) {
+      const targetIndex = (index + tabs.length) % tabs.length;
+      tabs.forEach(function (tab, i) {
+        const active = i === targetIndex;
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.setAttribute('tabindex', active ? '0' : '-1');
+        tab.classList.toggle('is-active', active);
+      });
+      panels.forEach(function (panel, i) {
+        const active = i === targetIndex;
+        panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+        panel.classList.toggle('is-active', active);
+      });
+      if (captionEl && captions[targetIndex]) {
+        captionEl.textContent = captions[targetIndex];
+      }
+      if (moveFocus) tabs[targetIndex].focus();
+    }
+
+    tabs.forEach(function (tab, idx) {
+      tab.addEventListener('click', function () {
+        selectTab(idx, false);
+      });
+      tab.addEventListener('keydown', function (event) {
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          selectTab(idx + 1, true);
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          selectTab(idx - 1, true);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          selectTab(0, true);
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          selectTab(tabs.length - 1, true);
+        }
+      });
+    });
+
+    selectTab(0, false);
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     initSmoothScroll();
     initReleaseInfo();
@@ -2285,6 +2343,7 @@
     initExpressDemo();
     initExportStudioDemo();
     initAppearanceDemo();
+    initAppGallery();
     initExtensionDemo();
     initAiWowDemo();
     initNavBarMorph();

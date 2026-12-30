@@ -3665,6 +3665,121 @@ section[id] {
   transform: translateY(-3px);
 }
 
+/* Real-App 16:9 Gallery */
+.app-gallery-section {
+  padding: 120px 0;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-canvas-deep);
+  background-image: var(--grain-bg);
+  background-size: 256px 256px;
+  background-blend-mode: multiply;
+}
+
+.app-gallery-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.gallery-tablist {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.gallery-tab {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 500;
+  padding: 9px 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 0.2s var(--ease-soft),
+    border-color 0.2s var(--ease-soft),
+    color 0.2s var(--ease-soft),
+    box-shadow 0.2s var(--ease-soft);
+}
+
+.gallery-tab:hover {
+  color: var(--text-primary);
+  border-color: var(--border-dark);
+}
+
+.gallery-tab.is-active,
+.gallery-tab[aria-selected="true"] {
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.gallery-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.gallery-panel {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.22s var(--ease-soft);
+}
+
+.gallery-panel.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.gallery-panel img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.gallery-caption {
+  text-align: center;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0 auto;
+  max-width: 720px;
+  min-height: 1.5em;
+}
+
+@media (max-width: 640px) {
+  .app-gallery-section {
+    padding: 84px 0;
+  }
+
+  .gallery-tab {
+    font-size: 0.82rem;
+    padding: 8px 13px;
+  }
+
+  .gallery-caption {
+    font-size: 0.84rem;
+    min-height: 4.6em;
+  }
+}
+
 /* Extension Grid Balanced Layout */
 .extension-grid-6 {
   display: grid;

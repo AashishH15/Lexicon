@@ -756,6 +756,61 @@
       </div>
     </section>
 
+    <!-- Real-App 16:9 Gallery -->
+    <section class="app-gallery-section" id="gallery" aria-labelledby="gallery-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="gallery-title">Inside Lexicon v0.11</h2>
+          <p class="section-subtitle">
+            Unedited captures from the desktop app and browser extension. Switch tabs to inspect the editor, local
+            model tiers, extension popup, and Dark Slate reading theme.
+          </p>
+        </div>
+
+        <div class="app-gallery-shell" id="app-gallery">
+          <div class="gallery-tablist" role="tablist" aria-label="Lexicon app views">
+            <button type="button" class="gallery-tab is-active" id="gallery-tab-desktop" role="tab"
+              aria-selected="true" aria-controls="gallery-panel-desktop" tabindex="0">Desktop Editor</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-ai" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-ai" tabindex="-1">Local AI &amp; GPU</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-extension" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-extension" tabindex="-1">Browser Extension</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-themes" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-themes" tabindex="-1">Themes &amp; Export</button>
+          </div>
+
+          <div class="gallery-frame" id="gallery-frame">
+            <div class="gallery-panel is-active" id="gallery-panel-desktop" role="tabpanel"
+              aria-labelledby="gallery-tab-desktop" aria-hidden="false">
+              <img src="assets/gallery-desktop-editor.webp"
+                alt="Lexicon desktop editor showing Clarity Score 89, Professional tone, untouched code block, and two unclipped Review cards"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-ai" role="tabpanel"
+              aria-labelledby="gallery-tab-ai" aria-hidden="true">
+              <img src="assets/gallery-local-ai-gpu.webp"
+                alt="Lexicon Settings Lex's Engine view displaying Light, Standard GPU active, and Quality local model tiers"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-extension" role="tabpanel"
+              aria-labelledby="gallery-tab-extension" aria-hidden="true">
+              <img src="assets/gallery-browser-extension.webp"
+                alt="Lexicon browser extension showing an inline spelling suggestion chip, excluded password and OTP fields, and connected Lex is ready popup"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-themes" role="tabpanel"
+              aria-labelledby="gallery-tab-themes" aria-hidden="true">
+              <img src="assets/gallery-themes-export.webp"
+                alt="Lexicon Dark Slate paper texture with matching dark review empty state showing no issues detected"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+          </div>
+
+          <p class="gallery-caption" id="gallery-caption">Desktop Editor: populated Clarity &amp; Tone header, inline code left untouched, and unclipped Review cards.</p>
+        </div>
+      </div>
+    </section>
+
     <!-- Browser Extension Section -->
     <section class="extension-section" id="extension">
       <div class="container">
