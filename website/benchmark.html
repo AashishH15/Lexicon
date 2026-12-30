@@ -1067,7 +1067,6 @@
     .score-bar-fill {
       height: 100%;
       border-radius: 3px;
-      transition: width 0.3s ease;
     }
 
     .score-whisker {
@@ -1160,7 +1159,7 @@
       font-size: 0.72rem;
       font-weight: 600;
       cursor: pointer;
-      transition: all 0.15s ease;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       white-space: nowrap;
     }
 
@@ -1700,7 +1699,7 @@
           </div>
 
           <div class="chart-canvas-area" id="bar-chart-container">
-            <svg id="bar-chart-svg" viewBox="0 0 540 330"></svg>
+            <svg id="bar-chart-svg" viewBox="0 0 540 330" role="img" aria-label="Full-corpus benchmark score bar chart"></svg>
           </div>
 
           <div class="chart-legend">
@@ -1734,7 +1733,7 @@
           </div>
 
           <div class="chart-canvas-area" id="pareto-chart-container">
-            <svg id="pareto-chart-svg" viewBox="0 0 580 330"></svg>
+            <svg id="pareto-chart-svg" viewBox="0 0 580 330" role="img" aria-label="Pareto efficiency frontier scatter chart"></svg>
           </div>
 
           <div class="chart-legend" id="pareto-legend">

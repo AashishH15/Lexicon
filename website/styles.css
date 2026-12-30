@@ -21,7 +21,7 @@
   /* Text Colors */
   --text-primary: #111111;
   --text-secondary: #636360;
-  --text-muted: #6E6E6B;
+  --text-muted: #61615E;
 
   /* Semantic Pastels */
   --pale-blue-bg: #E1F3FE;
@@ -52,9 +52,27 @@
 
   /* Motion & Easing Tokens */
   --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
-  --transition-fast: all 0.2s var(--ease-soft);
-  --transition: all 0.3s var(--ease-soft);
-  --transition-slow: all 0.5s var(--ease-soft);
+  --transition-fast:
+    transform 0.2s var(--ease-soft),
+    opacity 0.2s var(--ease-soft),
+    background-color 0.2s var(--ease-soft),
+    border-color 0.2s var(--ease-soft),
+    color 0.2s var(--ease-soft),
+    box-shadow 0.2s var(--ease-soft);
+  --transition:
+    transform 0.3s var(--ease-soft),
+    opacity 0.3s var(--ease-soft),
+    background-color 0.3s var(--ease-soft),
+    border-color 0.3s var(--ease-soft),
+    color 0.3s var(--ease-soft),
+    box-shadow 0.3s var(--ease-soft);
+  --transition-slow:
+    transform 0.5s var(--ease-soft),
+    opacity 0.5s var(--ease-soft),
+    background-color 0.5s var(--ease-soft),
+    border-color 0.5s var(--ease-soft),
+    color 0.5s var(--ease-soft),
+    box-shadow 0.5s var(--ease-soft);
 
   /* Atmosphere: soft light wash behind the hero */
   --wash-warm: rgba(238, 224, 198, 0.68);
@@ -78,6 +96,7 @@ img {
 html {
   scroll-behavior: smooth;
   color-scheme: light;
+  overflow-x: clip;
 }
 
 /* Lenis smooth scroll: neutralize native smooth once Lenis takes over */
@@ -103,8 +122,20 @@ body {
   color: var(--text-primary);
   line-height: 1.625;
   font-size: 16px;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Instant keyboard focus ring across interactive controls */
+a:not(.is-store-pending):focus-visible,
+button:focus-visible,
+summary:focus-visible,
+[role="tab"]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
 }
 
 /* Headings - Editorial Serif */
@@ -683,7 +714,7 @@ b,
   left: 50%;
   transform: translateX(-50%);
   width: min(calc(100% + 72px), 1176px);
-  max-width: 100vw;
+  max-width: 100%;
   z-index: -1;
   pointer-events: none;
   border-radius: 32px;
@@ -1569,8 +1600,16 @@ b,
     padding-right: 8px;
   }
 
+  .download-meta {
+    position: relative;
+  }
+
+  .platform-selector {
+    position: static;
+  }
+
   .platform-menu {
-    width: min(300px, calc(100vw - 32px));
+    width: min(300px, 100%);
   }
 
   .support-actions {
@@ -2331,7 +2370,11 @@ section[id] {
   border-radius: 10px;
   background: var(--bg-canvas);
   border: 1px solid var(--border-color);
-  transition: all 0.35s var(--ease-soft);
+  transition:
+    background-color 0.35s var(--ease-soft),
+    border-color 0.35s var(--ease-soft),
+    color 0.35s var(--ease-soft),
+    box-shadow 0.35s var(--ease-soft);
   position: relative;
   overflow: hidden;
 }
@@ -3107,7 +3150,6 @@ section[id] {
 .extension-dl-tag {
   font-family: var(--font-mono);
   font-size: 0.7rem;
-  opacity: 0.75;
   white-space: nowrap;
 }
 
@@ -3151,7 +3193,7 @@ section[id] {
   transform: translateY(-4px);
 }
 
-.extension-card h4 {
+.extension-card h3 {
   font-family: var(--font-sans);
   font-size: 0.95rem;
   font-weight: 600;
