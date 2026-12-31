@@ -100,7 +100,8 @@ async function setupCspAndStubs(
 
   await page.route("https://api.github.com/**", (route) => {
     const url = route.request().url();
-    if (url.endsWith("/releases/latest")) {
+    const pathname = new URL(url).pathname;
+    if (pathname.endsWith("/releases/latest")) {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -113,7 +114,7 @@ async function setupCspAndStubs(
         ),
       });
     }
-    if (url.endsWith("/releases")) {
+    if (pathname.endsWith("/releases")) {
       return route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -432,7 +433,8 @@ test.describe("Website CSP & Hardening", () => {
 
     await page.route("https://api.github.com/**", (route) => {
       const url = route.request().url();
-      if (url.endsWith("/releases/latest")) {
+      const pathname = new URL(url).pathname;
+      if (pathname.endsWith("/releases/latest")) {
         return route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -452,7 +454,7 @@ test.describe("Website CSP & Hardening", () => {
           }),
         });
       }
-      if (url.endsWith("/releases")) {
+      if (pathname.endsWith("/releases")) {
         return route.fulfill({
           status: 200,
           contentType: "application/json",
@@ -641,6 +643,193 @@ test.describe("Website CSP & Hardening", () => {
     expect(violations).toEqual([]);
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html paginates GitHub releases for total download count", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp);
+    const requestedReleaseUrls: string[] = [];
+
+    const page1Releases = [
+      {
+        tag_name: "v0.10.3",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+        assets: [
+          {
+            name: "Lexicon_0.10.3_x64-setup.exe",
+            download_count: 9737,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x64-setup.exe",
+          },
+        ],
+      },
+      ...Array.from({ length: 99 }, (_, i) => ({
+        tag_name: `v0.9.${i}`,
+        prerelease: false,
+        draft: false,
+        html_url: `https://github.com/AashishH15/Lexicon/releases/tag/v0.9.${i}`,
+        assets: [],
+      })),
+    ];
+
+    const page2Releases = [
+      {
+        tag_name: "v0.1.0",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.1.0",
+        assets: [
+          {
+            name: "Lexicon_0.1.0_x64-setup.exe",
+            download_count: 117,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.1.0/Lexicon_0.1.0_x64-setup.exe",
+          },
+        ],
+      },
+    ];
+
+    await page.route("https://api.github.com/**", (route) => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.pathname.endsWith("/releases/latest")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(page1Releases[0]),
+        });
+      }
+      if (reqUrl.pathname.endsWith("/releases")) {
+        requestedReleaseUrls.push(reqUrl.toString());
+        const pageNum = reqUrl.searchParams.get("page") ?? "1";
+        if (pageNum === "2") {
+          return route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            headers: {
+              "access-control-expose-headers": "Link",
+              link:
+                '<https://api.github.com/repositories/1301229190/releases?per_page=100&page=1>; rel="prev", ' +
+                '<https://api.github.com/repositories/1301229190/releases?per_page=100&page=1>; rel="first"',
+            },
+            body: JSON.stringify(page2Releases),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: {
+            "access-control-expose-headers": "Link",
+            link:
+              '<https://api.github.com/repositories/1301229190/releases?per_page=100&page=2>; rel="next", ' +
+              '<https://api.github.com/repositories/1301229190/releases?per_page=100&page=2>; rel="last"',
+          },
+          body: JSON.stringify(page1Releases),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ stargazers_count: 249 }),
+      });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    expect(requestedReleaseUrls).toEqual([
+      "https://api.github.com/repos/AashishH15/Lexicon/releases?per_page=100",
+      "https://api.github.com/repos/AashishH15/Lexicon/releases?per_page=100&page=2",
+    ]);
+    await expect(page.locator("#download-count-text")).toHaveText("9850+ downloads");
+    await expect(page.locator("#trust-downloads")).toHaveText("9850+");
+
+    const { violations, pageErrors, consoleErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("index.html keeps page 1 release totals when page 2 fails", async ({
+    page,
+    websiteServer,
+  }) => {
+    const csp = readGlobalCspFromHeaders();
+    const monitor = await setupCspAndStubs(page, websiteServer.url, csp);
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+
+    const requestedReleaseUrls: string[] = [];
+    const page1Releases = [
+      {
+        tag_name: "v0.10.3",
+        prerelease: false,
+        draft: false,
+        html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+        assets: [
+          {
+            name: "Lexicon_0.10.3_x64-setup.exe",
+            download_count: 9737,
+            browser_download_url:
+              "https://github.com/AashishH15/Lexicon/releases/download/v0.10.3/Lexicon_0.10.3_x64-setup.exe",
+          },
+        ],
+      },
+    ];
+
+    await page.route("https://api.github.com/**", (route) => {
+      const reqUrl = new URL(route.request().url());
+      if (reqUrl.pathname.endsWith("/releases/latest")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(page1Releases[0]),
+        });
+      }
+      if (reqUrl.pathname.endsWith("/releases")) {
+        requestedReleaseUrls.push(reqUrl.toString());
+        if (reqUrl.searchParams.get("page") === "2") {
+          return route.fulfill({
+            status: 403,
+            contentType: "application/json",
+            body: JSON.stringify({ message: "API rate limit exceeded" }),
+          });
+        }
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          headers: {
+            "access-control-expose-headers": "Link",
+            link: '<https://api.github.com/repositories/1301229190/releases?per_page=100&page=2>; rel="next"',
+          },
+          body: JSON.stringify(page1Releases),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ stargazers_count: 249 }),
+      });
+    });
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    expect(requestedReleaseUrls).toEqual([
+      "https://api.github.com/repos/AashishH15/Lexicon/releases?per_page=100",
+      "https://api.github.com/repos/AashishH15/Lexicon/releases?per_page=100&page=2",
+    ]);
+    await expect(page.locator("#download-count-text")).toHaveText("9735+ downloads");
+    await expect(page.locator("#trust-downloads")).toHaveText("9735+");
+
+    const { violations, pageErrors } = await monitor.collect();
+    expect(violations).toEqual([]);
+    expect(pageErrors).toEqual([]);
+    // Chromium logs the mocked HTTP 403 as a console error; no other errors allowed.
+    expect(consoleErrors.every((msg) => msg.includes("403"))).toBe(true);
   });
 
   test("index.html falls back when release html_url fails validation", async ({

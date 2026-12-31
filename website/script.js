@@ -5,6 +5,8 @@
 
  const GITHUB_REPO = 'AashishH15/Lexicon';
  const API_RELEASES_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases`;
+ const RELEASES_PER_PAGE = 100;
+ const MAX_RELEASE_PAGES = 10;
  const API_LATEST_RELEASE_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
@@ -337,6 +339,36 @@
  }
 
  
+  function hasNextReleasePage(linkHeader) {
+    if (!linkHeader || typeof linkHeader !== 'string') return false;
+    return linkHeader.split(',').some((entry) => {
+      const params = entry.split(';').slice(1);
+      return params.some((param) => {
+        const match = param.trim().match(/^rel\s*=\s*(?:"([^"]+)"|([^\s;]+))$/i);
+        if (!match) return false;
+        const rel = (match[1] || match[2] || '').toLowerCase();
+        return rel.split(/\s+/).includes('next');
+      });
+    });
+  }
+
+  async function fetchAllReleases() {
+    const allReleases = [];
+    for (let page = 1; page <= MAX_RELEASE_PAGES; page += 1) {
+      const url = page === 1
+        ? `${API_RELEASES_URL}?per_page=${RELEASES_PER_PAGE}`
+        : `${API_RELEASES_URL}?per_page=${RELEASES_PER_PAGE}&page=${page}`;
+      const res = await fetch(url).catch(() => null);
+      if (!res || !res.ok) break;
+      const batch = await res.json().catch(() => null);
+      if (!Array.isArray(batch) || batch.length === 0) break;
+      allReleases.push(...batch);
+      // GitHub Link headers point to /repositories/<id>/releases, so check rel="next" and build the trusted URL above.
+      if (!hasNextReleasePage(res.headers && res.headers.get('link'))) break;
+    }
+    return allReleases;
+  }
+
  async function initReleaseInfo() {
     const env = await detectEnvironment();
 
@@ -364,19 +396,14 @@
     }
 
     try {
-      const [latestRes, allRes] = await Promise.all([
+      const [latestRes, releases] = await Promise.all([
         fetch(API_LATEST_RELEASE_URL).catch(() => null),
-        fetch(API_RELEASES_URL).catch(() => null),
+        fetchAllReleases(),
       ]);
 
       let latestRelease = null;
       if (latestRes && latestRes.ok) {
         latestRelease = await latestRes.json();
-      }
-
-      let releases = [];
-      if (allRes && allRes.ok) {
-        releases = await allRes.json();
       }
 
       if (!latestRelease && Array.isArray(releases) && releases.length > 0) {
