@@ -54,7 +54,18 @@
  }
 
  
+ function isMobileOrTabletDevice() {
+ const ua = navigator.userAgent || '';
+ if (/Windows/i.test(ua) && !/Windows Phone/i.test(ua)) return false;
+ if (/Mobi|Android|iPhone|iPad|iPod/i.test(ua)) return true;
+ // iPadOS Safari reports a desktop Macintosh UA with multi-touch points.
+ return /Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1;
+ }
+
  async function detectEnvironment() {
+ if (isMobileOrTabletDevice()) {
+ return { key: 'desktop_overview', label: 'View desktop downloads', isMobileOrTablet: true };
+ }
  const ua = navigator.userAgent || '';
  const isWin = /Windows|Win32|Win64/i.test(ua);
  const isMac = /Macintosh|Mac OS X/i.test(ua);
@@ -146,6 +157,116 @@
    return pa.length < pb.length ? -1 : 1;
  }
 
+ const DESKTOP_ASSET_KEYS = ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'];
+ const installerMeta = new Map();
+
+ function getInstallerOs(key) {
+   if (key && key.startsWith('win_')) return 'windows';
+   if (key && key.startsWith('mac_')) return 'macos';
+   if (key && key.startsWith('linux_')) return 'linux';
+   return null;
+ }
+
+ function formatAssetSize(bytes) {
+   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+   return `~${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+ }
+
+ function initPreClickInstallNote(env) {
+   const noteEl = document.getElementById('hero-install-note');
+   const textEl = document.getElementById('hero-install-note-text');
+   const linkEl = document.getElementById('hero-install-note-link');
+   if (!noteEl || !textEl || !linkEl) return;
+
+   if (env.isMobileOrTablet) {
+     noteEl.hidden = true;
+     return;
+   }
+
+   const os = getInstallerOs(env.key);
+   if (os === 'windows') {
+     textEl.textContent = 'Windows may show \u201CWindows protected your PC\u201D because builds aren\u2019t code-signed yet. ';
+     linkEl.textContent = 'What to expect';
+     linkEl.setAttribute('href', '#support-windows');
+     noteEl.hidden = false;
+   } else if (os === 'macos') {
+     textEl.textContent = 'macOS may say Lexicon is from an unidentified developer because builds aren\u2019t notarized yet. ';
+     linkEl.textContent = 'How to open it';
+     linkEl.setAttribute('href', '#support-macos');
+     noteEl.hidden = false;
+   } else {
+     noteEl.hidden = true;
+   }
+ }
+
+ function showDownloadStartedCallout(key) {
+   const calloutEl = document.getElementById('download-started-callout');
+   const fileEl = document.getElementById('download-started-file');
+   const tipTextEl = document.getElementById('download-started-tip-text');
+   const linkEl = document.getElementById('download-started-link');
+   if (!calloutEl || !tipTextEl || !linkEl) return;
+
+   const os = getInstallerOs(key);
+   if (!os) return;
+
+   const meta = installerMeta.get(key) || null;
+   if (fileEl) {
+     if (meta && meta.name) {
+       const sizeText = formatAssetSize(meta.size);
+       fileEl.textContent = sizeText ? `${meta.name} (${sizeText})` : meta.name;
+       fileEl.hidden = false;
+     } else {
+       fileEl.textContent = '';
+       fileEl.hidden = true;
+     }
+   }
+
+   if (os === 'windows') {
+     tipTextEl.textContent = 'Not code-signed yet \u2014 if SmartScreen appears, click More info \u2192 Run anyway. ';
+     linkEl.textContent = 'See Windows setup steps';
+     linkEl.setAttribute('href', '#support-windows');
+   } else if (os === 'macos') {
+     tipTextEl.textContent = 'Not notarized yet \u2014 if Gatekeeper blocks Lexicon, check System Settings \u2192 Privacy & Security \u2192 Open Anyway. ';
+     linkEl.textContent = 'See macOS setup steps';
+     linkEl.setAttribute('href', '#support-macos');
+   } else if (key === 'linux_flatpak') {
+     const flatpakFile = meta && meta.name ? meta.name : 'Lexicon_<version>_x86_64.flatpak';
+     tipTextEl.textContent = `Install with flatpak install --user ${flatpakFile}. Models and data stay in ~/.local/share/Lexicon. `;
+     linkEl.textContent = 'See Linux setup steps';
+     linkEl.setAttribute('href', '#support-linux');
+   } else {
+     const debFile = meta && meta.name ? meta.name : 'Lexicon_*.deb';
+     tipTextEl.textContent = `Open the .deb package with Software Center or run sudo apt install ./${debFile}. `;
+     linkEl.textContent = 'See Linux setup steps';
+     linkEl.setAttribute('href', '#support-linux');
+   }
+
+   calloutEl.hidden = false;
+ }
+
+ function initDownloadCalloutControls(env) {
+   const calloutEl = document.getElementById('download-started-callout');
+   const closeBtn = document.getElementById('download-started-close');
+   if (closeBtn && calloutEl) {
+     closeBtn.addEventListener('click', function () {
+       calloutEl.hidden = true;
+     });
+   }
+   if (primaryDownloadBtn && !env.isMobileOrTablet) {
+     primaryDownloadBtn.addEventListener('click', function () {
+       showDownloadStartedCallout(env.key);
+     });
+   }
+   DESKTOP_ASSET_KEYS.forEach(function (key) {
+     const el = document.getElementById(`dl-${key.replace('_', '-')}`);
+     if (el) {
+       el.addEventListener('click', function () {
+         showDownloadStartedCallout(key);
+       });
+     }
+   });
+ }
+
  function findNewerBetaRelease(releases, stableTagName) {
    if (!Array.isArray(releases)) return null;
    const stableVer = parseSemver(stableTagName);
@@ -155,11 +276,31 @@
      const ver = parseSemver(rel.tag_name);
      if (!ver) continue;
      if (stableVer && compareSemver(ver, stableVer) <= 0) continue;
+     const relAssets = rel.assets || [];
+     if (!DESKTOP_ASSET_KEYS.some(key => Boolean(matchAsset(relAssets, key)))) continue;
      if (!best || compareSemver(ver, best.ver) > 0) {
        best = { release: rel, ver };
      }
    }
    return best ? best.release : null;
+ }
+
+ function findNewestReleaseWithAsset(releases, key) {
+   if (!Array.isArray(releases)) return null;
+   let best = null;
+   for (const rel of releases) {
+     if (!rel || rel.draft) continue;
+     const asset = matchAsset(rel.assets || [], key);
+     if (!asset) continue;
+     const safeUrl = validateGitHubUrl(asset.browser_download_url, 'asset');
+     if (!safeUrl) continue;
+     const ver = parseSemver(rel.tag_name);
+     if (!ver) continue;
+     if (!best || compareSemver(ver, best.ver) > 0) {
+       best = { release: rel, assetUrl: safeUrl, ver };
+     }
+   }
+   return best;
  }
 
  function matchAsset(assets, key) {
@@ -203,6 +344,25 @@
       primaryDownloadText.textContent = env.label;
     }
 
+    initPreClickInstallNote(env);
+    initDownloadCalloutControls(env);
+
+    const mobileNote = document.querySelector('.hero-mobile-note');
+    if (env.isMobileOrTablet) {
+      if (mobileNote) mobileNote.classList.add('is-visible');
+      if (primaryDownloadBtn) {
+        primaryDownloadBtn.href = '#platform-toggle';
+        primaryDownloadBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (platformToggleBtn && typeof platformToggleBtn.scrollIntoView === 'function') {
+            platformToggleBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+          }
+          setPlatformMenuOpen(true, false);
+        });
+      }
+    }
+
     try {
       const [latestRes, allRes] = await Promise.all([
         fetch(API_LATEST_RELEASE_URL).catch(() => null),
@@ -224,21 +384,35 @@
       }
       if (!latestRelease) throw new Error("Could not fetch release info from GitHub API");
 
-      const tagName = latestRelease.tag_name || 'v0.11.0';
-      const latestAssets = latestRelease.assets || [];
+      const stableTagName = latestRelease.tag_name || 'v0.11.0';
+      const newerBeta = findNewerBetaRelease(releases, stableTagName);
+      const primaryRelease = newerBeta || latestRelease;
+      const isPreReleasePrimary = Boolean(primaryRelease.prerelease);
+      const primaryTagName = primaryRelease.tag_name || stableTagName;
+      const primaryAssets = primaryRelease.assets || [];
 
  if (releaseVersionText) {
- releaseVersionText.textContent = `Latest version: ${tagName}`;
+ releaseVersionText.textContent = isPreReleasePrimary
+   ? `Pre-release: ${primaryTagName}`
+   : `Latest version: ${primaryTagName}`;
+ }
+
+ const releaseBetaBadge = document.getElementById('release-beta-badge');
+ if (releaseBetaBadge) {
+   releaseBetaBadge.hidden = !isPreReleasePrimary;
+ }
+ const primaryBetaBadge = document.getElementById('primary-beta-badge');
+ if (primaryBetaBadge) {
+   primaryBetaBadge.hidden = !isPreReleasePrimary || Boolean(env.isMobileOrTablet);
  }
 
  const betaReleaseNote = document.getElementById('beta-release-note');
  const betaReleaseLink = document.getElementById('beta-release-link');
- const newerBeta = findNewerBetaRelease(releases, tagName);
  if (betaReleaseNote && betaReleaseLink) {
-   if (newerBeta) {
-     const safeBetaUrl = validateGitHubUrl(newerBeta.html_url, 'page');
-     betaReleaseLink.textContent = newerBeta.tag_name;
-     betaReleaseLink.href = safeBetaUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+   if (isPreReleasePrimary && !latestRelease.prerelease) {
+     const safeStableUrl = validateGitHubUrl(latestRelease.html_url, 'page');
+     betaReleaseLink.textContent = stableTagName;
+     betaReleaseLink.href = safeStableUrl || FALLBACK_RELEASE_PAGE;
      betaReleaseNote.hidden = false;
    } else {
      betaReleaseNote.hidden = true;
@@ -255,7 +429,7 @@
  }
  });
  } else {
- totalDownloads = latestAssets.reduce((sum, asset) => sum + (asset.download_count || 0), 0);
+ totalDownloads = primaryAssets.reduce((sum, asset) => sum + (asset.download_count || 0), 0);
  }
 
  const roundedDownloads = Math.floor(totalDownloads / 5) * 5;
@@ -268,20 +442,42 @@
    trustDownloads.textContent = roundedDownloads + '+';
  }
 
- const matchedPrimary = matchAsset(latestAssets, env.key);
- if (primaryDownloadBtn) {
+ const matchedPrimary = matchAsset(primaryAssets, env.key);
+ if (primaryDownloadBtn && !env.isMobileOrTablet) {
  const assetUrl = matchedPrimary && validateGitHubUrl(matchedPrimary.browser_download_url, 'asset');
- const pageUrl = validateGitHubUrl(latestRelease.html_url, 'page');
+ const pageUrl = validateGitHubUrl(primaryRelease.html_url, 'page');
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
-  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'].forEach(key => {
-  const asset = matchAsset(latestAssets, key);
+  const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
+  DESKTOP_ASSET_KEYS.forEach(key => {
+  const asset = matchAsset(primaryAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
-  if (el) {
+  if (!el) return;
   const safeAssetUrl = asset && validateGitHubUrl(asset.browser_download_url, 'asset');
-  el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
+  if (key === 'linux_flatpak') {
+    if (safeAssetUrl) {
+      el.href = safeAssetUrl;
+      installerMeta.set(key, { name: asset.name, size: asset.size });
+      if (flatpakBetaBadge) flatpakBetaBadge.hidden = !isPreReleasePrimary;
+    } else {
+      const fallbackFlatpak = findNewestReleaseWithAsset(releases, 'linux_flatpak');
+      if (fallbackFlatpak) {
+        el.href = fallbackFlatpak.assetUrl;
+        const fbAsset = matchAsset(fallbackFlatpak.release.assets || [], 'linux_flatpak');
+        if (fbAsset) installerMeta.set(key, { name: fbAsset.name, size: fbAsset.size });
+        if (flatpakBetaBadge) flatpakBetaBadge.hidden = !fallbackFlatpak.release.prerelease;
+      } else {
+        el.href = FALLBACK_RELEASE_PAGE;
+        if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
+      }
+    }
+    return;
   }
+  if (safeAssetUrl && asset) {
+    installerMeta.set(key, { name: asset.name, size: asset.size });
+  }
+  el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
   });
 
   // Fallback GitHub release links shown while store listings are in review.
@@ -295,6 +491,7 @@
   const chromeGithubLink = document.getElementById('dl-extension-chrome-github');
   const firefoxGithubLink = document.getElementById('dl-extension-firefox-github');
   const extensionTagEl = document.getElementById('extension-github-release-tag');
+  const extensionPkgVersionEl = document.getElementById('extension-github-pkg-version');
   const chromeGithubAsset = extensionAssets.find(a => /^lexicon-chrome-(?!.*-cws\.zip$).*\.zip$/i.test(a.name));
   const firefoxGithubAsset =
   extensionAssets.find(a => /^lexicon-firefox-.*\.xpi$/i.test(a.name)) ||
@@ -306,10 +503,21 @@
   if (extensionTagEl && extensionRelease.tag_name && (safeChromeGithubUrl || safeFirefoxGithubUrl)) {
   extensionTagEl.textContent = extensionRelease.tag_name;
   }
+  const matchedExtAsset = (safeChromeGithubUrl && chromeGithubAsset) || (safeFirefoxGithubUrl && firefoxGithubAsset) || null;
+  if (extensionPkgVersionEl && matchedExtAsset) {
+    const verMatch = /^lexicon-(?:chrome|firefox)-(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\.(?:zip|xpi)$/i.exec(matchedExtAsset.name);
+    if (verMatch) {
+      const pkgVer = verMatch[1];
+      const pkgSemver = parseSemver(pkgVer);
+      const targetSemver = parseSemver('0.1.1');
+      const isOlder = pkgSemver && targetSemver && compareSemver(pkgSemver, targetSemver) < 0;
+      extensionPkgVersionEl.textContent = (isOlder ? 'Earlier v' : 'v') + pkgVer;
+    }
+  }
 
  } catch (err) {
  console.warn('Could not fetch GitHub release details automatically:', err);
- if (primaryDownloadBtn) {
+ if (primaryDownloadBtn && !env.isMobileOrTablet) {
  primaryDownloadBtn.href = FALLBACK_RELEASE_PAGE;
  }
  if (releaseVersionText) {
@@ -322,6 +530,12 @@
  if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  const betaReleaseNote = document.getElementById('beta-release-note');
  if (betaReleaseNote) betaReleaseNote.hidden = true;
+ const releaseBetaBadge = document.getElementById('release-beta-badge');
+ if (releaseBetaBadge) releaseBetaBadge.hidden = true;
+ const primaryBetaBadge = document.getElementById('primary-beta-badge');
+ if (primaryBetaBadge) primaryBetaBadge.hidden = true;
+ const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
+ if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
  }
  }
 
@@ -350,19 +564,67 @@
  }
 
  
+ function positionPlatformMenu() {
+ if (!platformToggleBtn || !platformMenu || !platformMenu.classList.contains('active')) return;
+ platformMenu.classList.remove('open-up');
+ platformMenu.style.removeProperty('--platform-menu-max-h');
+ const anchorEl = platformMenu.offsetParent || platformToggleBtn;
+ const anchorRect = anchorEl.getBoundingClientRect();
+ const menuHeight = platformMenu.scrollHeight;
+ const margin = 16;
+ const navEl = document.getElementById('navbar');
+ const navBottom = navEl ? Math.max(0, navEl.getBoundingClientRect().bottom) : 0;
+ const spaceBelow = window.innerHeight - anchorRect.bottom - margin - 8;
+ const spaceAbove = anchorRect.top - navBottom - margin - 8;
+ if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
+ platformMenu.classList.add('open-up');
+ platformMenu.style.setProperty('--platform-menu-max-h', Math.max(100, Math.floor(spaceAbove)) + 'px');
+ } else {
+ platformMenu.style.setProperty('--platform-menu-max-h', Math.max(100, Math.floor(spaceBelow)) + 'px');
+ }
+ }
+
+ function setPlatformMenuOpen(open, restoreFocus) {
+ if (!platformToggleBtn || !platformMenu) return;
+ platformMenu.classList.toggle('active', open);
+ platformToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+ if (open) {
+ positionPlatformMenu();
+ } else {
+ platformMenu.classList.remove('open-up');
+ platformMenu.style.removeProperty('--platform-menu-max-h');
+ if (restoreFocus) platformToggleBtn.focus();
+ }
+ }
+
  function initPlatformDropdown() {
  if (!platformToggleBtn || !platformMenu) return;
 
  platformToggleBtn.addEventListener('click', function (e) {
  e.stopPropagation();
- platformMenu.classList.toggle('active');
+ setPlatformMenuOpen(!platformMenu.classList.contains('active'), false);
+ });
+
+ platformMenu.querySelectorAll('a').forEach(function (item) {
+ item.addEventListener('click', function () {
+ setPlatformMenuOpen(false, false);
+ });
+ });
+
+ document.addEventListener('keydown', function (e) {
+ if (e.key === 'Escape' && platformMenu.classList.contains('active')) {
+ e.preventDefault();
+ setPlatformMenuOpen(false, true);
+ }
  });
 
  document.addEventListener('click', function (e) {
- if (!platformMenu.contains(e.target) && e.target !== platformToggleBtn) {
- platformMenu.classList.remove('active');
+ if (platformMenu.classList.contains('active') && !platformMenu.contains(e.target) && e.target !== platformToggleBtn) {
+ setPlatformMenuOpen(false, false);
  }
  });
+
+ window.addEventListener('resize', positionPlatformMenu, { passive: true });
  }
 
   function initSmoothScroll() {
@@ -693,7 +955,7 @@
       setTimeout(function () {
         progressFill.style.transition = 'width 0.8s ease';
         progressFill.style.width = '100%';
-        if (statusBadge) statusBadge.textContent = 'Rendering ' + fmtKey.toUpperCase() + '...';
+        if (statusBadge) statusBadge.textContent = 'Rendering ' + fmtKey.toUpperCase() + '\u2026';
         setTimeout(function () {
           if (statusBadge) statusBadge.textContent = 'Export Complete ✓';
           setTimeout(function () {
@@ -770,7 +1032,7 @@
       if (previewHeader && docTag && statusBadge) {
         previewHeader.style.minHeight = '';
         let maxHeader = 0;
-        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX...', 'Export Complete \u2713'];
+        const statusSamples = ['Ready for 1-click export', 'Rendering DOCX\u2026', 'Export Complete \u2713'];
         themeKeys.forEach(function (key) {
           docTag.textContent = themesData[key].tag;
           statusSamples.forEach(function (statusText) {
@@ -916,7 +1178,7 @@
     const OPEN_DYSLEXIC_STACK = '"OpenDyslexic", "Geist Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif';
 
     const SAMPLE = {
-      title: 'A quiet desk for your thoughts.',
+      title: 'Notes on clear writing.',
       par1: 'Lexicon proofreads when enabled and can rewrite with a downloaded local model on supported builds. Built-in proofreading and local models run on your machine; configured remote servers are an explicit exception.',
       par2: 'Pick a typeface pairing, warm up the paper, or switch to Bionic or OpenDyslexic. The page follows you instantly.'
     };
@@ -1456,7 +1718,7 @@
       if (statusBadge) {
         statusBadge.textContent = isUserClick
           ? 'Lex \u00B7 ' + toolKey.charAt(0).toUpperCase() + toolKey.slice(1)
-          : 'Lex Rewriting...';
+          : 'Lex Rewriting\u2026';
       }
 
       if (isUserClick && autoTimer) {
@@ -1515,7 +1777,7 @@
       await sleepMs(800);
       if (token !== introToken) return;
 
-      if (statusBadge) statusBadge.textContent = 'Typing Draft...';
+      if (statusBadge) statusBadge.textContent = 'Typing Draft\u2026';
       await typeString('The algorithm works ', 32);
       if (token !== introToken) return;
 
@@ -1598,17 +1860,6 @@
     });
   }
 
-  function softenMobileHeroVideo() {
-    if (window.matchMedia('(max-width: 640px)').matches) {
-      const video = document.querySelector('.faux-window-body video');
-      if (video) {
-        video.removeAttribute('autoplay');
-        video.pause();
-        video.setAttribute('preload', 'none');
-      }
-    }
-  }
-
   function initFaqAccordion() {
     const items = Array.prototype.slice.call(document.querySelectorAll('.faq-item'));
     if (!items.length) return;
@@ -1642,6 +1893,28 @@
 
         setExpanded(item, willOpen);
       });
+    });
+
+    function openFromHash(hash) {
+      if (!hash || hash.length < 2) return;
+      const targetId = hash.slice(1);
+      const target = document.getElementById(targetId);
+      if (!target || !target.classList.contains('faq-item')) return;
+      items.forEach(function (other) {
+        setExpanded(other, other === target);
+      });
+    }
+
+    openFromHash(window.location.hash);
+    window.addEventListener('hashchange', function () {
+      openFromHash(window.location.hash);
+    });
+    document.addEventListener('click', function (event) {
+      const anchor = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('a[href^="#support-"]')
+        : null;
+      if (!anchor) return;
+      openFromHash(anchor.getAttribute('href'));
     });
   }
 
@@ -1851,8 +2124,20 @@
   function initMobileHeroVideo() {
     const video = document.querySelector('.faux-window-body video');
     if (!video) return;
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const saveData = Boolean(navigator.connection && navigator.connection.saveData);
+    if (reduceMotion || saveData) {
+      video.removeAttribute('autoplay');
+      video.autoplay = false;
+      video.pause();
+      video.setAttribute('preload', 'none');
+      return;
+    }
     video.muted = true;
     video.playsInline = true;
+    video.preload = 'auto';
+    video.autoplay = true;
+    video.setAttribute('preload', 'auto');
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
 
@@ -2269,6 +2554,101 @@
     startCycle();
   }
 
+  function initAppGallery() {
+    const root = document.getElementById('app-gallery');
+    if (!root) return;
+    const tabs = Array.prototype.slice.call(root.querySelectorAll('[role="tab"]'));
+    const panels = Array.prototype.slice.call(root.querySelectorAll('[role="tabpanel"]'));
+    const captionEl = document.getElementById('gallery-caption');
+    if (!tabs.length || !panels.length) return;
+
+    const captions = [
+      'Desktop Editor: populated Clarity & Tone header, inline code left untouched, and unclipped Review cards.',
+      'Local AI & GPU: Settings \u2192 Lex\u2019s Engine with Light, Standard (GPU active), and Quality tiers.',
+      'Browser Extension: inline suggestion chip, excluded password and OTP fields, and connected popup.',
+      'Themes & Export: Dark Slate paper texture with matching dark review empty state.'
+    ];
+
+    function selectTab(index, moveFocus) {
+      const targetIndex = (index + tabs.length) % tabs.length;
+      tabs.forEach(function (tab, i) {
+        const active = i === targetIndex;
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.setAttribute('tabindex', active ? '0' : '-1');
+        tab.classList.toggle('is-active', active);
+      });
+      panels.forEach(function (panel, i) {
+        const active = i === targetIndex;
+        panel.setAttribute('aria-hidden', active ? 'false' : 'true');
+        panel.classList.toggle('is-active', active);
+      });
+      if (captionEl && captions[targetIndex]) {
+        captionEl.textContent = captions[targetIndex];
+      }
+      if (moveFocus) tabs[targetIndex].focus();
+    }
+
+    tabs.forEach(function (tab, idx) {
+      tab.addEventListener('click', function () {
+        selectTab(idx, false);
+      });
+      tab.addEventListener('keydown', function (event) {
+        if (event.key === 'ArrowRight') {
+          event.preventDefault();
+          selectTab(idx + 1, true);
+        } else if (event.key === 'ArrowLeft') {
+          event.preventDefault();
+          selectTab(idx - 1, true);
+        } else if (event.key === 'Home') {
+          event.preventDefault();
+          selectTab(0, true);
+        } else if (event.key === 'End') {
+          event.preventDefault();
+          selectTab(tabs.length - 1, true);
+        }
+      });
+    });
+
+    const lightbox = document.getElementById('gallery-lightbox');
+    const lightboxImg = document.getElementById('gallery-lightbox-img');
+    const lightboxCaption = document.getElementById('gallery-lightbox-caption');
+    const lightboxClose = document.getElementById('gallery-lightbox-close');
+    const zoomBtn = document.getElementById('gallery-zoom-btn');
+    const mobileQuery = window.matchMedia('(max-width: 640px)');
+
+    function openLightbox() {
+      if (!lightbox || !lightboxImg || typeof lightbox.showModal !== 'function') return;
+      if (!mobileQuery.matches) return;
+      const activePanel = root.querySelector('.gallery-panel.is-active');
+      const img = activePanel ? activePanel.querySelector('img') : null;
+      if (!img) return;
+      lightboxImg.src = img.currentSrc || img.src;
+      lightboxImg.alt = img.alt || '';
+      if (lightboxCaption && captionEl) {
+        lightboxCaption.textContent = captionEl.textContent || '';
+      }
+      lightbox.showModal();
+    }
+
+    if (lightbox) {
+      panels.forEach(function (panel) {
+        const img = panel.querySelector('img');
+        if (img) img.addEventListener('click', openLightbox);
+      });
+      if (zoomBtn) zoomBtn.addEventListener('click', openLightbox);
+      if (lightboxClose) {
+        lightboxClose.addEventListener('click', function () {
+          lightbox.close();
+        });
+      }
+      lightbox.addEventListener('click', function (event) {
+        if (event.target === lightbox) lightbox.close();
+      });
+    }
+
+    selectTab(0, false);
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     initSmoothScroll();
     initReleaseInfo();
@@ -2285,6 +2665,7 @@
     initExpressDemo();
     initExportStudioDemo();
     initAppearanceDemo();
+    initAppGallery();
     initExtensionDemo();
     initAiWowDemo();
     initNavBarMorph();

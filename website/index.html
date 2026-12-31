@@ -186,7 +186,7 @@
       <div class="nav-actions">
         <a href="https://github.com/AashishH15/Lexicon" target="_blank" rel="noopener" class="btn-nav-github">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round">
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path
               d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4">
             </path>
@@ -195,7 +195,7 @@
           <span>GitHub</span>
           <span id="github-stars-container" style="display: none;">
             <span class="github-stars-divider"></span>
-            <svg class="github-star-icon" width="12" height="12" viewBox="0 0 256 256" fill="currentColor">
+            <svg class="github-star-icon" width="12" height="12" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
               <path
                 d="M234.29,114.85l-45,38.83L203,211.75a16.4,16.4,0,0,1-24.5,17.82L128,198.49,77.47,229.57A16.4,16.4,0,0,1,53,211.75l13.76-58.07-45-38.83A16.46,16.46,0,0,1,31.08,86l59-4.76,22.76-55.08a16.36,16.36,0,0,1,30.27,0l22.75,55.08,59,4.76a16.46,16.46,0,0,1,9.37,28.86Z">
               </path>
@@ -205,11 +205,17 @@
         </a>
         <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav-links"
           aria-label="Open menu">
-          <svg class="nav-toggle-icon nav-toggle-icon-list" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
-            <path d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z"></path>
+          <svg class="nav-toggle-icon nav-toggle-icon-list" width="20" height="20" viewBox="0 0 256 256"
+            fill="currentColor" aria-hidden="true">
+            <path
+              d="M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128ZM40,72H216a8,8,0,0,0,0-16H40a8,8,0,0,0,0,16ZM216,184H40a8,8,0,0,0,0,16H216a8,8,0,0,0,0-16Z">
+            </path>
           </svg>
-          <svg class="nav-toggle-icon nav-toggle-icon-x" width="20" height="20" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
-            <path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path>
+          <svg class="nav-toggle-icon nav-toggle-icon-x" width="20" height="20" viewBox="0 0 256 256"
+            fill="currentColor" aria-hidden="true">
+            <path
+              d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+            </path>
           </svg>
         </button>
       </div>
@@ -232,7 +238,8 @@
         </h1>
 
         <p class="hero-subtitle">
-          A distraction-free desktop editor with local proofreading on demand, and local-first Lex rewrites. No account or subscription is required.
+          A distraction-free desktop editor with local proofreading on demand, and local-first Lex rewrites. No account
+          or subscription is required.
         </p>
 
         <!-- Dynamic Download Box -->
@@ -240,20 +247,24 @@
           <a id="primary-download-btn" href="https://github.com/AashishH15/Lexicon/releases/latest"
             class="btn-primary-cta">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
             <span id="primary-download-text">Download for Desktop</span>
+            <span class="cta-beta-badge" id="primary-beta-badge" hidden>Beta</span>
           </a>
 
           <p class="hero-mobile-note">
-            Browsing on your phone? Grab Lexicon on a computer.
+            On a phone or tablet? Grab Lexicon on a computer.
           </p>
 
           <div class="download-meta">
-            <span id="release-version">Checking latest release...</span>
+            <span class="release-version-wrap">
+              <span class="badge-pill badge-blue beta-release-badge" id="release-beta-badge" hidden>Beta</span>
+              <span id="release-version">Checking latest release…</span>
+            </span>
             <span class="download-meta-sep">&bull;</span>
             <span id="download-count-badge"
               style="visibility: hidden; display: inline-flex; align-items: center; gap: 8px;">
@@ -261,54 +272,82 @@
               <span class="download-meta-sep">&bull;</span>
             </span>
             <div class="platform-selector">
-              <button class="platform-toggle-btn" id="platform-toggle" type="button">
+              <button class="platform-toggle-btn" id="platform-toggle" type="button" aria-expanded="false"
+                aria-controls="platform-menu">
                 <span>All builds &amp; architectures</span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                   <path d="m6 9 6 6 6-6" />
                 </svg>
               </button>
               <div class="platform-menu" id="platform-menu">
-                <div class="platform-group-title">Windows</div>
-                <a id="dl-win-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows x64 (.exe)</span>
-                  <span class="platform-size">x64</span>
-                </a>
-                <a id="dl-win-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows ARM64 (.exe)</span>
-                  <span class="platform-size">ARM64</span>
-                </a>
-                <a id="dl-win-x86" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Windows x86 (.exe)</span>
-                  <span class="platform-size">32-bit</span>
-                </a>
-                <div class="platform-group-title">macOS</div>
-                <a id="dl-mac-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>macOS Apple Silicon (.dmg)</span>
-                  <span class="platform-size">M-Series</span>
-                </a>
-                <a id="dl-mac-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>macOS Intel (.dmg)</span>
-                  <span class="platform-size">x64</span>
-                </a>
-                <div class="platform-group-title">Linux</div>
-                <a id="dl-linux-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Linux x64 (.deb)</span>
-                  <span class="platform-size">DEB</span>
-                </a>
-                <a id="dl-linux-flatpak" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
-                  <span>Linux x64 (.flatpak)</span>
-                  <span class="platform-size">Flatpak</span>
-                </a>
+                <div class="platform-menu-col">
+                  <div class="platform-group-title">Windows</div>
+                  <a id="dl-win-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>Windows x64 (.exe)</span>
+                    <span class="platform-size">x64</span>
+                  </a>
+                  <a id="dl-win-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>Windows ARM64 (.exe)</span>
+                    <span class="platform-size">ARM64</span>
+                  </a>
+                  <a id="dl-win-x86" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>Windows x86 (.exe)</span>
+                    <span class="platform-size">32-bit</span>
+                  </a>
+                </div>
+                <div class="platform-menu-col">
+                  <div class="platform-group-title">macOS</div>
+                  <a id="dl-mac-arm64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>macOS Apple Silicon (.dmg)</span>
+                    <span class="platform-size">M-Series</span>
+                  </a>
+                  <a id="dl-mac-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>macOS Intel (.dmg)</span>
+                    <span class="platform-size">x64</span>
+                  </a>
+                  <div class="platform-group-title">Linux</div>
+                  <a id="dl-linux-x64" href="https://github.com/AashishH15/Lexicon/releases/latest" class="platform-item">
+                    <span>Linux x64 (.deb)</span>
+                    <span class="platform-size">DEB</span>
+                  </a>
+                  <a id="dl-linux-flatpak" href="https://github.com/AashishH15/Lexicon/releases/latest"
+                    class="platform-item">
+                    <span class="platform-item-label">
+                      <span>Linux x64 (.flatpak)</span>
+                      <span class="badge-pill badge-blue platform-beta-badge" id="dl-linux-flatpak-beta" hidden>Beta</span>
+                    </span>
+                    <span class="platform-size">Flatpak</span>
+                  </a>
+                </div>
               </div>
             </div>
           </div>
 
           <p class="beta-release-note" id="beta-release-note" hidden>
-            <span class="badge-pill badge-blue beta-release-badge">Beta</span>
-            <span>Newest pre-release:</span>
-            <a id="beta-release-link" href="https://github.com/AashishH15/Lexicon/releases"
-              target="_blank" rel="noopener">Pre-release</a>
+            <span>Latest stable:</span>
+            <a id="beta-release-link" href="https://github.com/AashishH15/Lexicon/releases/latest" target="_blank"
+              rel="noopener">Stable release</a>
+            <span aria-hidden="true">&middot;</span>
+            <span>Pre-release includes newer security fixes</span>
           </p>
+
+          <p class="hero-install-note" id="hero-install-note" hidden>
+            <span id="hero-install-note-text"></span>
+            <a id="hero-install-note-link" href="#support-windows">What to expect</a>
+          </p>
+
+          <div class="download-started-callout" id="download-started-callout" role="status" aria-live="polite" hidden>
+            <div class="download-started-body">
+              <p class="download-started-title" id="download-started-title">Download started</p>
+              <p class="download-started-file" id="download-started-file" hidden></p>
+              <p class="download-started-tip">
+                <span id="download-started-tip-text"></span>
+                <a id="download-started-link" href="#support-windows">See setup steps</a>
+              </p>
+            </div>
+            <button type="button" class="download-started-close" id="download-started-close"
+              aria-label="Dismiss download instructions">&times;</button>
+          </div>
         </div>
 
         <!-- Faux OS Window Chrome Demo with YouTube Video Link Overlay -->
@@ -319,13 +358,16 @@
               <span class="window-dot"></span>
               <span class="window-title">Lexicon Workspace</span>
             </div>
-            <a href="https://www.youtube.com/watch?v=LGL-8wP_CAY" target="_blank" rel="noopener"
-              class="faux-window-body">
-              <video src="assets/Lexicon.mp4" poster="assets/Lexicon-poster.jpg" autoplay muted loop playsinline webkit-playsinline
-                width="1920" height="1080" fetchpriority="high" aria-label="Lexicon application preview"></video>
+            <a href="https://www.youtube.com/watch?v=ayBduYJZIMU" target="_blank" rel="noopener"
+              class="faux-window-body" aria-label="Watch the Lexicon product launch video on YouTube">
+              <video poster="assets/Lexicon-poster.webp" muted loop playsinline webkit-playsinline preload="none"
+                width="1920" height="1080" aria-label="Lexicon application preview">
+                <source src="assets/Lexicon-demo.webm" type="video/webm" />
+                <source src="assets/Lexicon-demo.mp4" type="video/mp4" />
+              </video>
             </a>
           </div>
-          <p class="demo-caption">Click the preview above or <a href="https://www.youtube.com/watch?v=LGL-8wP_CAY"
+          <p class="demo-caption">Click the preview above or <a href="https://www.youtube.com/watch?v=ayBduYJZIMU"
               target="_blank" rel="noopener">watch the full product launch video on YouTube</a> (with audio)</p>
         </div>
       </div>
@@ -346,57 +388,62 @@
         <!-- Flagship WOW Demo: Typing + Live Proofreading + Lex Rewrite -->
         <div class="widget-canvas">
           <div class="ai-wow-demo" id="ai-wow-demo">
-          <div class="proofread-live-bar">
-            <span><span class="proofread-live-dot"></span><span class="proofread-live-label" id="ai-wow-label">Proofread &amp; Lex's Engine</span></span>
-            <span class="proofread-live-metrics" id="ai-wow-status-badge">Local by default &middot; On-device</span>
-          </div>
-          <div class="ai-wow-body">
-            <!-- Typing Editor Canvas Line -->
-            <p class="ai-wow-text" id="ai-wow-text">
-              <span class="ai-wow-prefix">Canvas: </span><span id="ai-type-text"></span><span class="pl-caret" id="ai-caret"></span>
-            </p>
+            <div class="proofread-live-bar">
+              <span><span class="proofread-live-dot"></span><span class="proofread-live-label"
+                  id="ai-wow-label">Proofread &amp; Lex's Engine</span></span>
+              <span class="proofread-live-metrics" id="ai-wow-status-badge">Local by default &middot; On-device</span>
+            </div>
+            <div class="ai-wow-body">
+              <!-- Typing Editor Canvas Line -->
+              <p class="ai-wow-text" id="ai-wow-text">
+                <span class="ai-wow-prefix">Canvas: </span><span id="ai-type-text"></span><span class="pl-caret"
+                  id="ai-caret"></span>
+              </p>
 
-            <!-- Popups Zone (Grammar Chip & Lex Rewrite Toolbar) -->
-            <div class="ai-wow-popups-zone">
-              <!-- Popup 1: Grammar Fix Chip -->
-              <div class="proofread-chip" id="ai-grammar-chip">
-                <span class="proofread-chip-label">Spelling</span>
-                <span class="proofread-chip-fix" id="ai-grammar-fix">efficient &rarr; efficiently</span>
-                <span class="chip-apply" id="ai-chip-btn">Apply Fix</span>
+              <!-- Popups Zone (Grammar Chip & Lex Rewrite Toolbar) -->
+              <div class="ai-wow-popups-zone">
+                <!-- Popup 1: Grammar Fix Chip -->
+                <div class="proofread-chip" id="ai-grammar-chip">
+                  <span class="proofread-chip-label">Spelling</span>
+                  <span class="proofread-chip-fix" id="ai-grammar-fix">efficient &rarr; efficiently</span>
+                  <span class="chip-apply" id="ai-chip-btn">Apply Fix</span>
+                </div>
+
+                <!-- Popup 2: Floating Lex Toolbar (clickable, like Export Studio) -->
+                <div class="ai-wow-toolbar" id="ai-wow-toolbar">
+                  <span class="ai-toolbar-tag">
+                    <svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M48,64a8,8,0,0,1,8-8H72V40a8,8,0,0,1,16,0V56h16a8,8,0,0,1,0,16H88V88a8,8,0,0,1-16,0V72H56A8,8,0,0,1,48,64ZM184,192h-8v-8a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0v-8h8a8,8,0,0,0,0-16Zm56-48H224V128a8,8,0,0,0-16,0v16H192a8,8,0,0,0,0,16h16v16a8,8,0,0,0,16,0V160h16a8,8,0,0,0,0-16ZM219.31,80,80,219.31a16,16,0,0,1-22.62,0L36.68,198.63a16,16,0,0,1,0-22.63L176,36.69a16,16,0,0,1,22.63,0l20.68,20.68A16,16,0,0,1,219.31,80Zm-54.63,32L144,91.31l-96,96L68.68,208ZM208,68.69,187.31,48l-32,32L176,100.69Z" />
+                    </svg>
+                    <span>Ask Lex</span>
+                  </span>
+                  <div class="ai-toolbar-tools">
+                    <button type="button" class="ai-toolbar-btn active" data-tool="concise">Concise</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="rewrite">Rewrite</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="active">Active Voice</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="professional">Professional</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="friendly">Friendly</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="summary">Summary</button>
+                    <button type="button" class="ai-toolbar-btn" data-tool="keypoints">Key Points</button>
+                  </div>
+                </div>
               </div>
 
-              <!-- Popup 2: Floating Lex Toolbar (clickable, like Export Studio) -->
-              <div class="ai-wow-toolbar" id="ai-wow-toolbar">
-                <span class="ai-toolbar-tag">
-                  <svg width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M48,64a8,8,0,0,1,8-8H72V40a8,8,0,0,1,16,0V56h16a8,8,0,0,1,0,16H88V88a8,8,0,0,1-16,0V72H56A8,8,0,0,1,48,64ZM184,192h-8v-8a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0v-8h8a8,8,0,0,0,0-16Zm56-48H224V128a8,8,0,0,0-16,0v16H192a8,8,0,0,0,0,16h16v16a8,8,0,0,0,16,0V160h16a8,8,0,0,0,0-16ZM219.31,80,80,219.31a16,16,0,0,1-22.62,0L36.68,198.63a16,16,0,0,1,0-22.63L176,36.69a16,16,0,0,1,22.63,0l20.68,20.68A16,16,0,0,1,219.31,80Zm-54.63,32L144,91.31l-96,96L68.68,208ZM208,68.69,187.31,48l-32,32L176,100.69Z"/></svg>
-                  <span>Ask Lex</span>
-                </span>
-                <div class="ai-toolbar-tools">
-                  <button type="button" class="ai-toolbar-btn active" data-tool="concise">Concise</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="rewrite">Rewrite</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="active">Active Voice</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="professional">Professional</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="friendly">Friendly</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="summary">Summary</button>
-                  <button type="button" class="ai-toolbar-btn" data-tool="keypoints">Key Points</button>
+              <!-- Instant Diff Card -->
+              <div class="ai-wow-diff-card" id="ai-wow-diff">
+                <div class="ai-diff-header">
+                  <span class="ai-diff-label" id="ai-diff-label">Lex Rewrite &middot; Concise</span>
+                  <span class="ai-diff-badge">1-Click Apply</span>
+                </div>
+                <div class="ai-diff-content">
+                  <span class="diff-removed" id="ai-diff-removed">The algorithm works efficiently.</span>
+                  <span class="diff-arrow">&rarr;</span>
+                  <span class="diff-added" id="ai-diff-added">The algorithm is efficient.</span>
                 </div>
               </div>
             </div>
-
-            <!-- Instant Diff Card -->
-            <div class="ai-wow-diff-card" id="ai-wow-diff">
-              <div class="ai-diff-header">
-                <span class="ai-diff-label" id="ai-diff-label">Lex Rewrite &middot; Concise</span>
-                <span class="ai-diff-badge">1-Click Apply</span>
-              </div>
-              <div class="ai-diff-content">
-                <span class="diff-removed" id="ai-diff-removed">The algorithm works efficiently.</span>
-                <span class="diff-arrow">&rarr;</span>
-                <span class="diff-added" id="ai-diff-added">The algorithm is efficient.</span>
-              </div>
-            </div>
           </div>
-        </div>
         </div>
 
         <div class="trust-strip" aria-label="Product highlights">
@@ -409,11 +456,11 @@
             <span class="trust-strip-label">Languages</span>
           </div>
           <div class="trust-strip-item">
-            <span class="trust-strip-value" id="trust-downloads">...</span>
+            <span class="trust-strip-value" id="trust-downloads">…</span>
             <span class="trust-strip-label">Downloads</span>
           </div>
           <div class="trust-strip-item">
-            <span class="trust-strip-value" id="trust-stars">...</span>
+            <span class="trust-strip-value" id="trust-stars">…</span>
             <span class="trust-strip-label">GitHub stars</span>
           </div>
         </div>
@@ -428,7 +475,8 @@
             <h3 class="bento-title">A calm canvas for first drafts</h3>
             <p class="bento-desc">
               Headings, lists, tasks, tables, and images, plus <kbd>/</kbd> slash commands and local auto-save.
-              Templates for Academic, Novel, Blog, or Executive drafts. One shortcut clears the chrome when you need focus.
+              Templates for Academic, Novel, Blog, or Executive drafts. One shortcut clears the chrome when you need
+              focus.
             </p>
           </div>
 
@@ -441,7 +489,8 @@
             <h3 class="bento-title">Grammar, style &amp; readability when you check</h3>
             <p class="bento-desc">
               Run inline checks for spelling, grammar, and style with 1-click Apply. Clarity, readability, and tone
-              update with the check. Built-in checks run on your CPU with zero configuration; completely private and offline by default.
+              update with the check. Built-in checks run on your CPU with zero configuration; completely private and
+              offline by default.
             </p>
           </div>
 
@@ -456,8 +505,10 @@
               Highlight any passage and ask Lex to rewrite, tighten, or shift across nine tones:
               Professional, Academic, Friendly, Casual, Formal, Empathetic, Persuasive, Humorous, or Playful.
               Use Structure tools for Summary, Key Points, List, and Table outputs.
-              Press <kbd>Ctrl+Alt+N</kbd> (<kbd>Cmd+Alt+N</kbd> on macOS) to Continue with ghost text and <kbd>Tab</kbd> to accept,
-              or <kbd>Ctrl+Alt+E</kbd> to Expand a selection. Powered by local GGUF models or your own Ollama and LM Studio servers.
+              Press <kbd>Ctrl+Alt+N</kbd> (<kbd>Cmd+Alt+N</kbd> on macOS) to Continue with ghost text and <kbd>Tab</kbd>
+              to accept,
+              or <kbd>Ctrl+Alt+E</kbd> to Expand a selection. Powered by local GGUF models or your own Ollama and LM
+              Studio servers.
             </p>
           </div>
 
@@ -465,7 +516,8 @@
           <div class="hybrid-proofread-card">
             <div class="hybrid-header">
               <div>
-                <h3 class="bento-title" style="margin-top: 6px;">Deep Proofread: Deterministic Rules Meet Local AI Clarity</h3>
+                <h3 class="bento-title" style="margin-top: 6px;">Deep Proofread: Deterministic Rules Meet Local AI
+                  Clarity</h3>
               </div>
               <span class="bento-meta">Dual-Layer Architecture</span>
             </div>
@@ -478,10 +530,13 @@
                 <div class="hybrid-tier-header">
                   <span class="hybrid-tier-title">Deterministic Engine (LanguageTool)</span>
                 </div>
-                <p class="hybrid-tier-desc">Deterministic grammatical and spelling checks running locally on CPU. Catches mechanical errors with zero false certainty.</p>
+                <p class="hybrid-tier-desc">Deterministic grammatical and spelling checks running locally on CPU.
+                  Catches mechanical errors with zero false certainty.</p>
                 <div class="hybrid-sample-box">
                   The team submitted there proposal ahead of schedule.
-                  <div style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">Grammar &middot; there &rarr; their</div>
+                  <div
+                    style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">
+                    Grammar &middot; there &rarr; their</div>
                 </div>
               </div>
 
@@ -489,10 +544,13 @@
                 <div class="hybrid-tier-header">
                   <span class="hybrid-tier-title">Neural Clarity Engine (Local LLM)</span>
                 </div>
-                <p class="hybrid-tier-desc">Chunked local model analysis that tightens wordy phrasing and improves flow while strictly honoring semantic polarity.</p>
+                <p class="hybrid-tier-desc">Chunked local model analysis that tightens wordy phrasing and improves flow
+                  while strictly honoring semantic polarity.</p>
                 <div class="hybrid-sample-box">
                   We conducted the audit in order to determine the root cause.
-                  <div style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">Clarity &middot; to determine</div>
+                  <div
+                    style="margin-top: 8px; font-family: var(--font-mono); font-size: 0.76rem; color: var(--text-muted);">
+                    Clarity &middot; to determine</div>
                 </div>
               </div>
             </div>
@@ -510,14 +568,18 @@
               </div>
 
               <div class="express-card-top">
-                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                <div
+                  style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
                   <div>
-                    <h3 class="bento-title" style="margin-top: 6px;">From thought in any language to natural English</h3>
+                    <h3 class="bento-title" style="margin-top: 6px;">From thought in any language to natural English
+                    </h3>
                   </div>
                   <span class="bento-meta">Desktop &amp; Browser Extension</span>
                 </div>
                 <p class="bento-desc" style="margin-top: 8px;">
-                  Write a thought in Chinese, French, German, Hindi, Spanish, and dozens more, or refine plain English. Lexicon translates and phrases it into natural English across six distinct voices. <strong>Auto</strong> preserves the exact register of your source text without forcing style shifts.
+                  Write a thought in Chinese, French, German, Hindi, Spanish, and dozens more, or refine plain English.
+                  Lexicon translates and phrases it into natural English across six distinct voices.
+                  <strong>Auto</strong> preserves the exact register of your source text without forcing style shifts.
                 </p>
 
                 <!-- Language Selector -->
@@ -557,7 +619,9 @@
               <div class="express-body-container">
                 <div class="express-source-pane">
                   <div class="express-pane-header">
-                    <span style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Source Thought</span>
+                    <span
+                      style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Source
+                      Thought</span>
                     <span class="badge-pill badge-blue" id="express-lang-badge">CHINESE -&gt; ENGLISH</span>
                   </div>
                   <p class="express-source-text" id="express-source-text">"我对玛丽亚在2024年取得的成绩感到非常满意。"</p>
@@ -565,10 +629,14 @@
 
                 <div class="express-result-pane">
                   <div class="express-pane-header">
-                    <span style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Transcreated English</span>
-                    <span class="express-tone-hint" id="express-tone-hint">Faithful to the original source register</span>
+                    <span
+                      style="font-size: 0.76rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted);">Transcreated
+                      English</span>
+                    <span class="express-tone-hint" id="express-tone-hint">Faithful to the original source
+                      register</span>
                   </div>
-                  <p class="express-output-box" id="express-output-box">I am very pleased with the results Maria achieved in 2024.</p>
+                  <p class="express-output-box" id="express-output-box">I am very pleased with the results Maria
+                    achieved in 2024.</p>
                 </div>
               </div>
             </div>
@@ -629,7 +697,8 @@
             </div>
             <h3 class="bento-title">Fully customizable keyboard shortcuts</h3>
             <p class="bento-desc">
-              Remap document proofreading, suggestion navigation, quick actions, and distraction-free focus mode with real-time conflict detection.
+              Remap document proofreading, suggestion navigation, quick actions, and distraction-free focus mode with
+              real-time conflict detection.
             </p>
           </div>
 
@@ -641,8 +710,10 @@
 
             <div class="export-live-card" id="export-demo-card">
               <div class="proofread-live-bar">
-                <span><span class="proofread-live-dot"></span><span class="proofread-live-label">Export &amp; Theme Studio</span></span>
-                <span class="proofread-live-metrics" id="export-metrics-text">PDF export &middot; Selectable text layer</span>
+                <span><span class="proofread-live-dot"></span><span class="proofread-live-label">Export &amp; Theme
+                    Studio</span></span>
+                <span class="proofread-live-metrics" id="export-metrics-text">PDF export &middot; Selectable text
+                  layer</span>
               </div>
               <div class="export-live-body">
                 <div class="export-preview-header">
@@ -657,25 +728,40 @@
                 </div>
                 <div class="export-preset-bar">
                   <button type="button" class="export-preset-chip active" data-theme="academic">
-                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M249.8,85.49l-116-64a12,12,0,0,0-11.6,0l-116,64a12,12,0,0,0,0,21l21.8,12v47.76a19.89,19.89,0,0,0,5.09,13.32C46.63,194.7,77,220,128,220a136.88,136.88,0,0,0,40-5.75V240a12,12,0,0,0,24,0V204.12a119.53,119.53,0,0,0,30.91-24.51A19.89,19.89,0,0,0,228,166.29V118.53l21.8-12a12,12,0,0,0,0-21ZM128,45.71,219.16,96,186,114.3a1.88,1.88,0,0,1-.18-.12l-52-28.69a12,12,0,0,0-11.6,21l39,21.49L128,146.3,36.84,96ZM128,196c-40.42,0-64.65-19.07-76-31.27v-33l70.2,38.74a12,12,0,0,0,11.6,0L168,151.64v37.23A110.46,110.46,0,0,1,128,196Zm76-31.27a93.21,93.21,0,0,1-12,10.81V138.39l12-6.62Z"/></svg>
+                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M249.8,85.49l-116-64a12,12,0,0,0-11.6,0l-116,64a12,12,0,0,0,0,21l21.8,12v47.76a19.89,19.89,0,0,0,5.09,13.32C46.63,194.7,77,220,128,220a136.88,136.88,0,0,0,40-5.75V240a12,12,0,0,0,24,0V204.12a119.53,119.53,0,0,0,30.91-24.51A19.89,19.89,0,0,0,228,166.29V118.53l21.8-12a12,12,0,0,0,0-21ZM128,45.71,219.16,96,186,114.3a1.88,1.88,0,0,1-.18-.12l-52-28.69a12,12,0,0,0-11.6,21l39,21.49L128,146.3,36.84,96ZM128,196c-40.42,0-64.65-19.07-76-31.27v-33l70.2,38.74a12,12,0,0,0,11.6,0L168,151.64v37.23A110.46,110.46,0,0,1,128,196Zm76-31.27a93.21,93.21,0,0,1-12,10.81V138.39l12-6.62Z" />
+                    </svg>
                     <span>Academic</span>
                   </button>
                   <button type="button" class="export-preset-chip" data-theme="novel">
-                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M232,44H160a43.86,43.86,0,0,0-32,13.85A43.86,43.86,0,0,0,96,44H24A12,12,0,0,0,12,56V200a12,12,0,0,0,12,12H96a20,20,0,0,1,20,20,12,12,0,0,0,24,0,20,20,0,0,1,20-20h72a12,12,0,0,0,12-12V56A12,12,0,0,0,232,44ZM96,188H36V68H96a20,20,0,0,1,20,20V192.81A43.79,43.79,0,0,0,96,188Zm124,0H160a43.71,43.71,0,0,0-20,4.83V88a20,20,0,0,1,20-20h60Z"/></svg>
+                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M232,44H160a43.86,43.86,0,0,0-32,13.85A43.86,43.86,0,0,0,96,44H24A12,12,0,0,0,12,56V200a12,12,0,0,0,12,12H96a20,20,0,0,1,20,20,12,12,0,0,0,24,0,20,20,0,0,1,20-20h72a12,12,0,0,0,12-12V56A12,12,0,0,0,232,44ZM96,188H36V68H96a20,20,0,0,1,20,20V192.81A43.79,43.79,0,0,0,96,188Zm124,0H160a43.71,43.71,0,0,0-20,4.83V88a20,20,0,0,1,20-20h60Z" />
+                    </svg>
                     <span>Novel</span>
                   </button>
                   <button type="button" class="export-preset-chip" data-theme="minimalist">
-                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212ZM68,92A12,12,0,0,1,80,80h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,92Zm0,36a12,12,0,0,1,12-12h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,128Zm0,36a12,12,0,0,1,12-12h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,164Z"/></svg>
+                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M216,36H40A20,20,0,0,0,20,56V200a20,20,0,0,0,20,20H216a20,20,0,0,0,20-20V56A20,20,0,0,0,216,36Zm-4,160H44V60H212ZM68,92A12,12,0,0,1,80,80h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,92Zm0,36a12,12,0,0,1,12-12h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,128Zm0,36a12,12,0,0,1,12-12h96a12,12,0,0,1,0,24H80A12,12,0,0,1,68,164Z" />
+                    </svg>
                     <span>Minimalist</span>
                   </button>
                   <button type="button" class="export-preset-chip" data-theme="executive">
-                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M224,196h-4V40a12,12,0,0,0-12-12H152a12,12,0,0,0-12,12V76H96A12,12,0,0,0,84,88v36H48a12,12,0,0,0-12,12v60H32a12,12,0,0,0,0,24H224a12,12,0,0,0,0-24ZM164,52h32V196H164Zm-56,48h32v96H108ZM60,148H84v48H60Z"/></svg>
+                    <svg class="preset-icon" width="16" height="16" viewBox="0 0 256 256" fill="currentColor" aria-hidden="true">
+                      <path
+                        d="M224,196h-4V40a12,12,0,0,0-12-12H152a12,12,0,0,0-12,12V76H96A12,12,0,0,0,84,88v36H48a12,12,0,0,0-12,12v60H32a12,12,0,0,0,0,24H224a12,12,0,0,0,0-24ZM164,52h32V196H164Zm-56,48h32v96H108ZM60,148H84v48H60Z" />
+                    </svg>
                     <span>Executive</span>
                   </button>
                 </div>
                 <div class="export-live-snippet-box theme-academic" id="export-live-preview">
-                  <div class="export-snippet-header" id="export-snippet-title">A Quantitative Analysis of Local-First Systems</div>
-                  <div class="export-snippet-body" id="export-snippet-text">Abstract. Local-first software architectures eliminate remote cloud dependencies, preserve user data privacy, and deliver responsive typing.</div>
+                  <div class="export-snippet-header" id="export-snippet-title">A Quantitative Analysis of Local-First
+                    Systems</div>
+                  <div class="export-snippet-body" id="export-snippet-text">Abstract. Local-first software architectures
+                    eliminate remote cloud dependencies, preserve user data privacy, and deliver responsive typing.
+                  </div>
                   <div class="export-progress-track">
                     <div class="export-progress-fill" id="export-progress-fill"></div>
                   </div>
@@ -699,6 +785,71 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- Real-App 16:9 Gallery -->
+    <section class="app-gallery-section" id="gallery" aria-labelledby="gallery-title">
+      <div class="container">
+        <div class="section-header">
+          <h2 class="section-title" id="gallery-title">Inside Lexicon</h2>
+          <p class="section-subtitle">
+            Unedited captures from the desktop app and browser extension. Switch tabs to inspect the editor, local
+            model tiers, extension popup, and Dark Slate reading theme.
+          </p>
+        </div>
+
+        <div class="app-gallery-shell" id="app-gallery">
+          <div class="gallery-tablist" role="tablist" aria-label="Lexicon app views">
+            <button type="button" class="gallery-tab is-active" id="gallery-tab-desktop" role="tab"
+              aria-selected="true" aria-controls="gallery-panel-desktop" tabindex="0">Desktop Editor</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-ai" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-ai" tabindex="-1">Local AI &amp; GPU</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-extension" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-extension" tabindex="-1">Browser Extension</button>
+            <button type="button" class="gallery-tab" id="gallery-tab-themes" role="tab"
+              aria-selected="false" aria-controls="gallery-panel-themes" tabindex="-1">Themes &amp; Export</button>
+          </div>
+
+          <div class="gallery-frame" id="gallery-frame">
+            <div class="gallery-panel is-active" id="gallery-panel-desktop" role="tabpanel"
+              aria-labelledby="gallery-tab-desktop" aria-hidden="false">
+              <img src="assets/gallery-desktop-editor.webp"
+                alt="Lexicon desktop editor showing Clarity Score 89, Professional tone, untouched code block, and two unclipped Review cards"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-ai" role="tabpanel"
+              aria-labelledby="gallery-tab-ai" aria-hidden="true">
+              <img src="assets/gallery-local-ai-gpu.webp"
+                alt="Lexicon Settings Lex's Engine view displaying Light, Standard GPU active, and Quality local model tiers"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-extension" role="tabpanel"
+              aria-labelledby="gallery-tab-extension" aria-hidden="true">
+              <img src="assets/gallery-browser-extension.webp"
+                alt="Lexicon browser extension showing an inline spelling suggestion chip, excluded password and OTP fields, and connected Lex is ready popup"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+            <div class="gallery-panel" id="gallery-panel-themes" role="tabpanel"
+              aria-labelledby="gallery-tab-themes" aria-hidden="true">
+              <img src="assets/gallery-themes-export.webp"
+                alt="Lexicon Dark Slate paper texture with matching dark review empty state showing no issues detected"
+                width="1920" height="1080" loading="lazy" decoding="async" />
+            </div>
+          </div>
+
+          <p class="gallery-caption" id="gallery-caption">Desktop Editor: populated Clarity &amp; Tone header, inline code left untouched, and unclipped Review cards.</p>
+          <button type="button" class="gallery-zoom-btn" id="gallery-zoom-btn">Tap image to enlarge</button>
+        </div>
+      </div>
+      <dialog class="gallery-lightbox" id="gallery-lightbox" aria-label="Full-size screenshot preview">
+        <div class="gallery-lightbox-bar">
+          <span class="gallery-lightbox-title" id="gallery-lightbox-caption"></span>
+          <button type="button" class="gallery-lightbox-close" id="gallery-lightbox-close" aria-label="Close screenshot preview">&times;</button>
+        </div>
+        <div class="gallery-lightbox-scroll">
+          <img id="gallery-lightbox-img" src="assets/gallery-desktop-editor.webp" alt="" width="1920" height="1080" loading="lazy" decoding="async" />
+        </div>
+      </dialog>
     </section>
 
     <!-- Browser Extension Section -->
@@ -782,11 +933,10 @@
         <div class="extension-downloads">
           <a id="dl-extension-chrome"
             data-store-url="https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai"
-            data-store-label="Chrome Web Store"
-            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+            data-store-label="Chrome Web Store" target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
             class="btn-secondary is-store-pending">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
               <line x1="12" y1="15" x2="12" y2="3"></line>
@@ -794,36 +944,36 @@
             <span>Get for Chrome</span>
             <span class="extension-dl-tag">Chrome Web Store &middot; In review</span>
           </a>
-          <a id="dl-extension-firefox"
-            data-store-url="https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/"
-            data-store-label="Firefox Add-ons"
-            target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
+          <a id="dl-extension-firefox" data-store-url="https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/"
+            data-store-label="Firefox Add-ons" target="_blank" rel="noopener" aria-disabled="true" tabindex="-1"
             class="btn-secondary is-store-pending">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10"></circle>
               <line x1="2" y1="12" x2="22" y2="12"></line>
-              <path
-                d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z">
+              </path>
             </svg>
             <span>Get for Firefox</span>
             <span class="extension-dl-tag">Firefox Add-ons &middot; In review</span>
           </a>
           <p class="extension-dl-note extension-store-review-note" id="extension-store-review-note">
             Extension v0.1.1 is awaiting store review — direct store buttons activate once Chrome Web Store and
-            Firefox Add-ons approve. Available now from GitHub Releases
-            (<span id="extension-github-release-tag">pre-release</span>):
-            <a id="dl-extension-chrome-github" href="https://github.com/AashishH15/Lexicon/releases"
-              target="_blank" rel="noopener">Chrome .zip</a>
+            Firefox Add-ons approve. <span id="extension-github-pkg-version">Earlier v0.1.0</span> pre-release packages
+            are available now from GitHub Releases
+            (<span id="extension-github-release-tag">v0.11.0-beta.10</span>):
+            <a id="dl-extension-chrome-github" href="https://github.com/AashishH15/Lexicon/releases" target="_blank"
+              rel="noopener">Chrome .zip</a>
             &middot;
-            <a id="dl-extension-firefox-github" href="https://github.com/AashishH15/Lexicon/releases"
-              target="_blank" rel="noopener">Firefox .xpi</a>
+            <a id="dl-extension-firefox-github" href="https://github.com/AashishH15/Lexicon/releases" target="_blank"
+              rel="noopener">Firefox .xpi</a>
             &middot;
             <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">All releases</a>
           </p>
           <p class="extension-dl-note">
             Powered by the free Lexicon desktop app (v0.11.0+) running locally on your computer. No Lexicon account or
-            cloud document sync. Both extensions require the desktop app to be running; Firefox 142 or later is required.
+            cloud document sync. Both extensions require the desktop app to be running; Firefox 142 or later is
+            required.
           </p>
           <p class="extension-dl-note">
             Found a bug? Please
@@ -833,28 +983,34 @@
 
         <div class="extension-grid extension-grid-6">
           <div class="extension-card">
-            <h4>Real-time in-page squiggles</h4>
-            <p>Spelling and grammar issues are highlighted directly in text fields, textareas, and rich editors as you write, with zero cloud dependency.</p>
+            <h3>Real-time in-page squiggles</h3>
+            <p>Spelling and grammar issues are highlighted directly in text fields, textareas, and rich editors as you
+              write, with zero cloud dependency.</p>
           </div>
           <div class="extension-card">
-            <h4>Express in English, anywhere</h4>
-            <p>Highlight text in any web field and phrase it as natural English across six tones, starting with Auto to keep your source register intact.</p>
+            <h3>Express in English, anywhere</h3>
+            <p>Highlight text in any web field and phrase it as natural English across six tones, starting with Auto to
+              keep your source register intact.</p>
           </div>
           <div class="extension-card">
-            <h4>One-click inline fixes</h4>
-            <p>Interactive suggestion chips float over flagged words with an <strong>Apply Fix</strong> button. No copying text back and forth.</p>
+            <h3>One-click inline fixes</h3>
+            <p>Interactive suggestion chips float over flagged words with an <strong>Apply Fix</strong> button. No
+              copying text back and forth.</p>
           </div>
           <div class="extension-card">
-            <h4>Shared personal dictionary</h4>
-            <p>Custom brand names, technical jargon, and domain vocabulary sync bidirectionally between your browser and desktop app via local loopback.</p>
+            <h3>Shared personal dictionary</h3>
+            <p>Custom brand names, technical jargon, and domain vocabulary sync bidirectionally between your browser and
+              desktop app via local loopback.</p>
           </div>
           <div class="extension-card">
-            <h4>In-browser tone shifts &amp; rewrites</h4>
-            <p>Highlight any passage in an email, post, or forum reply to shift tone (Casual, Professional, Friendly, Formal, Concise) in place.</p>
+            <h3>In-browser tone shifts &amp; rewrites</h3>
+            <p>Highlight any passage in an email, post, or forum reply to shift tone (Casual, Professional, Friendly,
+              Formal, Concise) in place.</p>
           </div>
           <div class="extension-card">
-            <h4>Deep Shadow DOM &amp; rich editors</h4>
-            <p>Accurately traverses complex web editors and nested shadow roots without trapping keyboard focus, with instant offline status alerts.</p>
+            <h3>Deep Shadow DOM &amp; rich editors</h3>
+            <p>Accurately traverses complex web editors and nested shadow roots without trapping keyboard focus, with
+              instant offline status alerts.</p>
           </div>
         </div>
 
@@ -863,17 +1019,27 @@
             <summary>
               <span>Install in Chrome</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ol>
                   <li>Install Lexicon from the <strong>Chrome Web Store</strong> button above.</li>
-                  <li>Install and open the free Lexicon desktop app (v0.11.0+) on the same computer. It can run in the system tray.</li>
+                  <li>Install and open the free Lexicon desktop app (v0.11.0+) on the same computer. It can run in the
+                    system tray.</li>
                   <li>Click a supported text field on an HTTP or HTTPS page to start proofreading automatically.</li>
-                  <li>Open <kbd>chrome://extensions/shortcuts</kbd> if you want to check or remap <em>Proofread the focused text field</em> (<kbd>Alt + Shift + L</kbd>).</li>
+                  <li>Open <kbd>chrome://extensions/shortcuts</kbd> if you want to check or remap <em>Proofread the
+                      focused text field</em> (<kbd>Alt + Shift + L</kbd>).</li>
                 </ol>
               </div>
             </div>
@@ -883,17 +1049,28 @@
             <summary>
               <span>Install in Firefox</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ol>
-                  <li>Install Lexicon from the <strong>Firefox Add-ons</strong> button above (requires Firefox 142 or later).</li>
+                  <li>Install Lexicon from the <strong>Firefox Add-ons</strong> button above (requires Firefox 142 or
+                    later).</li>
                   <li>Install and open the free Lexicon desktop app (v0.11.0+) on the same computer.</li>
-                  <li>Open Lexicon <strong>Settings &rarr; Browser Extensions</strong> and generate a one-time pairing code.</li>
-                  <li>Click the Lexicon toolbar icon in Firefox and enter that code to pair. Firefox never receives a handshake token.</li>
+                  <li>Open Lexicon <strong>Settings &rarr; Browser Extensions</strong> and generate a one-time pairing
+                    code.</li>
+                  <li>Click the Lexicon toolbar icon in Firefox and enter that code to pair. Firefox never receives a
+                    handshake token.</li>
                   <li>Your pairing persists across restarts until you revoke it in desktop Settings.</li>
                 </ol>
               </div>
@@ -904,15 +1081,28 @@
             <summary>
               <span>Install manually while stores review</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ol>
-                  <li><strong>Chrome:</strong> Download the <strong>Chrome .zip</strong> above (not the <code>-cws.zip</code> store archive), unzip it, open <kbd>chrome://extensions</kbd>, enable <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
-                  <li><strong>Firefox:</strong> Download the <strong>Firefox .xpi</strong> above, open <kbd>about:debugging</kbd> &rarr; <strong>This Firefox</strong> &rarr; <strong>Load Temporary Add-on</strong>, pick the <code>.xpi</code> file, then pair it from desktop <strong>Settings &rarr; Browser Extensions</strong>. Temporary add-ons stay loaded until Firefox closes.</li>
+                  <li><strong>Chrome:</strong> Download the <strong>Chrome .zip</strong> above (not the
+                    <code>-cws.zip</code> store archive), unzip it, open <kbd>chrome://extensions</kbd>, enable
+                    <strong>Developer mode</strong>, and click <strong>Load unpacked</strong>.</li>
+                  <li><strong>Firefox:</strong> Download the <strong>Firefox .xpi</strong> above, open
+                    <kbd>about:debugging</kbd> &rarr; <strong>This Firefox</strong> &rarr; <strong>Load Temporary
+                      Add-on</strong>, pick the <code>.xpi</code> file, then pair it from desktop <strong>Settings
+                      &rarr; Browser Extensions</strong>. Temporary add-ons stay loaded until Firefox closes.</li>
                 </ol>
               </div>
             </div>
@@ -922,20 +1112,31 @@
             <summary>
               <span>Known limits</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <ul>
                   <li><strong>Google Docs is not supported</strong> yet.</li>
-                  <li>Firefox requires version 142 or later and a one-time pairing code from desktop Settings; Firefox does not receive a handshake token.</li>
+                  <li>Firefox requires version 142 or later and a one-time pairing code from desktop Settings; Firefox
+                    does not receive a handshake token.</li>
                   <li>The free desktop app (v0.11.0+) must be running (it can stay in the system tray).</li>
-                  <li>Packaged <code>.exe</code>, <code>.dmg</code>, and <code>.deb</code> desktop builds enable operating-system startup by default and may check for updates in the background. The Linux Flatpak build does not register login autostart or update itself.</li>
+                  <li>Packaged <code>.exe</code>, <code>.dmg</code>, and <code>.deb</code> desktop builds enable
+                    operating-system startup by default and may check for updates in the background. The Linux Flatpak
+                    build does not register login autostart or update itself.</li>
                   <li>The status badge turns gray when the desktop app is unavailable.</li>
-                  <li>Password, OTP/MFA, payment, and sensitive auth fields are excluded automatically. Report issues on <a href="https://discord.gg/nDCedWH3SV"
-                      target="_blank" rel="noopener">Discord</a>.</li>
+                  <li>Password, OTP/MFA, payment, and sensitive auth fields are excluded automatically. Report issues on
+                    <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a>.</li>
                 </ul>
               </div>
             </div>
@@ -959,8 +1160,10 @@
         <div class="appearance-zone">
           <div class="appearance-live-card" id="appearance-demo-card">
             <div class="proofread-live-bar">
-              <span><span class="proofread-live-dot"></span><span class="proofread-live-label">Appearance Studio</span></span>
-              <span class="proofread-live-metrics" id="appearance-metrics">Default &middot; Plain White &middot; Reading: Off</span>
+              <span><span class="proofread-live-dot"></span><span class="proofread-live-label">Appearance
+                  Studio</span></span>
+              <span class="proofread-live-metrics" id="appearance-metrics">Default &middot; Plain White &middot;
+                Reading: Off</span>
             </div>
             <div class="appearance-live-body">
 
@@ -998,11 +1201,13 @@
 
               <div class="appearance-page-wrap" id="appearance-page-wrap">
                 <div class="appearance-page" id="appearance-page">
-                  <h3 class="appearance-page-title" id="appearance-title">A quiet desk for your thoughts.</h3>
-                  <p class="appearance-page-par" id="appearance-par-1">Lexicon proofreads when enabled and can rewrite with
+                  <h3 class="appearance-page-title" id="appearance-title">Notes on clear writing.</h3>
+                  <p class="appearance-page-par" id="appearance-par-1">Lexicon proofreads when enabled and can rewrite
+                    with
                     a downloaded local model on supported builds. Built-in proofreading and local models run on your
                     machine; configured remote servers are an explicit exception.</p>
-                  <p class="appearance-page-par" id="appearance-par-2">Pick a typeface pairing, warm up the paper, or switch to
+                  <p class="appearance-page-par" id="appearance-par-2">Pick a typeface pairing, warm up the paper, or
+                    switch to
                     Bionic or OpenDyslexic. The page follows you instantly.</p>
                 </div>
               </div>
@@ -1022,19 +1227,23 @@
           <p class="manifesto-text">
             Writing is personal. Cloud writing tools turned document editors into monthly subscriptions, background
             telemetry, and remote server queues. We built Lexicon because we wanted a quiet, distraction-free desk on
-            our own machine, where prose is polished locally by default, data stays private by default, and software never asks for a login.
+            our own machine, where prose is polished locally by default, data stays private by default, and software
+            never asks for a login.
           </p>
           <p class="manifesto-aside">
-            Built for people who prefer not to send drafts to someone else&rsquo;s server; configured endpoints remain your choice.
+            Built for people who prefer not to send drafts to someone else&rsquo;s server; configured endpoints remain
+            your choice.
           </p>
           <div class="manifesto-trust-grid">
             <div class="manifesto-trust-item">
               <h4>Zero First-Party Telemetry</h4>
-              <p>No tracking scripts or in-app analytics. Built-in writing processing stays local; configured processing servers are opt-in. Updates and model downloads may use the network.</p>
+              <p>No tracking scripts or in-app analytics. Built-in writing processing stays local; configured processing
+                servers are opt-in. Updates and model downloads may use the network.</p>
             </div>
             <div class="manifesto-trust-item">
               <h4>Lexicon Code (MIT)</h4>
-              <p>Lexicon-authored code is MIT-licensed. Bundled dependencies and model weights have separate licenses.</p>
+              <p>Lexicon-authored code is MIT-licensed. Bundled dependencies and model weights have separate licenses.
+              </p>
             </div>
             <div class="manifesto-trust-item">
               <h4>No Subscription</h4>
@@ -1052,7 +1261,8 @@
           <div class="section-tag">Privacy by Design</div>
           <h2 class="section-title">Your prose belongs to you</h2>
           <p class="section-subtitle">
-            No Lexicon cloud storage, no first-party tracking, and no subscription fees. Lexicon runs locally by default,
+            No Lexicon cloud storage, no first-party tracking, and no subscription fees. Lexicon runs locally by
+            default,
             with network exceptions for downloads, updates, and servers you configure.
           </p>
         </div>
@@ -1064,7 +1274,8 @@
               <span class="badge-pill badge-green">LOCAL BY DEFAULT</span>
             </div>
             <p>
-              Your drafts, personal dictionaries, custom settings, and local writing metrics are stored in your local user
+              Your drafts, personal dictionaries, custom settings, and local writing metrics are stored in your local
+              user
               profile. Small drafts stay in local storage; large drafts and history overflow into IndexedDB.
               No Lexicon cloud sync, mandatory account creation, or first-party background telemetry.
             </p>
@@ -1088,11 +1299,14 @@
               <span class="badge-pill badge-blue">LEX'S ENGINE</span>
             </div>
             <p>
-              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong> MiniCPM5-1B ~1.15 GB,
-              <strong>Standard</strong> Qwen3.5-4B ~3.01 GB, or <strong>Quality</strong> Qwen3.8-27B ~16.5 GB) on supported builds, or use your Ollama or LM Studio server. A
+              Lex, Lexicon's writing assistant, can use a downloaded local GGUF model (<strong>Light</strong>
+              MiniCPM5-1B ~1.15 GB,
+              <strong>Standard</strong> Qwen3.5-4B ~3.01 GB, or <strong>Quality</strong> Qwen3.8-27B ~16.5 GB) on
+              supported builds, or use your Ollama or LM Studio server. A
               network URL you configure may receive transform text and prompts; Windows x86 and ARM64 builds do not
               include the native GGUF engine.
-              See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on grammar and fluency.
+              See the <a href="benchmark.html">engine benchmark</a> for how LanguageTool and local tiers score on
+              grammar and fluency.
             </p>
           </div>
 
@@ -1103,7 +1317,8 @@
                 STANDARDS</p>
             </div>
             <p>
-              Import <code>.docx</code>, <code>.md</code>, <code>.markdown</code>, <code>.txt</code>, <code>.html</code>, and <code>.htm</code> documents. Export to PDF, EPUB, styled HTML, or DOCX.
+              Import <code>.docx</code>, <code>.md</code>, <code>.markdown</code>, <code>.txt</code>,
+              <code>.html</code>, and <code>.htm</code> documents. Export to PDF, EPUB, styled HTML, or DOCX.
               Remove downloaded models in Settings and manage drafts, history, and dictionary entries in the app.
               A full local-data wipe may still require browser or operating-system controls; locked history and the
               current document are not removed by the history controls.
@@ -1121,7 +1336,11 @@
             <h3 class="bento-title">Native GPU acceleration with dynamic VRAM layer offloading</h3>
             <p class="bento-desc">
               Lexicon automatically detects NVIDIA CUDA, Apple Metal, and Vulkan on launch.
-              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM headroom, delivering substantially faster local generation on supported NVIDIA, AMD, Intel, and Apple Silicon GPUs while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
+              The Hardware tab calculates optimal layer offloading (<code>n_gpu_layers</code>) based on your free VRAM
+              headroom, delivering substantially faster local generation on supported NVIDIA, AMD, Intel, and Apple
+              Silicon GPUs while preventing out-of-memory crashes. If no GPU is available, Lexicon falls back smoothly
+              to multi-threaded CPU. Windows x64 can download optional CUDA or Vulkan packs from GitHub. Hardware
+              diagnostics stay on the device.
             </p>
             <div class="hardware-chip-row">
               <span class="hw-tag active">CUDA (NVIDIA)</span>
@@ -1143,18 +1362,6 @@
               </div>
             </div>
           </div>
-        </div>
-
-        <!-- Local AI Model Ecosystem Showcase -->
-        <div class="ecosystem-section-wrap">
-          <div style="text-align: center; max-width: 620px; margin: 0 auto 24px;">
-            <span class="badge-pill badge-blue">Zero Vendor Lock-In</span>
-            <h3 style="font-size: 1.45rem; margin-top: 8px;">Run bundled local models, Ollama, or LM Studio</h3>
-            <p style="color: var(--text-secondary); font-size: 0.95rem; margin-top: 6px;">
-              Choose the setup that fits your machine. Switch between native bundled GGUF tiers or connect to your own existing local LLM server.
-            </p>
-          </div>
-
         </div>
 
         <!-- High GEO Impact Feature Matrix Comparison Table -->
@@ -1223,16 +1430,24 @@
             <summary>
               <span>Is Lexicon free to download and use?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. Lexicon is MIT-licensed open source: no subscription, no account gate, and no trial that expires.
-                Use it personally or commercially.
-              </p>
+                  Yes. Lexicon is MIT-licensed open source: no subscription, no account gate, and no trial that expires.
+                  Use it personally or commercially.
+                </p>
               </div>
             </div>
           </details>
@@ -1240,17 +1455,25 @@
             <summary>
               <span>What operating systems can I install Lexicon on?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via <code>.deb</code>
-                or <code>.flatpak</code>.
-                Pick the matching build from the download button on this page.
-              </p>
+                  Windows (x64, ARM64, and x86), macOS (Apple Silicon and Intel), and Linux via <code>.deb</code>
+                  or <code>.flatpak</code>.
+                  Pick the matching build from the download button on this page.
+                </p>
               </div>
             </div>
           </details>
@@ -1258,18 +1481,26 @@
             <summary>
               <span>Does Lexicon upload my writing to the cloud?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Not to a Lexicon-operated cloud service. Built-in proofreading
-                and local AI can run on your machine; a remote endpoint you
-                configure may receive the text sent to it. Lexicon has no
-                accounts or first-party writing analytics.
-              </p>
+                  Not to a Lexicon-operated cloud service. Built-in proofreading
+                  and local AI can run on your machine; a remote endpoint you
+                  configure may receive the text sent to it. Lexicon has no
+                  accounts or first-party writing analytics.
+                </p>
               </div>
             </div>
           </details>
@@ -1277,19 +1508,28 @@
             <summary>
               <span>Do I need a Lex model just to proofread?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard
-                (~3.01 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect your own Ollama or LM Studio
-                server. A configured network server may receive the text and prompt sent to it.
-                For how the local tiers compare on grammar and fluency tasks, see the
-                <a href="benchmark.html">benchmark results</a>.
-              </p>
+                  No. Grammar and style checks work without an AI model. Download a local Light (~1.15 GB), Standard
+                  (~3.01 GB), or Quality (~16.5 GB) model on supported builds when you want Lex rewrites, or connect
+                  your own Ollama or LM Studio
+                  server. A configured network server may receive the text and prompt sent to it.
+                  For how the local tiers compare on grammar and fluency tasks, see the
+                  <a href="benchmark.html">benchmark results</a>.
+                </p>
               </div>
             </div>
           </details>
@@ -1297,17 +1537,26 @@
             <summary>
               <span>Can I proofread without an internet connection?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. The packaged LanguageTool engine handles spelling, grammar, punctuation, and style locally when
-                you run a check, so proofreading can work offline. A configured remote LanguageTool-compatible endpoint
-                is an exception.
-              </p>
+                  Yes. The packaged LanguageTool engine handles spelling, grammar, punctuation, and style locally when
+                  you run a check, so proofreading can work offline. A configured remote LanguageTool-compatible
+                  endpoint
+                  is an exception.
+                </p>
               </div>
             </div>
           </details>
@@ -1315,23 +1564,31 @@
             <summary>
               <span>Is there a browser extension?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. Browser extensions for Chrome (Chrome Web Store) and Firefox
-                (Firefox Add-ons) proofread multiple visible text fields, including
-                supported frames, on HTTP and HTTPS pages through the free Lexicon
-                desktop app (v0.11.0+). They also offer Tone, rewrite, Deep Proofread,
-                and Express in English actions from field badges. Chrome authenticates
-                with a pinned handshake. Firefox requires a one-time pairing code from
-                desktop Settings. Google Docs is not supported yet, Firefox 142 or later
-                is required, and the desktop app must be running.
-                See the <a href="#extension">Extension section</a> for store links and setup steps.
-              </p>
+                  Yes. Browser extensions for Chrome (Chrome Web Store) and Firefox
+                  (Firefox Add-ons) proofread multiple visible text fields, including
+                  supported frames, on HTTP and HTTPS pages through the free Lexicon
+                  desktop app (v0.11.0+). They also offer Tone, rewrite, Deep Proofread,
+                  and Express in English actions from field badges. Chrome authenticates
+                  with a pinned handshake. Firefox requires a one-time pairing code from
+                  desktop Settings. Google Docs is not supported yet, Firefox 142 or later
+                  is required, and the desktop app must be running.
+                  See the <a href="#extension">Extension section</a> for store links and setup steps.
+                </p>
               </div>
             </div>
           </details>
@@ -1339,19 +1596,30 @@
             <summary>
               <span>Why does Windows or macOS warn that Lexicon is unsigned or unsafe?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Desktop builds are not yet code-signed (Windows) or notarized (macOS). SmartScreen, Gatekeeper, and some
-                antivirus tools warn on new or unsigned indie installers. That is a reputation / signing gap, not proof
-                the file is malware. Only download from
-                <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub Releases</a>,
-                then follow the SmartScreen / Gatekeeper steps under <a href="#support">Setup &amp; Support</a>.
-              </p>
+                  Desktop builds are not yet code-signed (Windows) or notarized (macOS). SmartScreen, Gatekeeper, and
+                  some
+                  antivirus tools warn on new or unsigned indie installers. That is a reputation / signing gap, not
+                  proof
+                  the file is malware. Only download from
+                  <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub
+                    Releases</a>,
+                  then follow the SmartScreen / Gatekeeper steps under <a href="#support">Setup &amp; Support</a>.
+                </p>
               </div>
             </div>
           </details>
@@ -1359,18 +1627,27 @@
             <summary>
               <span>Why use Lexicon instead of a cloud grammar checker?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Most cloud checkers bill monthly and process your documents on their servers. Lexicon is a free desktop
-                writing app with offline grammar and local AI options. Updates,
-                model downloads, and any server you configure are separate
-                network paths.
-              </p>
+                  Most cloud checkers bill monthly and process your documents on their servers. Lexicon is a free
+                  desktop
+                  writing app with offline grammar and local AI options. Updates,
+                  model downloads, and any server you configure are separate
+                  network paths.
+                </p>
               </div>
             </div>
           </details>
@@ -1378,18 +1655,29 @@
             <summary>
               <span>Can Lexicon translate my writing into English?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. Express in English takes a short thought in Chinese, French, German, Hindi, Spanish, or dozens of other
-                languages (or plain English) and phrases it as natural English in six tones, starting with Auto, which keeps
-                the source register. It runs on the Standard or Quality local model, or your Ollama or LM Studio server.
-                Replace swaps it in with one undo.
-              </p>
+                  Yes. Express in English takes a short thought in Chinese, French, German, Hindi, Spanish, or dozens of
+                  other
+                  languages (or plain English) and phrases it as natural English in six tones, starting with Auto, which
+                  keeps
+                  the source register. It runs on the Standard or Quality local model, or your Ollama or LM Studio
+                  server.
+                  Replace swaps it in with one undo.
+                </p>
               </div>
             </div>
           </details>
@@ -1397,20 +1685,28 @@
             <summary>
               <span>Do I need a GPU to use Lexicon AI?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon
-                detects CUDA, Vulkan, or Apple Metal hardware, offloads model layers to fit your
-                video memory, and the Hardware tab in Settings shows your device and memory use. Windows x64 can
-                download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
-                As a rough guide,
-                Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB.
-              </p>
+                  No. Lexicon runs on CPU alone; a graphics card simply speeds up local AI. On supported builds Lexicon
+                  detects CUDA, Vulkan, or Apple Metal hardware, offloads model layers to fit your
+                  video memory, and the Hardware tab in Settings shows your device and memory use. Windows x64 can
+                  download optional CUDA or Vulkan packs from GitHub. Hardware diagnostics stay on the device.
+                  As a rough guide,
+                  Light fits about 2 GB of video memory, Standard about 6 GB, and Quality about 18 GB.
+                </p>
               </div>
             </div>
           </details>
@@ -1418,17 +1714,25 @@
             <summary>
               <span>Can I change Lexicon's keyboard shortcuts?</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
-                Yes. The Shortcuts panel in Settings lets you remap proofread, suggestion, formatting, and focus
-                commands, and warns about conflicts. In the browser extension, Alt+Shift+L proofreads the
-                focused field.
-              </p>
+                  Yes. The Shortcuts panel in Settings lets you remap proofread, suggestion, formatting, and focus
+                  commands, and warns about conflicts. In the browser extension, Alt+Shift+L proofreads the
+                  focused field.
+                </p>
               </div>
             </div>
           </details>
@@ -1455,19 +1759,19 @@
 
           <div class="setup-steps-grid">
             <div class="setup-step-box">
-              <span class="step-number">1. DOWNLOAD</span>
               <h4>Get the Installer</h4>
               <p>Click <strong>Download for Desktop</strong> at the top of this page to get the installer for your OS
-                (Windows <code>.exe</code>, macOS <code>.dmg</code>, Linux <code>.deb</code>, or Linux <code>.flatpak</code>).</p>
+                (Windows <code>.exe</code>, macOS <code>.dmg</code>, Linux <code>.deb</code>, or Linux
+                <code>.flatpak</code>).</p>
             </div>
             <div class="setup-step-box">
-              <span class="step-number">2. VERIFY</span>
               <h4>First Launch Pass</h4>
-              <p>Run the installer. Builds are not yet code-signed, so Windows SmartScreen or macOS Gatekeeper may warn.
-                Follow the steps below (and allow antivirus false positives only if you downloaded from GitHub Releases).</p>
+              <p>Run the installer. Builds are not yet code-signed, so Windows SmartScreen or macOS Gatekeeper may ask
+                you to confirm. Follow the steps below only if you downloaded from GitHub Releases; if you are unsure,
+                ask on <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> before
+                bypassing a warning.</p>
             </div>
             <div class="setup-step-box">
-              <span class="step-number">3. START WRITING</span>
               <h4>Begin Drafting</h4>
               <p>Open Lexicon, choose your optional model, enable Proofread, and run a check to review grammar fixes
                 and suggestion cards.</p>
@@ -1477,21 +1781,31 @@
 
         <div class="faq-list content-accordion">
           <!-- Windows SmartScreen Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-windows">
             <summary>
               <span>Windows (SmartScreen &amp; antivirus)</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
                   Windows builds are <strong>not yet Authenticode code-signed</strong>. SmartScreen often shows
-                  <em>"Windows protected your PC"</em> for new or unsigned indie installers. That is a reputation warning,
+                  <em>"Windows protected your PC"</em> for new or unsigned indie installers. That is a reputation
+                  warning,
                   not proof the file is malware. Only install builds from
-                  <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub Releases</a>.
+                  <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub
+                    Releases</a>.
                 </p>
                 <p><strong>SmartScreen:</strong></p>
                 <ol>
@@ -1500,50 +1814,82 @@
                 </ol>
                 <p>
                   <strong>Antivirus (Defender, AVG, etc.):</strong> some tools may quarantine the installer or flag
-                  &ldquo;malicious code&rdquo; as a false positive on unsigned NSIS installers. Confirm the file came from the official
-                  Releases page and that the asset name matches the selected build, then restore or allow it in your AV quarantine settings.
+                  &ldquo;malicious code&rdquo; as a false positive on unsigned NSIS installers. Only continue if the
+                  file came from the official Releases page and the asset name matches the selected build. If you are
+                  unsure whether a warning is expected, do not bypass it &mdash; ask on
+                  <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> or
+                  <a href="https://github.com/AashishH15/Lexicon/issues" target="_blank" rel="noopener">GitHub</a>
+                  first.
                 </p>
               </div>
             </div>
           </details>
 
           <!-- macOS Gatekeeper Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-macos">
             <summary>
               <span>macOS (Gatekeeper)</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
               <div class="faq-answer-inner">
                 <p>
                   macOS builds are currently <strong>unsigned / not notarized</strong>. Gatekeeper may show
-                  <em>"Lexicon cannot be opened because it is from an unidentified developer"</em>, or block the background
+                  <em>"Lexicon cannot be opened because it is from an unidentified developer"</em>, or block the
+                  background
                   engine. That is an unsigned-developer warning. Only download from
-                  <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub Releases</a>.
+                  <a href="https://github.com/AashishH15/Lexicon/releases" target="_blank" rel="noopener">GitHub
+                    Releases</a>.
                 </p>
                 <ul style="padding-left: 20px; list-style: none;">
-                  <li style="margin-bottom: 8px;"><strong>Option 1 (GUI):</strong> Control-click (right-click)
+                  <li style="margin-bottom: 8px;"><strong>Option 1 (System Settings &mdash; macOS 15+):</strong> Open
+                    <strong>System Settings &gt; Privacy &amp; Security</strong> &rarr; scroll down and click
+                    <strong>Open Anyway</strong>.
+                  </li>
+                  <li style="margin-bottom: 8px;"><strong>Option 2 (Older macOS):</strong> Control-click (right-click)
                     <strong>Lexicon.app</strong> &rarr; select <strong>Open</strong> &rarr; click <strong>Open</strong>.
                   </li>
-                  <li style="margin-bottom: 8px;"><strong>Option 2 (System Settings):</strong> Open <strong>System Settings
-                      &gt; Privacy &amp; Security</strong> &rarr; scroll down and click <strong>Open Anyway</strong>.</li>
-                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -dr
-                      com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.</li>
+                  <li style="margin-bottom: 8px;"><strong>Option 3 (Advanced Terminal fallback):</strong> Run
+                    <kbd>xattr -dr com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the
+                    quarantine flag.
+                  </li>
                 </ul>
+                <p>
+                  If you are unsure whether a warning is expected, do not bypass it &mdash; ask on
+                  <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> or
+                  <a href="https://github.com/AashishH15/Lexicon/issues" target="_blank" rel="noopener">GitHub</a>
+                  first.
+                </p>
               </div>
             </div>
           </details>
 
           <!-- Linux (Debian/Ubuntu) Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-linux">
             <summary>
               <span>Linux (Debian / Ubuntu / Flatpak)</span>
               <span class="faq-icon" aria-hidden="true">
-                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z"></path></svg>
-                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor"><path d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"></path></svg>
+                <svg class="faq-icon-plus" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M224,128a8,8,0,0,1-8,8H136v80a8,8,0,0,1-16,0V136H40a8,8,0,0,1,0-16h80V40a8,8,0,0,1,16,0v80h80A8,8,0,0,1,224,128Z">
+                  </path>
+                </svg>
+                <svg class="faq-icon-x" width="18" height="18" viewBox="0 0 256 256" fill="currentColor">
+                  <path
+                    d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z">
+                  </path>
+                </svg>
               </span>
             </summary>
             <div class="faq-answer">
@@ -1606,17 +1952,33 @@
             rel="noopener">Third-party notices</a>
         </div>
         <div class="footer-socials">
-          <a class="footer-icon-btn" href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener" aria-label="Discord">
-            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M216.32,50.62A197.89,197.89,0,0,0,167,35.31a8,8,0,0,0-8.47,4.09A139.73,139.73,0,0,0,152,52.41a182.26,182.26,0,0,0-48,0A138.86,138.86,0,0,0,97.43,39.4,8,8,0,0,0,89,35.31,197.89,197.89,0,0,0,39.68,50.62a8,8,0,0,0-3.66,3.31C10.63,91.89,3.77,132.16,7.24,171.87a8.21,8.21,0,0,0,3.32,5.88,198.74,198.74,0,0,0,59.86,30.34,8,8,0,0,0,8.76-2.77,142.14,142.14,0,0,0,12.24-20,8,8,0,0,0-4.34-11.13,130.82,130.82,0,0,1-18.7-8.91,8,8,0,0,1,8.38-13.62A141.44,141.44,0,0,0,128,162a141.44,141.44,0,0,0,51.25-10.22,8,8,0,0,1,8.38,13.62,130.82,130.82,0,0,1-18.7,8.91,8,8,0,0,0-4.34,11.13,142.14,142.14,0,0,0,12.24,20,8,8,0,0,0,8.76,2.77,198.74,198.74,0,0,0,59.86-30.34,8.21,8.21,0,0,0,3.32-5.88c4.12-46.12-6.73-86.08-28.78-117.94A8,8,0,0,0,216.32,50.62ZM90.24,144A18,18,0,1,1,108,126,18.06,18.06,0,0,1,90.24,144Zm75.52,0A18,18,0,1,1,183.76,126,18.06,18.06,0,0,1,165.76,144Z"/></svg>
+          <a class="footer-icon-btn" href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener"
+            aria-label="Discord">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor">
+              <path
+                d="M216.32,50.62A197.89,197.89,0,0,0,167,35.31a8,8,0,0,0-8.47,4.09A139.73,139.73,0,0,0,152,52.41a182.26,182.26,0,0,0-48,0A138.86,138.86,0,0,0,97.43,39.4,8,8,0,0,0,89,35.31,197.89,197.89,0,0,0,39.68,50.62a8,8,0,0,0-3.66,3.31C10.63,91.89,3.77,132.16,7.24,171.87a8.21,8.21,0,0,0,3.32,5.88,198.74,198.74,0,0,0,59.86,30.34,8,8,0,0,0,8.76-2.77,142.14,142.14,0,0,0,12.24-20,8,8,0,0,0-4.34-11.13,130.82,130.82,0,0,1-18.7-8.91,8,8,0,0,1,8.38-13.62A141.44,141.44,0,0,0,128,162a141.44,141.44,0,0,0,51.25-10.22,8,8,0,0,1,8.38,13.62,130.82,130.82,0,0,1-18.7,8.91,8,8,0,0,0-4.34,11.13,142.14,142.14,0,0,0,12.24,20,8,8,0,0,0,8.76,2.77,198.74,198.74,0,0,0,59.86-30.34,8.21,8.21,0,0,0,3.32-5.88c4.12-46.12-6.73-86.08-28.78-117.94A8,8,0,0,0,216.32,50.62ZM90.24,144A18,18,0,1,1,108,126,18.06,18.06,0,0,1,90.24,144Zm75.52,0A18,18,0,1,1,183.76,126,18.06,18.06,0,0,1,165.76,144Z" />
+            </svg>
           </a>
-          <a class="footer-icon-btn" href="https://www.linkedin.com/in/aashish-harishchandre/" target="_blank" rel="noopener" aria-label="LinkedIn">
-            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z"/></svg>
+          <a class="footer-icon-btn" href="https://www.linkedin.com/in/aashish-harishchandre/" target="_blank"
+            rel="noopener" aria-label="LinkedIn">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor">
+              <path
+                d="M216,24H40A16,16,0,0,0,24,40V216a16,16,0,0,0,16,16H216a16,16,0,0,0,16-16V40A16,16,0,0,0,216,24Zm0,192H40V40H216V216ZM96,112v64a8,8,0,0,1-16,0V112a8,8,0,0,1,16,0Zm88,28v36a8,8,0,0,1-16,0V140a20,20,0,0,0-40,0v36a8,8,0,0,1-16,0V112a8,8,0,0,1,15.79-1.78A36,36,0,0,1,184,140ZM100,84A12,12,0,1,1,88,72,12,12,0,0,1,100,84Z" />
+            </svg>
           </a>
-          <a class="footer-icon-btn" href="https://github.com/AashishH15" target="_blank" rel="noopener" aria-label="GitHub">
-            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z"/></svg>
+          <a class="footer-icon-btn" href="https://github.com/AashishH15" target="_blank" rel="noopener"
+            aria-label="GitHub">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor">
+              <path
+                d="M208.31,75.68A59.78,59.78,0,0,0,202.93,28,8,8,0,0,0,196,24a59.75,59.75,0,0,0-48,24H124A59.75,59.75,0,0,0,76,24a8,8,0,0,0-6.93,4,59.78,59.78,0,0,0-5.38,47.68A58.14,58.14,0,0,0,56,104v8a56.06,56.06,0,0,0,48.44,55.47A39.8,39.8,0,0,0,96,192v8H72a24,24,0,0,1-24-24A40,40,0,0,0,8,136a8,8,0,0,0,0,16,24,24,0,0,1,24,24,40,40,0,0,0,40,40H96v16a8,8,0,0,0,16,0V192a24,24,0,0,1,48,0v40a8,8,0,0,0,16,0V192a39.8,39.8,0,0,0-8.44-24.53A56.06,56.06,0,0,0,216,112v-8A58.14,58.14,0,0,0,208.31,75.68ZM200,112a40,40,0,0,1-40,40H112a40,40,0,0,1-40-40v-8a41.74,41.74,0,0,1,6.9-22.48A8,8,0,0,0,80,73.83a43.81,43.81,0,0,1,.79-33.58,43.88,43.88,0,0,1,32.32,20.06A8,8,0,0,0,119.82,64h32.35a8,8,0,0,0,6.74-3.69,43.87,43.87,0,0,1,32.32-20.06A43.81,43.81,0,0,1,192,73.83a8.09,8.09,0,0,0,1,7.65A41.72,41.72,0,0,1,200,104Z" />
+            </svg>
           </a>
-          <a class="footer-icon-btn" href="https://aashishharishchandre.netlify.app/" target="_blank" rel="noopener" aria-label="Website">
-            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm88,104a87.61,87.61,0,0,1-3.33,24H174.16a157.44,157.44,0,0,0,0-48h38.51A87.61,87.61,0,0,1,216,128ZM102,168H154a115.11,115.11,0,0,1-26,45A115.27,115.27,0,0,1,102,168Zm-3.9-16a140.84,140.84,0,0,1,0-48h59.88a140.84,140.84,0,0,1,0,48ZM40,128a87.61,87.61,0,0,1,3.33-24H81.84a157.44,157.44,0,0,0,0,48H43.33A87.61,87.61,0,0,1,40,128ZM154,88H102a115.11,115.11,0,0,1,26-45A115.27,115.27,0,0,1,154,88Zm52.33,0H170.71a135.28,135.28,0,0,0-22.3-45.6A88.29,88.29,0,0,1,206.37,88ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4ZM49.63,168H85.29a135.28,135.28,0,0,0,22.3,45.6A88.29,88.29,0,0,1,49.63,168Zm98.78,45.6a135.28,135.28,0,0,0,22.3-45.6h35.66A88.29,88.29,0,0,1,148.41,213.6Z"/></svg>
+          <a class="footer-icon-btn" href="https://aashishharishchandre.netlify.app/" target="_blank" rel="noopener"
+            aria-label="Website">
+            <svg width="16" height="16" viewBox="0 0 256 256" fill="currentColor">
+              <path
+                d="M128,24h0A104,104,0,1,0,232,128,104.12,104.12,0,0,0,128,24Zm88,104a87.61,87.61,0,0,1-3.33,24H174.16a157.44,157.44,0,0,0,0-48h38.51A87.61,87.61,0,0,1,216,128ZM102,168H154a115.11,115.11,0,0,1-26,45A115.27,115.27,0,0,1,102,168Zm-3.9-16a140.84,140.84,0,0,1,0-48h59.88a140.84,140.84,0,0,1,0,48ZM40,128a87.61,87.61,0,0,1,3.33-24H81.84a157.44,157.44,0,0,0,0,48H43.33A87.61,87.61,0,0,1,40,128ZM154,88H102a115.11,115.11,0,0,1,26-45A115.27,115.27,0,0,1,154,88Zm52.33,0H170.71a135.28,135.28,0,0,0-22.3-45.6A88.29,88.29,0,0,1,206.37,88ZM107.59,42.4A135.28,135.28,0,0,0,85.29,88H49.63A88.29,88.29,0,0,1,107.59,42.4ZM49.63,168H85.29a135.28,135.28,0,0,0,22.3,45.6A88.29,88.29,0,0,1,49.63,168Zm98.78,45.6a135.28,135.28,0,0,0,22.3-45.6h35.66A88.29,88.29,0,0,1,148.41,213.6Z" />
+            </svg>
           </a>
         </div>
       </div>

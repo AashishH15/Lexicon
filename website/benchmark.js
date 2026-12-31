@@ -291,14 +291,27 @@
                 style="cursor:pointer; filter: drop-shadow(0 2px 5px rgba(0,0,0,0.18));"/>
       `;
 
-      // Label
-      const labelOffsetX = d.id === "Quality" ? -12 : 12;
-      const labelAnchor = d.id === "Quality" ? "end" : "start";
+      // Explicit non-overlapping label placement with subtle leader lines
+      const placements = {
+        Quality:   { dx: -12, dy: -6,  anchor: "end" },
+        Standard:  { dx: 12,  dy: -24, anchor: "start" },
+        Grammarly: { dx: -8,  dy: -48, anchor: "end" },
+        QuillBot:  { dx: -18, dy: 28,  anchor: "end" },
+        Light:     { dx: 14,  dy: 32,  anchor: "start" },
+        Normal:    { dx: -4,  dy: 28,  anchor: "end" }
+      };
+      const pl = placements[d.id] || { dx: 12, dy: -6, anchor: "start" };
+      const lx = x + pl.dx;
+      const ly = y + pl.dy;
+      const dist = Math.hypot(pl.dx, pl.dy);
+      if (dist > 16) {
+        svgHtml += `<line x1="${x}" y1="${y}" x2="${lx + (pl.anchor === "end" ? 3 : -3)}" y2="${ly + 2}" stroke="${d.hex}" stroke-width="1" opacity="0.45" />`;
+      }
       svgHtml += `
-        <text x="${x + labelOffsetX}" y="${y - 6}" fill="${d.hex}" font-size="11" font-weight="700" text-anchor="${labelAnchor}" font-family="'Geist', sans-serif">
+        <text x="${lx}" y="${ly}" fill="${d.hex}" font-size="11" font-weight="700" text-anchor="${pl.anchor}" font-family="'Geist', sans-serif">
           ${d.id}
         </text>
-        <text x="${x + labelOffsetX}" y="${y + 8}" fill="#636360" font-size="9" text-anchor="${labelAnchor}" font-family="'JetBrains Mono', monospace">
+        <text x="${lx}" y="${ly + 12}" fill="#50504D" font-size="9.5" text-anchor="${pl.anchor}" font-family="'JetBrains Mono', monospace">
           ${score.toFixed(1)}% (${latency.toFixed(0)}ms)
         </text>
       `;
@@ -631,10 +644,10 @@
           <td class="score-bar-cell">
             ${renderScoreBar(r.f05, r.color)}
           </td>
-          <td class="cell-score num${isTopPrec ? " is-best" : ""}">${precCellHtml}</td>
-          <td class="cell-num num">${recCellHtml}</td>
-          <td class="num ${fprClass}">${formatRatioCell(r.cleanFprDisplay)}</td>
-          <td class="cell-score num${isFastest ? " is-best" : ""}">${latCellHtml}</td>
+          <td class="cell-score num${isTopPrec ? " is-best" : ""}" data-label="Precision">${precCellHtml}</td>
+          <td class="cell-num num" data-label="Recall">${recCellHtml}</td>
+          <td class="num ${fprClass}" data-label="Clean FPR">${formatRatioCell(r.cleanFprDisplay)}</td>
+          <td class="cell-score num${isFastest ? " is-best" : ""}" data-label="Speed">${latCellHtml}</td>
         </tr>
       `;
     }).join("");
