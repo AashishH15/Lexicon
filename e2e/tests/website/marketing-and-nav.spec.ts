@@ -414,20 +414,20 @@ test.describe("Website Marketing Pages & Navigation", () => {
       const menu = page.locator("#platform-menu");
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       await expect(toggle).toHaveAttribute("aria-controls", "platform-menu");
-      await expect(toggle).toHaveAttribute("aria-haspopup", "menu");
-      await expect(menu).toHaveAttribute("role", "menu");
+      await expect(toggle).not.toHaveAttribute("aria-haspopup", /.+/);
+      await expect(menu).not.toHaveAttribute("role", /.+/);
 
       await toggle.click();
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(menu).toHaveClass(/\bactive\b/);
 
-      const items = menu.locator('[role="menuitem"]');
+      const items = menu.locator("a.platform-item");
       await expect(items).toHaveCount(7);
 
       const layout = await page.evaluate(() => {
         const menuEl = document.getElementById("platform-menu")!;
         const rect = menuEl.getBoundingClientRect();
-        const itemRects = Array.from(menuEl.querySelectorAll('[role="menuitem"]')).map((el) => {
+        const itemRects = Array.from(menuEl.querySelectorAll("a.platform-item")).map((el) => {
           const r = el.getBoundingClientRect();
           return {
             id: el.id,
