@@ -629,7 +629,8 @@ b,
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px;
+  padding: 5px 10px;
+  min-height: 28px;
   border-radius: 4px;
   transition: var(--transition);
 }
@@ -1455,6 +1456,10 @@ b,
 .footer-links a {
   color: var(--text-secondary);
   text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 0;
+  min-height: 24px;
 }
 
 .footer-links a:hover {
@@ -3342,6 +3347,13 @@ section[id] {
 
 .extension-store-review-note {
   color: var(--text-secondary);
+}
+
+.extension-store-review-note a {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 2px;
+  min-height: 28px;
 }
 
 @media (max-width: 640px) {

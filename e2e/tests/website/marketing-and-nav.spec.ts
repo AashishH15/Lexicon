@@ -576,6 +576,26 @@ test.describe("Website Marketing Pages & Navigation", () => {
       ),
     );
     expect(minFooterHeight).toBeGreaterThanOrEqual(24);
+    const toggleHeight = await page.locator("#platform-toggle").evaluate((el) => el.getBoundingClientRect().height);
+    expect(toggleHeight).toBeGreaterThanOrEqual(28);
+    const minFallbackHeight = await page.evaluate(() =>
+      Math.min(
+        ...Array.from(document.querySelectorAll("#extension-store-review-note a")).map(
+          (el) => el.getBoundingClientRect().height,
+        ),
+      ),
+    );
+    expect(minFallbackHeight).toBeGreaterThanOrEqual(28);
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const minDesktopFooterHeight = await page.evaluate(() =>
+      Math.min(
+        ...Array.from(document.querySelectorAll(".footer-links a")).map(
+          (el) => el.getBoundingClientRect().height,
+        ),
+      ),
+    );
+    expect(minDesktopFooterHeight).toBeGreaterThanOrEqual(24);
   });
 });
 
