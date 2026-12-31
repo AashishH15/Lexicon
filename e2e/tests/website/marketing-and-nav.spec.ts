@@ -306,6 +306,9 @@ test.describe("Website Marketing Pages & Navigation", () => {
           "#platform-toggle",
         );
         await expect(page.locator(".hero-mobile-note"), c.name).toBeVisible();
+        await expect(page.locator(".hero-mobile-note"), c.name).toHaveText(
+          "On a phone or tablet? Grab Lexicon on a computer.",
+        );
       } else {
         await expect(page.locator("#primary-download-text"), c.name).toHaveText(
           "Download for Windows (x64)",
