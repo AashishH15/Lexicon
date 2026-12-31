@@ -1974,6 +1974,9 @@
     }
     video.muted = true;
     video.playsInline = true;
+    video.preload = 'auto';
+    video.autoplay = true;
+    video.setAttribute('preload', 'auto');
     video.setAttribute('playsinline', '');
     video.setAttribute('webkit-playsinline', '');
 

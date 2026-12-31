@@ -482,43 +482,61 @@ test.describe("Website Marketing Pages & Navigation", () => {
     expect(mobileMenu.scrollWidth).toBeLessThanOrEqual(mobileMenu.innerWidth);
   });
 
-  test("gives hero preview link an accessible name and pauses video under reduced motion", async ({
+  test("gives hero preview link an accessible name and skips hero video fetch under reduced motion or Save-Data", async ({
     browser,
     websiteServer,
   }) => {
-    const context = await browser.newContext({
-      viewport: { width: 390, height: 844 },
-      reducedMotion: "reduce",
-    });
-    const page = await context.newPage();
-    await page.route("https://api.github.com/**", (route) => route.abort());
-    await page.route("https://fonts.googleapis.com/**", (route) =>
-      route.abort(),
-    );
+    for (const mode of ["reduced", "saveData"] as const) {
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        reducedMotion: mode === "reduced" ? "reduce" : "no-preference",
+      });
+      if (mode === "saveData") {
+        await context.addInitScript(() => {
+          Object.defineProperty(navigator, "connection", {
+            configurable: true,
+            get: () => ({ saveData: true, effectiveType: "2g" }),
+          });
+        });
+      }
+      const page = await context.newPage();
+      const videoRequests: string[] = [];
+      page.on("request", (req) => {
+        if (/Lexicon-demo\.(webm|mp4)/.test(req.url())) {
+          videoRequests.push(req.url());
+        }
+      });
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) =>
+        route.abort(),
+      );
 
-    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+      await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+      await page.waitForTimeout(300);
 
-    await expect(page.locator("a.faux-window-body")).toHaveAttribute(
-      "aria-label",
-      "Watch the Lexicon product launch video on YouTube",
-    );
-    const videoState = await page.evaluate(() => {
-      const video = document.querySelector(".faux-window-body video") as HTMLVideoElement | null;
-      return video
-        ? {
-            autoplay: video.hasAttribute("autoplay"),
-            paused: video.paused,
-            preload: video.getAttribute("preload"),
-          }
-        : null;
-    });
-    expect(videoState).toEqual({
-      autoplay: false,
-      paused: true,
-      preload: "none",
-    });
+      await expect(page.locator("a.faux-window-body"), mode).toHaveAttribute(
+        "aria-label",
+        "Watch the Lexicon product launch video on YouTube",
+      );
+      const videoState = await page.evaluate(() => {
+        const video = document.querySelector(".faux-window-body video") as HTMLVideoElement | null;
+        return video
+          ? {
+              autoplay: video.hasAttribute("autoplay"),
+              paused: video.paused,
+              preload: video.getAttribute("preload"),
+            }
+          : null;
+      });
+      expect(videoState, mode).toEqual({
+        autoplay: false,
+        paused: true,
+        preload: "none",
+      });
+      expect(videoRequests, mode).toEqual([]);
 
-    await context.close();
+      await context.close();
+    }
   });
 
   test("opens native gallery lightbox on mobile and ensures 24px footer tap targets", async ({
