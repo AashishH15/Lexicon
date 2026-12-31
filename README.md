@@ -13,7 +13,7 @@
 <p align="center">
   <a href="https://lexicon-writer.pages.dev/">Website</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://github.com/AashishH15/Lexicon/releases/latest">Download release</a>
+  <a href="https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10">Download pre-release</a>
   &nbsp;&middot;&nbsp;
   <a href="https://discord.gg/nDCedWH3SV">Report an issue</a>
   &nbsp;&middot;&nbsp;
@@ -21,7 +21,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/AashishH15/Lexicon/releases/latest"><img src="https://img.shields.io/github/v/release/AashishH15/Lexicon?display_name=tag" alt="Latest release" /></a>
+  <a href="https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10"><img src="https://img.shields.io/github/v/release/AashishH15/Lexicon?include_prereleases&amp;display_name=tag&amp;label=pre-release" alt="Pre-release" /></a>
+  <a href="https://github.com/AashishH15/Lexicon/releases/latest"><img src="https://img.shields.io/github/v/release/AashishH15/Lexicon?display_name=tag&amp;label=stable" alt="Latest stable release" /></a>
   <a href="https://github.com/AashishH15/Lexicon/releases"><img src="https://img.shields.io/github/downloads/AashishH15/Lexicon/total" alt="Total Downloads" /></a>
   <a href="https://github.com/AashishH15/Lexicon/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License" /></a>
   <a href="#download"><img src="https://img.shields.io/badge/supported%20OS-Windows%20%7C%20macOS%20%7C%20Linux-4c8bf5" alt="Supported OS: Windows, macOS, and Linux" /></a>
@@ -43,7 +44,9 @@ cloud writing service.
 ## Download
 
 Download the installer for your device from the
-[latest GitHub release](https://github.com/AashishH15/Lexicon/releases/latest).
+[v0.11.0-beta.10 pre-release](https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10)
+(recommended — includes newer security fixes). The latest stable release is
+[v0.10.3](https://github.com/AashishH15/Lexicon/releases/latest).
 
 ### Windows
 
