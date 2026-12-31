@@ -157,6 +157,8 @@
    return pa.length < pb.length ? -1 : 1;
  }
 
+ const DESKTOP_ASSET_KEYS = ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'];
+
  function findNewerBetaRelease(releases, stableTagName) {
    if (!Array.isArray(releases)) return null;
    const stableVer = parseSemver(stableTagName);
@@ -166,6 +168,8 @@
      const ver = parseSemver(rel.tag_name);
      if (!ver) continue;
      if (stableVer && compareSemver(ver, stableVer) <= 0) continue;
+     const relAssets = rel.assets || [];
+     if (!DESKTOP_ASSET_KEYS.some(key => Boolean(matchAsset(relAssets, key)))) continue;
      if (!best || compareSemver(ver, best.ver) > 0) {
        best = { release: rel, ver };
      }
@@ -269,21 +273,35 @@
       }
       if (!latestRelease) throw new Error("Could not fetch release info from GitHub API");
 
-      const tagName = latestRelease.tag_name || 'v0.11.0';
-      const latestAssets = latestRelease.assets || [];
+      const stableTagName = latestRelease.tag_name || 'v0.11.0';
+      const newerBeta = findNewerBetaRelease(releases, stableTagName);
+      const primaryRelease = newerBeta || latestRelease;
+      const isPreReleasePrimary = Boolean(primaryRelease.prerelease);
+      const primaryTagName = primaryRelease.tag_name || stableTagName;
+      const primaryAssets = primaryRelease.assets || [];
 
  if (releaseVersionText) {
- releaseVersionText.textContent = `Latest version: ${tagName}`;
+ releaseVersionText.textContent = isPreReleasePrimary
+   ? `Pre-release: ${primaryTagName}`
+   : `Latest version: ${primaryTagName}`;
+ }
+
+ const releaseBetaBadge = document.getElementById('release-beta-badge');
+ if (releaseBetaBadge) {
+   releaseBetaBadge.hidden = !isPreReleasePrimary;
+ }
+ const primaryBetaBadge = document.getElementById('primary-beta-badge');
+ if (primaryBetaBadge) {
+   primaryBetaBadge.hidden = !isPreReleasePrimary || Boolean(env.isMobileOrTablet);
  }
 
  const betaReleaseNote = document.getElementById('beta-release-note');
  const betaReleaseLink = document.getElementById('beta-release-link');
- const newerBeta = findNewerBetaRelease(releases, tagName);
  if (betaReleaseNote && betaReleaseLink) {
-   if (newerBeta) {
-     const safeBetaUrl = validateGitHubUrl(newerBeta.html_url, 'page');
-     betaReleaseLink.textContent = newerBeta.tag_name;
-     betaReleaseLink.href = safeBetaUrl || FALLBACK_EXTENSION_RELEASES_PAGE;
+   if (isPreReleasePrimary && !latestRelease.prerelease) {
+     const safeStableUrl = validateGitHubUrl(latestRelease.html_url, 'page');
+     betaReleaseLink.textContent = stableTagName;
+     betaReleaseLink.href = safeStableUrl || FALLBACK_RELEASE_PAGE;
      betaReleaseNote.hidden = false;
    } else {
      betaReleaseNote.hidden = true;
@@ -300,7 +318,7 @@
  }
  });
  } else {
- totalDownloads = latestAssets.reduce((sum, asset) => sum + (asset.download_count || 0), 0);
+ totalDownloads = primaryAssets.reduce((sum, asset) => sum + (asset.download_count || 0), 0);
  }
 
  const roundedDownloads = Math.floor(totalDownloads / 5) * 5;
@@ -313,23 +331,23 @@
    trustDownloads.textContent = roundedDownloads + '+';
  }
 
- const matchedPrimary = matchAsset(latestAssets, env.key);
+ const matchedPrimary = matchAsset(primaryAssets, env.key);
  if (primaryDownloadBtn && !env.isMobileOrTablet) {
  const assetUrl = matchedPrimary && validateGitHubUrl(matchedPrimary.browser_download_url, 'asset');
- const pageUrl = validateGitHubUrl(latestRelease.html_url, 'page');
+ const pageUrl = validateGitHubUrl(primaryRelease.html_url, 'page');
  primaryDownloadBtn.href = assetUrl || pageUrl || FALLBACK_RELEASE_PAGE;
  }
 
   const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
-  ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'].forEach(key => {
-  const asset = matchAsset(latestAssets, key);
+  DESKTOP_ASSET_KEYS.forEach(key => {
+  const asset = matchAsset(primaryAssets, key);
   const el = document.getElementById(`dl-${key.replace('_', '-')}`);
   if (!el) return;
   const safeAssetUrl = asset && validateGitHubUrl(asset.browser_download_url, 'asset');
   if (key === 'linux_flatpak') {
     if (safeAssetUrl) {
       el.href = safeAssetUrl;
-      if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
+      if (flatpakBetaBadge) flatpakBetaBadge.hidden = !isPreReleasePrimary;
     } else {
       const fallbackFlatpak = findNewestReleaseWithAsset(releases, 'linux_flatpak');
       if (fallbackFlatpak) {
@@ -395,6 +413,10 @@
  if (firefoxGithubLink) firefoxGithubLink.href = FALLBACK_EXTENSION_RELEASES_PAGE;
  const betaReleaseNote = document.getElementById('beta-release-note');
  if (betaReleaseNote) betaReleaseNote.hidden = true;
+ const releaseBetaBadge = document.getElementById('release-beta-badge');
+ if (releaseBetaBadge) releaseBetaBadge.hidden = true;
+ const primaryBetaBadge = document.getElementById('primary-beta-badge');
+ if (primaryBetaBadge) primaryBetaBadge.hidden = true;
  const flatpakBetaBadge = document.getElementById('dl-linux-flatpak-beta');
  if (flatpakBetaBadge) flatpakBetaBadge.hidden = true;
  }

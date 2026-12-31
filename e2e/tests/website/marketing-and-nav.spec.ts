@@ -267,6 +267,27 @@ test.describe("Website Marketing Pages & Navigation", () => {
       ],
     };
 
+    const beta10Mock = {
+      tag_name: "v0.11.0-beta.10",
+      prerelease: true,
+      draft: false,
+      html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10",
+      assets: [
+        {
+          name: "Lexicon_0.11.0-beta.10_x64-setup.exe",
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/Lexicon_0.11.0-beta.10_x64-setup.exe",
+        },
+        {
+          name: "Lexicon_0.11.0-beta.10_aarch64.dmg",
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/Lexicon_0.11.0-beta.10_aarch64.dmg",
+        },
+      ],
+    };
+
     for (const c of cases) {
       const context = await browser.newContext({
         viewport: c.viewport,
@@ -291,7 +312,7 @@ test.describe("Website Marketing Pages & Navigation", () => {
         return route.fulfill({
           status: 200,
           contentType: "application/json",
-          body: JSON.stringify([latestMock]),
+          body: JSON.stringify([beta10Mock, latestMock]),
         });
       });
 
@@ -301,6 +322,7 @@ test.describe("Website Marketing Pages & Navigation", () => {
         await expect(page.locator("#primary-download-text"), c.name).toHaveText(
           "View desktop downloads",
         );
+        await expect(page.locator("#primary-beta-badge"), c.name).toBeHidden();
         await expect(page.locator("#primary-download-btn"), c.name).toHaveAttribute(
           "href",
           "#platform-toggle",
@@ -313,9 +335,10 @@ test.describe("Website Marketing Pages & Navigation", () => {
         await expect(page.locator("#primary-download-text"), c.name).toHaveText(
           "Download for Windows (x64)",
         );
+        await expect(page.locator("#primary-beta-badge"), c.name).toBeVisible();
         await expect(page.locator("#primary-download-btn"), c.name).toHaveAttribute(
           "href",
-          latestMock.assets[0].browser_download_url,
+          beta10Mock.assets[0].browser_download_url,
         );
         await expect(page.locator(".hero-mobile-note"), c.name).toBeHidden();
       }

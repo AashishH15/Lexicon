@@ -253,6 +253,7 @@
               <line x1="12" y1="15" x2="12" y2="3"></line>
             </svg>
             <span id="primary-download-text">Download for Desktop</span>
+            <span class="cta-beta-badge" id="primary-beta-badge" hidden>Beta</span>
           </a>
 
           <p class="hero-mobile-note">
@@ -260,7 +261,10 @@
           </p>
 
           <div class="download-meta">
-            <span id="release-version">Checking latest release…</span>
+            <span class="release-version-wrap">
+              <span class="badge-pill badge-blue beta-release-badge" id="release-beta-badge" hidden>Beta</span>
+              <span id="release-version">Checking latest release…</span>
+            </span>
             <span class="download-meta-sep">&bull;</span>
             <span id="download-count-badge"
               style="visibility: hidden; display: inline-flex; align-items: center; gap: 8px;">
@@ -320,10 +324,11 @@
           </div>
 
           <p class="beta-release-note" id="beta-release-note" hidden>
-            <span class="badge-pill badge-blue beta-release-badge">Beta</span>
-            <span>Newest pre-release:</span>
-            <a id="beta-release-link" href="https://github.com/AashishH15/Lexicon/releases" target="_blank"
-              rel="noopener">Pre-release</a>
+            <span>Latest stable:</span>
+            <a id="beta-release-link" href="https://github.com/AashishH15/Lexicon/releases/latest" target="_blank"
+              rel="noopener">Stable release</a>
+            <span aria-hidden="true">&middot;</span>
+            <span>Pre-release includes newer security fixes</span>
           </p>
         </div>
 
