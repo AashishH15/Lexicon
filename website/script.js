@@ -158,6 +158,114 @@
  }
 
  const DESKTOP_ASSET_KEYS = ['win_x64', 'win_arm64', 'win_x86', 'mac_arm64', 'mac_x64', 'linux_x64', 'linux_flatpak'];
+ const installerMeta = new Map();
+
+ function getInstallerOs(key) {
+   if (key && key.startsWith('win_')) return 'windows';
+   if (key && key.startsWith('mac_')) return 'macos';
+   if (key && key.startsWith('linux_')) return 'linux';
+   return null;
+ }
+
+ function formatAssetSize(bytes) {
+   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '';
+   return `~${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+ }
+
+ function initPreClickInstallNote(env) {
+   const noteEl = document.getElementById('hero-install-note');
+   const textEl = document.getElementById('hero-install-note-text');
+   const linkEl = document.getElementById('hero-install-note-link');
+   if (!noteEl || !textEl || !linkEl) return;
+
+   if (env.isMobileOrTablet) {
+     noteEl.hidden = true;
+     return;
+   }
+
+   const os = getInstallerOs(env.key);
+   if (os === 'windows') {
+     textEl.textContent = 'Windows may show \u201CWindows protected your PC\u201D because builds aren\u2019t code-signed yet. ';
+     linkEl.textContent = 'What to expect';
+     linkEl.setAttribute('href', '#support-windows');
+     noteEl.hidden = false;
+   } else if (os === 'macos') {
+     textEl.textContent = 'macOS may say Lexicon is from an unidentified developer because builds aren\u2019t notarized yet. ';
+     linkEl.textContent = 'How to open it';
+     linkEl.setAttribute('href', '#support-macos');
+     noteEl.hidden = false;
+   } else {
+     noteEl.hidden = true;
+   }
+ }
+
+ function showDownloadStartedCallout(key) {
+   const calloutEl = document.getElementById('download-started-callout');
+   const fileEl = document.getElementById('download-started-file');
+   const tipTextEl = document.getElementById('download-started-tip-text');
+   const linkEl = document.getElementById('download-started-link');
+   if (!calloutEl || !tipTextEl || !linkEl) return;
+
+   const os = getInstallerOs(key);
+   if (!os) return;
+
+   const meta = installerMeta.get(key) || null;
+   if (fileEl) {
+     if (meta && meta.name) {
+       const sizeText = formatAssetSize(meta.size);
+       fileEl.textContent = sizeText ? `${meta.name} (${sizeText})` : meta.name;
+       fileEl.hidden = false;
+     } else {
+       fileEl.textContent = '';
+       fileEl.hidden = true;
+     }
+   }
+
+   if (os === 'windows') {
+     tipTextEl.textContent = 'Not code-signed yet \u2014 if SmartScreen appears, click More info \u2192 Run anyway. ';
+     linkEl.textContent = 'See Windows setup steps';
+     linkEl.setAttribute('href', '#support-windows');
+   } else if (os === 'macos') {
+     tipTextEl.textContent = 'Not notarized yet \u2014 if Gatekeeper blocks Lexicon, check System Settings \u2192 Privacy & Security \u2192 Open Anyway. ';
+     linkEl.textContent = 'See macOS setup steps';
+     linkEl.setAttribute('href', '#support-macos');
+   } else if (key === 'linux_flatpak') {
+     const flatpakFile = meta && meta.name ? meta.name : 'Lexicon_<version>_x86_64.flatpak';
+     tipTextEl.textContent = `Install with flatpak install --user ${flatpakFile}. Models and data stay in ~/.local/share/Lexicon. `;
+     linkEl.textContent = 'See Linux setup steps';
+     linkEl.setAttribute('href', '#support-linux');
+   } else {
+     const debFile = meta && meta.name ? meta.name : 'Lexicon_*.deb';
+     tipTextEl.textContent = `Open the .deb package with Software Center or run sudo apt install ./${debFile}. `;
+     linkEl.textContent = 'See Linux setup steps';
+     linkEl.setAttribute('href', '#support-linux');
+   }
+
+   calloutEl.hidden = false;
+ }
+
+ function initDownloadCalloutControls(env) {
+   const calloutEl = document.getElementById('download-started-callout');
+   const closeBtn = document.getElementById('download-started-close');
+   if (closeBtn && calloutEl) {
+     closeBtn.addEventListener('click', function () {
+       calloutEl.hidden = true;
+     });
+   }
+   if (primaryDownloadBtn && !env.isMobileOrTablet) {
+     primaryDownloadBtn.addEventListener('click', function () {
+       showDownloadStartedCallout(env.key);
+     });
+   }
+   DESKTOP_ASSET_KEYS.forEach(function (key) {
+     const el = document.getElementById(`dl-${key.replace('_', '-')}`);
+     if (el) {
+       el.addEventListener('click', function () {
+         showDownloadStartedCallout(key);
+       });
+     }
+   });
+ }
 
  function findNewerBetaRelease(releases, stableTagName) {
    if (!Array.isArray(releases)) return null;
@@ -235,6 +343,9 @@
     if (primaryDownloadText) {
       primaryDownloadText.textContent = env.label;
     }
+
+    initPreClickInstallNote(env);
+    initDownloadCalloutControls(env);
 
     const mobileNote = document.querySelector('.hero-mobile-note');
     if (env.isMobileOrTablet) {
@@ -347,11 +458,14 @@
   if (key === 'linux_flatpak') {
     if (safeAssetUrl) {
       el.href = safeAssetUrl;
+      installerMeta.set(key, { name: asset.name, size: asset.size });
       if (flatpakBetaBadge) flatpakBetaBadge.hidden = !isPreReleasePrimary;
     } else {
       const fallbackFlatpak = findNewestReleaseWithAsset(releases, 'linux_flatpak');
       if (fallbackFlatpak) {
         el.href = fallbackFlatpak.assetUrl;
+        const fbAsset = matchAsset(fallbackFlatpak.release.assets || [], 'linux_flatpak');
+        if (fbAsset) installerMeta.set(key, { name: fbAsset.name, size: fbAsset.size });
         if (flatpakBetaBadge) flatpakBetaBadge.hidden = !fallbackFlatpak.release.prerelease;
       } else {
         el.href = FALLBACK_RELEASE_PAGE;
@@ -359,6 +473,9 @@
       }
     }
     return;
+  }
+  if (safeAssetUrl && asset) {
+    installerMeta.set(key, { name: asset.name, size: asset.size });
   }
   el.href = safeAssetUrl || FALLBACK_RELEASE_PAGE;
   });
@@ -1776,6 +1893,28 @@
 
         setExpanded(item, willOpen);
       });
+    });
+
+    function openFromHash(hash) {
+      if (!hash || hash.length < 2) return;
+      const targetId = hash.slice(1);
+      const target = document.getElementById(targetId);
+      if (!target || !target.classList.contains('faq-item')) return;
+      items.forEach(function (other) {
+        setExpanded(other, other === target);
+      });
+    }
+
+    openFromHash(window.location.hash);
+    window.addEventListener('hashchange', function () {
+      openFromHash(window.location.hash);
+    });
+    document.addEventListener('click', function (event) {
+      const anchor = event.target && typeof event.target.closest === 'function'
+        ? event.target.closest('a[href^="#support-"]')
+        : null;
+      if (!anchor) return;
+      openFromHash(anchor.getAttribute('href'));
     });
   }
 

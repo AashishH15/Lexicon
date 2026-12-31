@@ -620,6 +620,120 @@ test.describe("Website Marketing Pages & Navigation", () => {
     );
     expect(minDesktopFooterHeight).toBeGreaterThanOrEqual(24);
   });
+
+  test("shows OS-aware pre-click install note, asset-specific post-click callout, and opens deep-linked support accordions", async ({
+    browser,
+    websiteServer,
+  }) => {
+    const beta10Mock = {
+      tag_name: "v0.11.0-beta.10",
+      prerelease: true,
+      draft: false,
+      html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10",
+      assets: [
+        {
+          name: "Lexicon_0.11.0-beta.10_x64-setup.exe",
+          size: 300_000_000,
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/Lexicon_0.11.0-beta.10_x64-setup.exe",
+        },
+        {
+          name: "Lexicon_0.11.0-beta.10_aarch64.dmg",
+          size: 347_000_000,
+          download_count: 10,
+          browser_download_url:
+            "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.10/Lexicon_0.11.0-beta.10_aarch64.dmg",
+        },
+      ],
+    };
+    const stableMock = {
+      tag_name: "v0.10.3",
+      prerelease: false,
+      draft: false,
+      html_url: "https://github.com/AashishH15/Lexicon/releases/tag/v0.10.3",
+      assets: [],
+    };
+
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      userAgent:
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Safari/537.36",
+    });
+    const page = await context.newPage();
+    await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+    await page.route("https://api.github.com/**", (route) => {
+      if (route.request().url().endsWith("/releases/latest")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(stableMock),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([beta10Mock, stableMock]),
+      });
+    });
+    // Intercept actual GitHub file navigation so clicking installers stays on the page.
+    await page.route("https://github.com/**", (route) => route.abort());
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+
+    // 1. Pre-click inline Windows note visible before download
+    const note = page.locator("#hero-install-note");
+    await expect(note).toBeVisible();
+    await expect(note).toContainText("Windows protected your PC");
+    await expect(page.locator("#hero-install-note-link")).toHaveAttribute("href", "#support-windows");
+
+    // 2. Clicking a macOS menu item shows macOS callout with clicked filename/size (not Windows)
+    await page.click("#platform-toggle");
+    await page.evaluate(() => {
+      document.getElementById("dl-mac-arm64")!.addEventListener("click", (e) => e.preventDefault(), { once: true });
+    });
+    await page.click("#dl-mac-arm64");
+    const callout = page.locator("#download-started-callout");
+    await expect(callout).toBeVisible();
+    await expect(page.locator("#download-started-file")).toContainText("Lexicon_0.11.0-beta.10_aarch64.dmg");
+    await expect(page.locator("#download-started-file")).toContainText("MB");
+    await expect(page.locator("#download-started-tip-text")).toContainText("Gatekeeper");
+    await expect(page.locator("#download-started-link")).toHaveAttribute("href", "#support-macos");
+
+    // 3. Clicking the deep link opens the matching accordion
+    await page.click("#download-started-link");
+    await expect(page.locator("#support-macos")).toHaveClass(/\bis-open\b/);
+    await expect(page.locator("#support-windows")).not.toHaveClass(/\bis-open\b/);
+
+    // 4. Dismiss button hides the callout cleanly
+    await page.click("#download-started-close");
+    await expect(callout).toBeHidden();
+
+    // 5. Direct hash load opens #support-windows automatically
+    await page.goto(`${websiteServer.url}/index.html#support-windows`, { waitUntil: "networkidle" });
+    await expect(page.locator("#support-windows")).toHaveClass(/\bis-open\b/);
+    await expect(page.locator("#support-macos")).not.toHaveClass(/\bis-open\b/);
+
+    await context.close();
+  });
+
+  test("hides pre-click install note on phones and tablets", async ({
+    browser,
+    websiteServer,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 834, height: 1194 },
+      userAgent:
+        "Mozilla/5.0 (iPad; CPU OS 12_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+    });
+    const page = await context.newPage();
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+
+    await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+    await expect(page.locator("#hero-install-note")).toBeHidden();
+    await context.close();
+  });
 });
 
 for (const width of [320, 440]) {

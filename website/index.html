@@ -330,6 +330,24 @@
             <span aria-hidden="true">&middot;</span>
             <span>Pre-release includes newer security fixes</span>
           </p>
+
+          <p class="hero-install-note" id="hero-install-note" hidden>
+            <span id="hero-install-note-text"></span>
+            <a id="hero-install-note-link" href="#support-windows">What to expect</a>
+          </p>
+
+          <div class="download-started-callout" id="download-started-callout" role="status" aria-live="polite" hidden>
+            <div class="download-started-body">
+              <p class="download-started-title" id="download-started-title">Download started</p>
+              <p class="download-started-file" id="download-started-file" hidden></p>
+              <p class="download-started-tip">
+                <span id="download-started-tip-text"></span>
+                <a id="download-started-link" href="#support-windows">See setup steps</a>
+              </p>
+            </div>
+            <button type="button" class="download-started-close" id="download-started-close"
+              aria-label="Dismiss download instructions">&times;</button>
+          </div>
         </div>
 
         <!-- Faux OS Window Chrome Demo with YouTube Video Link Overlay -->
@@ -1748,9 +1766,10 @@
             </div>
             <div class="setup-step-box">
               <h4>First Launch Pass</h4>
-              <p>Run the installer. Builds are not yet code-signed, so Windows SmartScreen or macOS Gatekeeper may warn.
-                Follow the steps below (and allow antivirus false positives only if you downloaded from GitHub
-                Releases).</p>
+              <p>Run the installer. Builds are not yet code-signed, so Windows SmartScreen or macOS Gatekeeper may ask
+                you to confirm. Follow the steps below only if you downloaded from GitHub Releases; if you are unsure,
+                ask on <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> before
+                bypassing a warning.</p>
             </div>
             <div class="setup-step-box">
               <h4>Begin Drafting</h4>
@@ -1762,7 +1781,7 @@
 
         <div class="faq-list content-accordion">
           <!-- Windows SmartScreen Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-windows">
             <summary>
               <span>Windows (SmartScreen &amp; antivirus)</span>
               <span class="faq-icon" aria-hidden="true">
@@ -1795,17 +1814,19 @@
                 </ol>
                 <p>
                   <strong>Antivirus (Defender, AVG, etc.):</strong> some tools may quarantine the installer or flag
-                  &ldquo;malicious code&rdquo; as a false positive on unsigned NSIS installers. Confirm the file came
-                  from the official
-                  Releases page and that the asset name matches the selected build, then restore or allow it in your AV
-                  quarantine settings.
+                  &ldquo;malicious code&rdquo; as a false positive on unsigned NSIS installers. Only continue if the
+                  file came from the official Releases page and the asset name matches the selected build. If you are
+                  unsure whether a warning is expected, do not bypass it &mdash; ask on
+                  <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> or
+                  <a href="https://github.com/AashishH15/Lexicon/issues" target="_blank" rel="noopener">GitHub</a>
+                  first.
                 </p>
               </div>
             </div>
           </details>
 
           <!-- macOS Gatekeeper Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-macos">
             <summary>
               <span>macOS (Gatekeeper)</span>
               <span class="faq-icon" aria-hidden="true">
@@ -1832,23 +1853,30 @@
                     Releases</a>.
                 </p>
                 <ul style="padding-left: 20px; list-style: none;">
-                  <li style="margin-bottom: 8px;"><strong>Option 1 (GUI):</strong> Control-click (right-click)
+                  <li style="margin-bottom: 8px;"><strong>Option 1 (System Settings &mdash; macOS 15+):</strong> Open
+                    <strong>System Settings &gt; Privacy &amp; Security</strong> &rarr; scroll down and click
+                    <strong>Open Anyway</strong>.
+                  </li>
+                  <li style="margin-bottom: 8px;"><strong>Option 2 (Older macOS):</strong> Control-click (right-click)
                     <strong>Lexicon.app</strong> &rarr; select <strong>Open</strong> &rarr; click <strong>Open</strong>.
                   </li>
-                  <li style="margin-bottom: 8px;"><strong>Option 2 (System Settings):</strong> Open <strong>System
-                      Settings
-                      &gt; Privacy &amp; Security</strong> &rarr; scroll down and click <strong>Open Anyway</strong>.
-                  </li>
-                  <li style="margin-bottom: 8px;"><strong>Option 3 (Terminal):</strong> Run <kbd>xattr -dr
-                      com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the quarantine flag.
+                  <li style="margin-bottom: 8px;"><strong>Option 3 (Advanced Terminal fallback):</strong> Run
+                    <kbd>xattr -dr com.apple.quarantine /Applications/Lexicon.app</kbd> in Terminal to clear the
+                    quarantine flag.
                   </li>
                 </ul>
+                <p>
+                  If you are unsure whether a warning is expected, do not bypass it &mdash; ask on
+                  <a href="https://discord.gg/nDCedWH3SV" target="_blank" rel="noopener">Discord</a> or
+                  <a href="https://github.com/AashishH15/Lexicon/issues" target="_blank" rel="noopener">GitHub</a>
+                  first.
+                </p>
               </div>
             </div>
           </details>
 
           <!-- Linux (Debian/Ubuntu) Setup Accordion -->
-          <details class="faq-item">
+          <details class="faq-item" id="support-linux">
             <summary>
               <span>Linux (Debian / Ubuntu / Flatpak)</span>
               <span class="faq-icon" aria-hidden="true">

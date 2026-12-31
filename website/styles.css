@@ -621,6 +621,103 @@ b,
   color: var(--text-primary);
 }
 
+.hero-install-note {
+  margin: -6px 0 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-width: 38rem;
+}
+
+.hero-install-note[hidden] {
+  display: none;
+}
+
+.hero-install-note a {
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.hero-install-note a:hover {
+  color: var(--text-primary);
+}
+
+.download-started-callout {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(560px, 100%);
+  margin: 4px auto 0;
+  padding: 12px 12px 12px 16px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+}
+
+.download-started-callout[hidden] {
+  display: none;
+}
+
+.download-started-body {
+  min-width: 0;
+}
+
+.download-started-title {
+  margin: 0 0 2px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.download-started-file {
+  margin: 0 0 4px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.download-started-file[hidden] {
+  display: none;
+}
+
+.download-started-tip {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.download-started-tip a {
+  color: var(--text-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+.download-started-close {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-pill);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.download-started-close:hover {
+  color: var(--text-primary);
+  border-color: var(--border-dark);
+}
+
 .hero-mobile-note {
   display: none;
   margin: 0 0 14px;
@@ -1717,7 +1814,8 @@ b,
 
 /* ===== Motion & Scroll Reveal ===== */
 
-section[id] {
+section[id],
+.faq-item[id] {
   scroll-margin-top: 92px;
 }
 
