@@ -320,6 +320,77 @@ test.describe("Website Marketing Pages & Navigation", () => {
     }
   });
 
+  test("tapping View desktop downloads keeps platform menu clear of navbar on phones", async ({
+    browser,
+    websiteServer,
+  }) => {
+    const profiles = [
+      {
+        name: "iPhone 13",
+        viewport: { width: 390, height: 664 },
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+      },
+      {
+        name: "Pixel 5",
+        viewport: { width: 393, height: 727 },
+        ua: "Mozilla/5.0 (Linux; Android 11; Pixel 5) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36",
+      },
+      {
+        name: "Galaxy S9+",
+        viewport: { width: 320, height: 658 },
+        ua: "Mozilla/5.0 (Linux; Android 8.0.0; SM-G965U Build/R16NW) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36",
+      },
+      {
+        name: "390x844",
+        viewport: { width: 390, height: 844 },
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+      },
+      {
+        name: "320x640",
+        viewport: { width: 320, height: 640 },
+        ua: "Mozilla/5.0 (Linux; Android 8.0.0; SM-G965U Build/R16NW) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/160.0.0.0 Mobile Safari/537.36",
+      },
+      {
+        name: "Landscape 844x390",
+        viewport: { width: 844, height: 390 },
+        ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Mobile/15E148 Safari/604.1",
+      },
+    ];
+
+    for (const p of profiles) {
+      const context = await browser.newContext({
+        viewport: p.viewport,
+        isMobile: true,
+        hasTouch: true,
+        userAgent: p.ua,
+      });
+      const page = await context.newPage();
+      await page.route("https://api.github.com/**", (route) => route.abort());
+      await page.route("https://fonts.googleapis.com/**", (route) => route.abort());
+
+      await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });
+      await page.click("#primary-download-btn");
+      await page.waitForTimeout(700);
+
+      const geom = await page.evaluate(() => {
+        const m = document.getElementById("platform-menu")!.getBoundingClientRect();
+        const nav = document.getElementById("navbar")!.getBoundingClientRect();
+        return {
+          active: document.getElementById("platform-menu")!.classList.contains("active"),
+          top: Math.round(m.top),
+          bottom: Math.round(m.bottom),
+          navBottom: Math.round(nav.bottom),
+          innerHeight: window.innerHeight,
+        };
+      });
+
+      expect(geom.active, p.name).toBe(true);
+      expect(geom.top, `${p.name} menu top vs navbar`).toBeGreaterThanOrEqual(geom.navBottom);
+      expect(geom.bottom, `${p.name} menu bottom vs viewport`).toBeLessThanOrEqual(geom.innerHeight);
+      await context.close();
+    }
+  });
+
   test("platform dropdown fits viewport with ARIA attributes and closes on Escape", async ({
     page,
     websiteServer,

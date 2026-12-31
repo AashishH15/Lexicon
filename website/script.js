@@ -240,10 +240,10 @@
         primaryDownloadBtn.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
-          setPlatformMenuOpen(true, false);
           if (platformToggleBtn && typeof platformToggleBtn.scrollIntoView === 'function') {
-            platformToggleBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            platformToggleBtn.scrollIntoView({ block: 'center', behavior: 'instant' });
           }
+          setPlatformMenuOpen(true, false);
         });
       }
     }
@@ -439,9 +439,9 @@
  const spaceAbove = anchorRect.top - navBottom - margin - 8;
  if (spaceBelow < menuHeight && spaceAbove > spaceBelow) {
  platformMenu.classList.add('open-up');
- platformMenu.style.setProperty('--platform-menu-max-h', Math.max(160, Math.floor(spaceAbove)) + 'px');
+ platformMenu.style.setProperty('--platform-menu-max-h', Math.max(100, Math.floor(spaceAbove)) + 'px');
  } else {
- platformMenu.style.setProperty('--platform-menu-max-h', Math.max(160, Math.floor(spaceBelow)) + 'px');
+ platformMenu.style.setProperty('--platform-menu-max-h', Math.max(100, Math.floor(spaceBelow)) + 'px');
  }
  }
 
