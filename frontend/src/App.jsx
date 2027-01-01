@@ -2014,6 +2014,9 @@ export default function App() {
       const id = findErrorAt(editor, editor.state.selection.from);
       activeErrorRef.current = id;
       setActiveErrorId(id);
+      // The matches still hold their old positions while a suggestion applies.
+      // The accept handler redraws the squiggles after it moves them.
+      if (proofreadApplyRef.current) return;
       // Re-emphasize the squiggle under the caret so the user can see which
       // suggestion Ctrl/Cmd+Alt+A / +D will target.
       setGrammarMatches((current) => {
@@ -2774,6 +2777,7 @@ export default function App() {
     }));
     matchesRef.current = remaining;
     setGrammarMatches(remaining);
+    renderModeDecorations();
     runGrammarCheck();
   }
 

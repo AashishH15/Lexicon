@@ -223,6 +223,30 @@ describe("Rewrite with Lex replaces only its own sentence", () => {
       },
     );
 
+    it.each(["Proofread", "Deep Proofread"])(
+      "changes the right words in %s when three cards are accepted at once",
+      async (tool) => {
+        await openTool(
+          tool,
+          "<p>Teh cat sat down. The report was written by her. We fed Teh dog.</p>",
+        );
+        await click(rewriteButton());
+        const typos = container.querySelectorAll(
+          'button[aria-label="Accept replacement"]',
+        );
+        expect(typos).toHaveLength(2);
+        // A finished re-check would correct the positions and hide the error.
+        api.checkGrammar.mockImplementation(() => new Promise(() => {}));
+        // React must render between the accepts, as it does in a browser.
+        await click(typos[0], 40);
+        await click(acceptRewriteButton(), 40);
+        await click(typos[1], 40);
+        for (let i = 0; i < 20; i++) await settle(20);
+        expect(proseMirror().textContent).toBe(
+          "The big old cat sat down. She wrote it. We fed The big old dog.",
+        );
+      },
+    );
     it("keeps a click in Proofread when the re-check finishes before it applies", async () => {
       await openTool("Proofread", "<p>Teh cat saw Teh dog. It was written by her.</p>");
       const accepts = container.querySelectorAll(
