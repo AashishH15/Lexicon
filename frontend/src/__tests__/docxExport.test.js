@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import JSZip from "jszip";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
 import { buildDocx, buildPlainText } from "../docxExport.js";
+import { buildTextWithMap } from "../grammarHighlight.js";
 
 const PNG_1PX =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -60,13 +63,28 @@ describe("buildPlainText", () => {
     );
   });
 
-  it("skips math, images, and <br> but keeps newline boundaries", () => {
+  it("skips math and images but keeps <br> and block newlines", () => {
     const html =
       '<p>Line one<br>Line two <span data-type="inline-math" data-latex="E = mc^2">x</span>.</p>' +
       '<div data-type="block-math" data-latex="a+b"></div>' +
       '<p><img src="data:image/png;base64,AA"></p>' +
       "<p>After.</p>";
-    expect(buildPlainText(html)).toBe("Line oneLine two .\nAfter.");
+    expect(buildPlainText(html)).toBe("Line one\nLine two .\nAfter.");
+  });
+
+  it.each([
+    "<p>One<br>two</p><p>Three</p>",
+    "<p>One<br><br>two</p>",
+    "<p><br>One</p>",
+    "<p>One<br></p><p>Two</p>",
+    "<p><strong>One<br>two</strong> three</p>",
+    "<ul><li><p>One<br>two</p></li><li><p>Three</p></li></ul>",
+  ])("matches buildTextWithMap for line breaks in %s", (html) => {
+    const editor = new Editor({ extensions: [StarterKit], content: html });
+    expect(buildPlainText(editor.getHTML())).toBe(
+      buildTextWithMap(editor.state.doc).text
+    );
+    editor.destroy();
   });
 });
 
@@ -215,6 +233,48 @@ describe("buildDocx — tracked changes", () => {
     expect((files["word/document.xml"].match(/<w:del /g) || []).length).toBe(1);
   });
 
+  it("marks the right word after line breaks and keeps the breaks", async () => {
+    const html = "<p>One<br><br>two teh end.</p>";
+    const offset = buildPlainText(html).indexOf("teh");
+    expect(offset).toBe("One\ntwo ".length);
+    const blob = await buildDocx({
+      html,
+      revisions: [{ offset, length: 3, suggestion: "the" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    const xml = files["word/document.xml"];
+    assertWellFormedXml(xml);
+    expect(xml).toContain("<w:delText>teh</w:delText>");
+    expect(xml).toContain(
+      "<w:t>One</w:t></w:r><w:r><w:br/></w:r><w:r><w:br/></w:r><w:r><w:t>two </w:t>"
+    );
+  });
+
+  it("keeps both breaks when the change starts right after them", async () => {
+    const blob = await buildDocx({
+      html: "<p>One<br><br>teh end.</p>",
+      revisions: [{ offset: 4, length: 3, suggestion: "the" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toMatch(
+      /<w:r><w:br\/><\/w:r><w:r><w:br\/><\/w:r><w:del /
+    );
+  });
+
+  it("tracks a break inside a deleted range as a break", async () => {
+    const blob = await buildDocx({
+      html: "<p>One<br>two end.</p>",
+      revisions: [{ offset: 0, length: 7, suggestion: "Both" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toContain(
+      "<w:delText>One</w:delText></w:r><w:r><w:br/></w:r><w:r><w:delText>two</w:delText></w:r></w:del>"
+    );
+  });
+
   it("keeps tracked changes aligned around code blocks without mutating code", async () => {
     const html =
       "<p>teh first</p><pre><code>code line</code></pre><p>teh second</p>";
@@ -244,6 +304,14 @@ describe("buildDocx — tracked changes", () => {
 });
 
 describe("buildDocx — content mapping", () => {
+  it("exports a line break as a Word line break", async () => {
+    const blob = await buildDocx({ html: "<p>One<br>two</p>" });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toContain(
+      "<w:t>One</w:t></w:r><w:r><w:br/></w:r><w:r><w:t>two</w:t>"
+    );
+  });
+
   it("renders math as LaTeX text and skips it in plain text", async () => {
     const html =
       '<p>Mass <span data-type="inline-math" data-latex="E = mc^2">m</span>.</p>' +

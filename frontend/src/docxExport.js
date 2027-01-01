@@ -21,7 +21,8 @@ function escAttr(value) {
 // ---------------------------------------------------------------------------
 // HTML walk — mirrors buildTextWithMap (grammarHighlight.js) for offsets:
 //   - block boundaries contribute a single "\n" (deduped) exactly like PM blocks
-//   - math, images, and <br> contribute NO plain characters
+//   - <br> contributes a single "\n" under the same dedupe rule
+//   - math and images contribute NO plain characters
 //   - text blocks are split into formatting runs for OOXML rendering
 // ---------------------------------------------------------------------------
 
@@ -76,9 +77,12 @@ function parseDocument(html) {
     else if (tag === "sup") next.sup = true;
     else if (tag === "a") next.link = true;
     else if (tag === "code") next.mono = true;
-    else if (tag === "br")
-      return; // hard breaks are invisible to offsets
-    else if (
+    else if (tag === "br") {
+      const counted =
+        result.plainText.length > 0 && !result.plainText.endsWith("\n");
+      pushRun({ ...fmt, br: true, text: counted ? "\n" : "" });
+      return;
+    } else if (
       tag === "span" &&
       node.getAttribute("data-type") === "inline-math"
     ) {
@@ -279,6 +283,7 @@ function runPropsXml(run) {
 
 function renderTextRun(run) {
   if (run.image) return renderImageRun(run);
+  if (run.br) return "<w:r><w:br/></w:r>";
   return `<w:r>${runPropsXml(run)}<w:t>${esc(run.text)}</w:t></w:r>`;
 }
 
@@ -357,12 +362,14 @@ function renderParagraph(paragraph, revCtx) {
 function renderParagraphTracked(paragraph, runs, revCtx) {
   // Build plain-text units. Math/image/marker runs are opaque: they occupy
   // zero plain-text width (never inside a match range) and pass through
-  // untouched. Text units carry absolute plain-text positions so revisions
-  // slice in correctly regardless of surrounding markup.
+  // untouched. A break that adds no plain text is opaque too, so a revision at
+  // the same offset cannot delete it. Text units carry absolute plain-text
+  // positions so revisions slice in correctly regardless of surrounding markup.
   const units = [];
   let pos = paragraph.plainStart;
   for (const run of runs) {
-    if (run.math || run.image || run.marker || run.code) {
+    const uncountedBreak = run.br && !run.text;
+    if (run.math || run.image || run.marker || run.code || uncountedBreak) {
       units.push({ run, start: pos, end: pos, opaque: true });
     } else {
       units.push({ run, start: pos, end: pos + run.text.length });
@@ -450,9 +457,10 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
     const id = revCtx.nextId();
     if (delPieces.length) {
       const delRuns = delPieces
-        .map(
-          (p) =>
-            `<w:r>${runPropsXml(p)}<w:delText>${esc(p.text)}</w:delText></w:r>`
+        .map((p) =>
+          p.br
+            ? renderTextRun(p)
+            : `<w:r>${runPropsXml(p)}<w:delText>${esc(p.text)}</w:delText></w:r>`
         )
         .join("");
       out.push(
