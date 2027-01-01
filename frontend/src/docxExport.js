@@ -429,14 +429,17 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
 
     // collect the deleted range [ls, le) across text units
     const delPieces = [];
+    const keptOpaque = [];
     let props = {};
     while (unitIndex < units.length) {
       const unit = units[unitIndex];
+      if (unit.start >= le) break;
       if (unit.opaque) {
+        // The change covers only text, so math and images inside it stay.
+        keptOpaque.push(unit.run);
         unitIndex += 1;
         continue;
       }
-      if (unit.start >= le) break;
       if (unit.end <= le) {
         delPieces.push(unit.run);
         if (!props.b && !props.i && !props.u && !props.s && !props.mono)
@@ -482,6 +485,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
         );
       }
     }
+    out.push(...keptOpaque.map(renderTextRun));
   }
 
   emitUntil(Infinity);

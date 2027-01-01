@@ -263,6 +263,31 @@ describe("buildDocx — tracked changes", () => {
     );
   });
 
+  it.each([
+    ["directly after the change", "<p>teh[] end</p>", "the", "ins>[] end"],
+    ["directly before the change", "<p>[]teh end</p>", "the", "[]<del"],
+    ["inside the changed range", "<p>te[]h end</p>", "the", "ins>[] end"],
+    ["after a removal", "<p>teh[] end</p>", "", "del>[] end"],
+  ])("keeps math and images %s", async (_, html, suggestion, expected) => {
+    for (const node of [
+      '<span data-type="inline-math" data-latex="x"></span>',
+      '<img src="https://example.com/a.png">',
+    ]) {
+      const blob = await buildDocx({
+        html: html.replace("[]", node),
+        revisions: [{ offset: 0, length: 3, suggestion }],
+        trackChanges: true,
+      });
+      const { files } = await loadDocx(blob);
+      const outline = files["word/document.xml"]
+        .replace(/\\\(x\\\)|\[image\]/g, "[]")
+        .replace(/<(\/?)w:(ins|del)\b[^>]*>/g, "<$1$2>")
+        .replace(/<\/?w:[^>]*>/g, "");
+      expect(outline).toContain(expected);
+      expect(outline).toContain("<del>teh</del>");
+    }
+  });
+
   it("tracks a break inside a deleted range as a break", async () => {
     const blob = await buildDocx({
       html: "<p>One<br>two end.</p>",
