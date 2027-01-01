@@ -5343,6 +5343,9 @@ export default function App() {
               if (loadSample && editor) {
                 editor.commands.setContent(SAMPLE_DOC_HTML);
                 setTimeout(() => {
+                  // The Review panel shows cards only while a tool is active.
+                  setActiveTool("Proofread");
+                  setUserResolvedAll(false);
                   runGrammarCheck(false, null, true, selectedLanguage ?? language);
                 }, 150);
               }

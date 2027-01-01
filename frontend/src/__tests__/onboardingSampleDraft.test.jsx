@@ -154,13 +154,16 @@ describe("Onboarding sample draft", () => {
     }
   });
 
+  it("shows the sample suggestions without a click on Proofread", async () => {
+    await loadSample();
+
+    const cards = container.querySelectorAll("li[data-match-id]");
+    expect(cards.length).toBeGreaterThan(0);
+    expect(cards[0].textContent).toContain("They are");
+  });
+
   it("keeps both equations when Accept All runs on the sample", async () => {
     await loadSample();
-    if (!container.querySelector("li[data-match-id]")) {
-      const tools = container.querySelector('[aria-label="Tool actions"]');
-      await click(buttonWith("Proofread", tools));
-      await settle(30);
-    }
 
     await click(container.querySelector('button[aria-label^="Accept all"]'));
     await settle(600);
