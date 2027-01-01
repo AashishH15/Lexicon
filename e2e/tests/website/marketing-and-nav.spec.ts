@@ -71,6 +71,38 @@ test.describe("Website Marketing Pages & Navigation", () => {
     await expect(page.locator("#nav-toggle")).toBeHidden();
   });
 
+  test("keeps clear vertical spacing between the GPU card and comparison table", async ({
+    page,
+    websiteServer,
+  }) => {
+    await page.route("https://api.github.com/**", (route) => route.abort());
+    await page.route("https://fonts.googleapis.com/**", (route) =>
+      route.abort(),
+    );
+
+    await page.goto(`${websiteServer.url}/index.html`);
+
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const gap = await page.evaluate(() => {
+        const card = document.querySelector(
+          ".privacy-full-section .hardware-card",
+        );
+        const table = document.querySelector(
+          ".privacy-full-section .privacy-comparison-table",
+        );
+        if (!card || !table) return null;
+        // The reveal transform only moves the table down, so the measured gap
+        // is never smaller than the layout gap.
+        return (
+          table.getBoundingClientRect().top -
+          card.parentElement!.getBoundingClientRect().bottom
+        );
+      });
+      expect(gap).toBeGreaterThanOrEqual(32);
+    }
+  });
+
   test("shows the benchmark last-updated date", async ({
     page,
     websiteServer,
