@@ -175,6 +175,27 @@ describe("Paper texture catalog invariants", () => {
     }
   });
 
+  it("keeps switched-off toggles visible on tinted papers (WCAG 1.4.11)", () => {
+    const cssPath = resolve(dirname(fileURLToPath(import.meta.url)), "../index.css");
+    const css = readFileSync(cssPath, "utf8");
+    for (const id of ["warm-cream", "linen", "newsprint"]) {
+      const { pageColor, surroundColor } = PAPER_TEXTURES.find((t) => t.id === id);
+      const selector = `.lex-app-shell[data-paper-texture="${id}"] button[role="switch"]:not([aria-checked="true"])`;
+      const start = css.indexOf(selector);
+      expect(start, id).toBeGreaterThan(-1);
+      const rule = css.slice(css.indexOf("{", start) + 1, css.indexOf("}", start));
+      const color = (property) =>
+        rule
+          .match(new RegExp(`${property}:\\s*([^;]+);`))[1]
+          .replace("var(--lex-surround-color)", surroundColor);
+
+      for (const background of [pageColor, surroundColor]) {
+        expect(contrastRatio(color("border-color"), background), id).toBeGreaterThanOrEqual(3);
+        expect(color("background-color").toLowerCase(), id).not.toBe(background.toLowerCase());
+      }
+    }
+  });
+
   it("keeps placeholder hints readable (WCAG AA)", () => {
     // Light theme: the placeholder-muted class and placeholder:text-muted
     // both resolve to the muted token.
