@@ -327,8 +327,8 @@ const SAMPLE_DOC_HTML = `
 <h2>Inline Proofreading & Grammar</h2>
 <p>They is going to love how fast Lexicon proofreads your text. There are many error in this draft, and the color and colour of the text looks great. She receive the document yesterday. Try clicking on any flagged red text to view suggestions in the Review panel on the right.</p>
 <h2>Mathematical Expressions</h2>
-<p>Lexicon support inline and block LaTeX math rendering. For example, Einstein's mass-energy equivalence is $E = mc^2$, and the quadratic formula is:</p>
-<p>$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$</p>
+<p>Lexicon support inline and block LaTeX math rendering. For example, Einstein's mass-energy equivalence is <span data-type="inline-math" data-latex="E = mc^2"></span>, and the quadratic formula is:</p>
+<div data-type="block-math" data-latex="x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"></div>
 <h2>AI Writing Assistant (Lex)</h2>
 <p>Highlight any sentence or paragraph to rewrites it, adjust tone, or makes it concise using Lex, your local AI writing companion.</p>
 `;
