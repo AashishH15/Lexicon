@@ -2795,8 +2795,14 @@ export default function App() {
     });
   }
 
-  function handleDismiss(match) {
+  function handleDismiss(clickedMatch) {
     if (!editor) {
+      return;
+    }
+    // The card slides out before it is dismissed. An accept in that time can
+    // move this match, and the saved key must hold its current text.
+    const match = findVisibleMatch(clickedMatch.id);
+    if (!match) {
       return;
     }
     const { text } = buildTextWithMap(editor.state.doc);

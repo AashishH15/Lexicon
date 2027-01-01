@@ -27,7 +27,7 @@ vi.mock("../updater.js", () => ({
 vi.mock("../api.js", async (importOriginal) => {
   const actual = await importOriginal();
   const aiStatus = {
-    models_ready: { "2b": false, "0.8b": false, quality: false },
+    models_ready: { "2b": true, "0.8b": false, quality: false },
     preference: { backend: "auto", model_key: "2b", device: "cpu" },
     active_backend: "bundled",
   };
@@ -40,6 +40,7 @@ vi.mock("../api.js", async (importOriginal) => {
     getDictionary: vi.fn().mockResolvedValue({ words: [], revision: 0 }),
     setProofreadingLanguage: vi.fn().mockResolvedValue({ ok: true }),
     checkGrammar: vi.fn(),
+    transformText: vi.fn(),
   };
 });
 
@@ -47,10 +48,10 @@ import App from "../App.jsx";
 import * as api from "../api.js";
 import { resetDraftStorageForTests } from "../draftStorage.js";
 
-const FIXES = { teh: "the", recieve: "receive", definately: "definitely" };
+const FIXES = { teh: "the", recieve: "receive", definately: "definitely", untill: "until" };
 
 async function findTypos(text) {
-  return [...text.matchAll(/teh|recieve|definately/g)].map((hit) => ({
+  return [...text.matchAll(/teh|recieve|definately|untill/g)].map((hit) => ({
     offset: hit.index,
     length: hit[0].length,
     message: "Possible spelling mistake found.",
@@ -77,7 +78,17 @@ describe("Review card identity", () => {
     await settle(340);
   };
 
-  async function proofread(html) {
+  async function runTool(name) {
+    const button = Array.from(
+      container.querySelectorAll('[aria-label="Tool actions"] button'),
+    ).find((b) => b.textContent.trim().startsWith(name));
+    await act(async () => {
+      button.click();
+    });
+    await settle(100);
+  }
+
+  async function proofread(html, tool = "Proofread") {
     localStorage.setItem("lexicon:document", html);
     await act(async () => {
       root.render(<App />);
@@ -85,13 +96,7 @@ describe("Review card identity", () => {
     for (let i = 0; i < 20 && !container.querySelector(".ProseMirror"); i++) {
       await settle(15);
     }
-    const button = Array.from(
-      container.querySelectorAll('[aria-label="Tool actions"] button'),
-    ).find((b) => b.textContent.trim().startsWith("Proofread"));
-    await act(async () => {
-      button.click();
-    });
-    await settle(30);
+    await runTool(tool);
   }
 
   beforeEach(() => {
@@ -99,6 +104,8 @@ describe("Review card identity", () => {
     localStorage.setItem("lexicon:aiSetupDone", "true");
     resetDraftStorageForTests();
     api.checkGrammar.mockImplementation(findTypos);
+    api.transformText.mockReset();
+    api.transformText.mockResolvedValue({ text: "[]" });
     globalThis.ResizeObserver ??= class ResizeObserver {
       observe() {}
       unobserve() {}
@@ -146,4 +153,25 @@ describe("Review card identity", () => {
     expect(cards()).toHaveLength(1);
     expect(cards()[0].className).not.toContain("lex-card-slide-out");
   });
+
+  it.each(["Proofread", "Deep Proofread"])(
+    "keeps a card dismissed in %s when another card was accepted just before",
+    async (tool) => {
+      await proofread("<p>We waited untill noon. I recieve mail.</p>", tool);
+      expect(cards()).toHaveLength(2);
+      const [first, second] = cards();
+      await act(async () => {
+        first.querySelector('button[aria-label="Accept replacement"]').click();
+        second.querySelector('button[aria-label="Dismiss suggestion"]').click();
+      });
+      await settle(400);
+      // The first click turns the tool off. The second one scans again.
+      await runTool(tool);
+      await runTool(tool);
+      expect(container.querySelector(".ProseMirror").textContent).toBe(
+        "We waited until noon. I recieve mail.",
+      );
+      expect(cards()).toHaveLength(0);
+    },
+  );
 });
