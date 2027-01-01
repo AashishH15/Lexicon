@@ -2783,16 +2783,15 @@ export default function App() {
 
   function rememberDismissed(match, text = null) {
     const key = matchKey(match, text);
-    setDismissedKeys((current) => {
-      if (current.has(key)) {
-        return current;
-      }
-      const next = new Set(current);
-      next.add(key);
-      saveDismissedKeys(next);
-      dismissedKeysRef.current = next;
-      return next;
-    });
+    if (dismissedKeysRef.current.has(key)) {
+      return;
+    }
+    // The re-check that follows can finish before React renders, so it must
+    // see this key now.
+    const next = new Set(dismissedKeysRef.current).add(key);
+    dismissedKeysRef.current = next;
+    saveDismissedKeys(next);
+    setDismissedKeys(next);
   }
 
   function handleDismiss(clickedMatch) {

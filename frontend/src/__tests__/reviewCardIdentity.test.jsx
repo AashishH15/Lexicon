@@ -174,4 +174,29 @@ describe("Review card identity", () => {
       expect(cards()).toHaveLength(0);
     },
   );
+
+  describe("keyboard shortcuts", () => {
+    const text = () => container.querySelector(".ProseMirror").textContent;
+    const press = async (key) => {
+      await act(async () => {
+        window.dispatchEvent(
+          new KeyboardEvent("keydown", { key, ctrlKey: true, altKey: true }),
+        );
+      });
+      await settle(50);
+    };
+
+    it.each(["Proofread"])("accepts and dismisses cards in %s", async (tool) => {
+      await proofread("<p>We waited untill noon. I recieve mail.</p>", tool);
+      expect(cards()).toHaveLength(2);
+
+      await press("a");
+      expect(text()).toBe("We waited until noon. I recieve mail.");
+      expect(cards()).toHaveLength(1);
+
+      await press("d");
+      expect(text()).toBe("We waited until noon. I recieve mail.");
+      expect(cards()).toHaveLength(0);
+    });
+  });
 });
