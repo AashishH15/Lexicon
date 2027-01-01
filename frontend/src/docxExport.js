@@ -281,10 +281,12 @@ function runPropsXml(run) {
   return parts.length ? `<w:rPr>${parts.join("")}</w:rPr>` : "";
 }
 
+// Word trims spaces at the edges of a run unless xml:space is "preserve".
+// Formatting and tracked changes split a sentence at those spaces.
 function renderTextRun(run) {
   if (run.image) return renderImageRun(run);
   if (run.br) return "<w:r><w:br/></w:r>";
-  return `<w:r>${runPropsXml(run)}<w:t>${esc(run.text)}</w:t></w:r>`;
+  return `<w:r>${runPropsXml(run)}<w:t xml:space="preserve">${esc(run.text)}</w:t></w:r>`;
 }
 
 function renderImageRun(run) {
@@ -460,7 +462,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
         .map((p) =>
           p.br
             ? renderTextRun(p)
-            : `<w:r>${runPropsXml(p)}<w:delText>${esc(p.text)}</w:delText></w:r>`
+            : `<w:r>${runPropsXml(p)}<w:delText xml:space="preserve">${esc(p.text)}</w:delText></w:r>`
         )
         .join("");
       out.push(
@@ -470,7 +472,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
     if (rev.suggestion) {
       const lines = rev.suggestion.split("\n");
       const insRun = (line) =>
-        `<w:r>${runPropsXml(props)}<w:t>${esc(line)}</w:t></w:r>`;
+        `<w:r>${runPropsXml(props)}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`;
       out.push(
         `<w:ins w:id="${id}" w:author="${escAttr(revCtx.author)}" w:date="${escAttr(revCtx.date)}">${insRun(lines[0])}</w:ins>`
       );
