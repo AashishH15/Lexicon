@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   X,
   ShieldCheck,
@@ -34,6 +34,9 @@ import {
 import { LANGUAGES } from "./languages.js";
 import { getGpuPackages, installGpuPackage } from "./api.js";
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 export default function OnboardingModal({
   onClose,
   onConfigured,
@@ -51,6 +54,7 @@ export default function OnboardingModal({
   onBetaOptInChange,
 }) {
   const [step, setStep] = useState(1);
+  const dialogRef = useRef(null);
   const [language, setLanguage] = useState(() => {
     if (activeLanguageProp) return activeLanguageProp;
     try {
@@ -170,10 +174,56 @@ export default function OnboardingModal({
     }
   }
 
+  // A step change removes the button that had focus, so focus returns to the
+  // dialog instead of the page behind it.
+  useEffect(() => {
+    dialogRef.current?.focus({ preventScroll: true });
+  }, [step]);
+
+  // Listen on document because focus can already be outside the dialog.
+  useEffect(() => {
+    function handleKeyDown(event) {
+      if (event.defaultPrevented) return;
+      const dialog = dialogRef.current;
+      const nestedDialog = dialog.querySelector('[role="dialog"]');
+
+      if (event.key === "Escape") {
+        // The model upgrade dialog closes itself on Escape.
+        if (nestedDialog) return;
+        event.preventDefault();
+        completeOnboarding(false);
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const scope = nestedDialog ?? dialog;
+      const focusable = scope.querySelectorAll(FOCUSABLE_SELECTOR);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      const outside = !scope.contains(active);
+      if (event.shiftKey && (outside || active === scope || active === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (outside || active === last)) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  });
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-xs">
       <div
-        className="flex max-h-[90vh] h-auto w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-hairline bg-canvas shadow-2xl"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="flex max-h-[90vh] h-auto w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-hairline bg-canvas shadow-2xl focus:outline-none"
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-title"
