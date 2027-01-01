@@ -2435,6 +2435,9 @@ export default function App() {
       const prose = proseScanEnabled ? checkProseQuality(snapshot.text) : [];
       for (const pm of prose) {
         const ctx = extractSentenceContext(snapshot.text, pm.offset);
+        // A rewrite replaces the whole sentence. Without one, the card offers
+        // no rewrite, so an equation in the sentence stays in the document.
+        if (spansHiddenNode(snapshot.map, ctx)) continue;
         pm.sentence = ctx.text;
         pm.sentenceOffset = ctx.offset;
         pm.sentenceLength = ctx.length;
@@ -2629,6 +2632,9 @@ export default function App() {
       const proseMatches = proseScanEnabled ? checkProseQuality(text) : [];
       for (const pm of proseMatches) {
         const ctx = extractSentenceContext(text, pm.offset);
+        // A rewrite replaces the whole sentence. Without one, the card offers
+        // no rewrite, so an equation in the sentence stays in the document.
+        if (spansHiddenNode(currentSnapshot.map, ctx)) continue;
         pm.sentence = ctx.text;
         pm.sentenceOffset = ctx.offset;
         pm.sentenceLength = ctx.length;
