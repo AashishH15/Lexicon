@@ -8,6 +8,7 @@ import {
   getNonEnglishDeepProofreadNotice,
   languageFamily,
 } from "./languageSupport.js";
+import { spansHiddenNode } from "./grammarMatches.js";
 
 // Deep Proofread: opt-in model pass over the draft. The prompt stays fixed
 // here and never passes through prompt overrides. Treat document text as
@@ -989,10 +990,14 @@ export function deepEditsToMatches({ edits, chunk, snapshot, startId }) {
   let dropped = 0;
   let nextId = startId;
   const snapshotText = String(snapshot?.text ?? "");
+  const map = Array.isArray(snapshot?.map) ? snapshot.map : [];
   for (const edit of edits || []) {
     const absolute = chunk.textStart + edit.index;
     const original = snapshotText.slice(absolute, absolute + edit.source.length);
-    if (original !== edit.source) {
+    if (
+      original !== edit.source ||
+      spansHiddenNode(map, { offset: absolute, length: edit.source.length })
+    ) {
       dropped += 1;
       continue;
     }

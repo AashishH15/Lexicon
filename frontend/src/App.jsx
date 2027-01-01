@@ -185,7 +185,7 @@ import {
   findErrorAt,
   grammarPluginKey,
 } from "./grammarHighlight.js";
-import { assignMatchIds } from "./grammarMatches.js";
+import { assignMatchIds, spansHiddenNode } from "./grammarMatches.js";
 import {
   checkProseQuality,
   extractSentenceContext,
@@ -2441,6 +2441,7 @@ export default function App() {
         pm.sentenceLength = ctx.length;
       }
       baselineMatches = [...rawBase, ...prose]
+        .filter((m) => !spansHiddenNode(snapshot.map, m))
         .filter((m) => !dismissedKeysRef.current.has(matchKey(m, snapshot.text)))
         .map((m, i) => ({
           ...m,
@@ -2636,6 +2637,7 @@ export default function App() {
       const allRaw = [...rawMatches, ...proseMatches];
       const matches = assignMatchIds(
         allRaw
+          .filter((match) => !spansHiddenNode(currentSnapshot.map, match))
           .filter((match) => !dismissedKeysRef.current.has(matchKey(match, text)))
           .map((match) => ({
             ...match,

@@ -17,3 +17,12 @@ export function assignMatchIds(matches, previous) {
     id: idsByKey.get(match.identityKey)?.shift() ?? `match-${nextMatchId++}`,
   }));
 }
+
+// Equations and images add no characters to the checked text, so a match can
+// run across one without showing it. A replacement would delete that node.
+// `map` comes from buildTextWithMap. A gap in its positions marks the node.
+export function spansHiddenNode(map, { offset, length }) {
+  const first = map[offset];
+  const last = map[offset + length - 1];
+  return first != null && last != null && last - first > length - 1;
+}
