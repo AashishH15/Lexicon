@@ -515,6 +515,18 @@ describe("Settings Appearance interface size", () => {
     expect(modeButton("Auto").getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("enables Reset to Default when only the DOCX author changed", async () => {
+    await act(async () => {
+      root.render(<Settings {...settingsProps({ docxAuthor: "Dana" })} />);
+    });
+    expect(resetButton().disabled).toBe(false);
+
+    await act(async () => {
+      root.render(<Settings {...settingsProps({ docxAuthor: "  " })} />);
+    });
+    expect(resetButton().disabled).toBe(true);
+  });
+
   it("switches between Auto and Manual and lets a stop return to Manual", async () => {
     await act(async () => {
       root.render(<Settings {...settingsProps()} />);

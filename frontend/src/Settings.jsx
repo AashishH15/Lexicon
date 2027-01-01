@@ -236,6 +236,7 @@ export const SETTINGS_DEFAULTS = {
   editorWidth: "standard",
   proseScanEnabled: false,
   betaOptIn: false,
+  docxAuthor: "",
   typographyPreset: "current",
   paperTexture: "plain-white",
   readingMode: "off",
@@ -764,6 +765,7 @@ export default function Settings({
     continueAuto === false &&
     continueIdleSeconds === CONTINUE_IDLE_DEFAULT_SECONDS &&
     continueTemperature === CONTINUE_TEMPERATURE_DEFAULT &&
+    docxAuthor.trim() === SETTINGS_DEFAULTS.docxAuthor &&
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&

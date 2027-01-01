@@ -369,10 +369,9 @@ function loadLineSpacing() {
 
 function loadDocxAuthor() {
   try {
-    const saved = localStorage.getItem(docxAuthorKey);
-    return saved != null && saved !== "" ? saved : "";
+    return localStorage.getItem(docxAuthorKey) ?? SETTINGS_DEFAULTS.docxAuthor;
   } catch {
-    return "";
+    return SETTINGS_DEFAULTS.docxAuthor;
   }
 }
 
@@ -3439,7 +3438,7 @@ export default function App() {
     setEditorWidth(SETTINGS_DEFAULTS.editorWidth);
     setProseScanEnabled(SETTINGS_DEFAULTS.proseScanEnabled);
     setBetaOptIn(SETTINGS_DEFAULTS.betaOptIn);
-    setDocxAuthor("Lex");
+    setDocxAuthor(SETTINGS_DEFAULTS.docxAuthor);
     setTypographyPreset(SETTINGS_DEFAULTS.typographyPreset);
     setPaperTexture(SETTINGS_DEFAULTS.paperTexture);
     setReadingMode(SETTINGS_DEFAULTS.readingMode);
