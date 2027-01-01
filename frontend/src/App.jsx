@@ -3600,7 +3600,12 @@ export default function App() {
       // Accept / dismiss the suggestion under the caret when one is active,
       // otherwise fall back to the first card in the stream. Values are read
       // through refs so this handler never acts on a stale closure.
-      const matches = matchesRef.current;
+      const matches =
+        activeToolRef.current === DEEP_PROOFREAD_TOOL
+          ? deepMatchesRef.current
+          : matchesRef.current;
+      // A running deep scan hides its cards, so there is nothing to act on.
+      if (deepRunningRef.current) return;
       const activeId = activeErrorRef.current;
       const suggestionTarget =
         (activeId != null && matches.find((m) => m.id === activeId)) ||

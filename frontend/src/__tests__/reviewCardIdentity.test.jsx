@@ -186,7 +186,7 @@ describe("Review card identity", () => {
       await settle(50);
     };
 
-    it.each(["Proofread"])("accepts and dismisses cards in %s", async (tool) => {
+    it.each(["Proofread", "Deep Proofread"])("accepts and dismisses cards in %s", async (tool) => {
       await proofread("<p>We waited untill noon. I recieve mail.</p>", tool);
       expect(cards()).toHaveLength(2);
 
@@ -197,6 +197,24 @@ describe("Review card identity", () => {
       await press("d");
       expect(text()).toBe("We waited until noon. I recieve mail.");
       expect(cards()).toHaveLength(0);
+    });
+
+    it("leaves the draft alone while a deep scan hides its cards", async () => {
+      const filler = "The quiet garden rests under the warm evening sky today. ".repeat(60);
+      const edit = { source: "capable to handle", replacement: "capable of handling" };
+      // The first section returns a suggestion. The second one never finishes.
+      api.transformText
+        .mockResolvedValueOnce({ text: JSON.stringify([edit]) })
+        .mockImplementation(() => new Promise(() => {}));
+      await proofread(`<p>She is capable to handle it. ${filler}</p>`, "Deep Proofread");
+      expect(api.transformText).toHaveBeenCalledTimes(2);
+      expect(container.querySelector(".lex-error")).not.toBeNull();
+      expect(cards()).toHaveLength(0);
+
+      await press("a");
+      await press("d");
+      expect(text()).toContain("She is capable to handle it.");
+      expect(container.querySelector(".lex-error")).not.toBeNull();
     });
   });
 });
