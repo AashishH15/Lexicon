@@ -3630,7 +3630,9 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editor, settingsOpen, shortcuts]);
+    // No dependency list: the commands above read state such as the AI status,
+    // and a handler from an earlier render would act on old values.
+  });
 
   // Express gate. External servers skip the Light tier check.
   // Bundled tiers need Standard (2b) or Quality for the JSON task.

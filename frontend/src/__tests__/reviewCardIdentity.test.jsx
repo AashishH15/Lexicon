@@ -199,6 +199,19 @@ describe("Review card identity", () => {
       expect(cards()).toHaveLength(0);
     });
 
+    it("scans again after the last Deep Proofread card is accepted", async () => {
+      localStorage.setItem("lexicon:deepAutoRecheck", "true");
+      await proofread("<p>We waited untill noon.</p>", "Deep Proofread");
+      expect(cards()).toHaveLength(1);
+      const scans = api.transformText.mock.calls.length;
+
+      await press("a");
+      expect(text()).toBe("We waited until noon.");
+      // The AI status arrives after the first render. A shortcut that still
+      // sees the old status opens Settings and does not scan.
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(api.transformText.mock.calls.length).toBeGreaterThan(scans);
+    });
     it("leaves the draft alone while a deep scan hides its cards", async () => {
       const filler = "The quiet garden rests under the warm evening sky today. ".repeat(60);
       const edit = { source: "capable to handle", replacement: "capable of handling" };
