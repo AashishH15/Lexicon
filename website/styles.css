@@ -1166,6 +1166,7 @@ b,
 }
 
 .privacy-comparison-table {
+  margin-top: 32px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-card);
