@@ -122,7 +122,7 @@ describe("Rewrite with Lex replaces only its own sentence", () => {
     expect(proseMirror().textContent).toBe("She wrote it.");
   });
 
-  describe("after another Deep Proofread card is accepted", () => {
+  describe("after another card is accepted", () => {
     const acceptButton = () =>
       container.querySelector('button[aria-label="Accept replacement"]');
     const acceptRewriteButton = () =>
@@ -181,19 +181,58 @@ describe("Rewrite with Lex replaces only its own sentence", () => {
       );
     });
 
-    it("replaces the right sentence when both cards are accepted at once", async () => {
-      await openTool(
-        "Deep Proofread",
-        "<p>Teh cat sat down. The report was written by her. It was good.</p>",
+    it.each(["Proofread", "Deep Proofread"])(
+      "replaces the right sentence in %s when both cards are accepted at once",
+      async (tool) => {
+        await openTool(
+          tool,
+          "<p>Teh cat sat down. The report was written by her. It was good.</p>",
+        );
+        await click(rewriteButton());
+        await act(async () => {
+          acceptButton().click();
+          acceptRewriteButton().click();
+        });
+        await settle(400);
+        expect(proseMirror().textContent).toBe(
+          "The big old cat sat down. She wrote it. It was good.",
+        );
+      },
+    );
+
+    it.each(["Proofread", "Deep Proofread"])(
+      "ignores a second rewrite in %s when the first one replaced its sentence",
+      async (tool) => {
+        // The text after the sentence must be longer than the sentence.
+        const REST = "We saw the cat. ".repeat(6).trim();
+        await openTool(
+          tool,
+          `<p>The report was written by her and the memo was signed by him. ${REST}</p>`,
+        );
+        await click(rewriteButton());
+        await click(rewriteButton());
+        const accepts = container.querySelectorAll(
+          'button[aria-label="Accept AI rewrite"]',
+        );
+        expect(accepts).toHaveLength(2);
+        await act(async () => {
+          accepts.forEach((button) => button.click());
+        });
+        await settle(400);
+        expect(proseMirror().textContent).toBe(`She wrote it. ${REST}`);
+      },
+    );
+
+    it("keeps a click in Proofread when the re-check finishes before it applies", async () => {
+      await openTool("Proofread", "<p>Teh cat saw Teh dog. It was written by her.</p>");
+      const accepts = container.querySelectorAll(
+        'button[aria-label="Accept replacement"]',
       );
-      await click(rewriteButton());
-      await act(async () => {
-        acceptButton().click();
-        acceptRewriteButton().click();
-      });
-      await settle(400);
+      expect(accepts).toHaveLength(2);
+      await click(accepts[0], 200);
+      await click(accepts[1], 400);
       expect(proseMirror().textContent).toBe(
-        "The big old cat sat down. She wrote it. It was good.",
+        "The big old cat saw The big old dog. It was written by her.",
       );
     });
 

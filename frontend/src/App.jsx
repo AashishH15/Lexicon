@@ -2686,11 +2686,13 @@ export default function App() {
       return;
     }
     const isDeep = activeToolRef.current === DEEP_PROOFREAD_TOOL;
-    // The card slides out before it applies. Another accept can move this match
-    // in that time, so read its current position.
-    const match =
-      (isDeep && deepMatchesRef.current.find((m) => m.id === clickedMatch.id)) ||
-      clickedMatch;
+    // The card slides out before it applies. Another accept can move or replace
+    // this match in that time. An old position would overwrite other text.
+    const matches = isDeep ? deepMatchesRef.current : matchesRef.current;
+    const match = matches.find((m) => m.id === clickedMatch.id);
+    if (!match) {
+      return;
+    }
     const previousLength = buildTextWithMap(editor.state.doc).text.length;
     if (isDeep) {
       deepApplyRef.current = true;
@@ -2729,38 +2731,30 @@ export default function App() {
         proofreadApplyRef.current = false;
       }
     }
-    forgetGrammarMatch(match.id);
-    setGrammarMatches((current) => {
-      const next = current.filter((m) => m.id !== match.id);
-      if (next.length === 0) {
-        setActiveErrorId(null);
-        activeErrorRef.current = null;
-      }
-      return next;
-    });
     setHoveredError(null);
+    const fresh = buildTextWithMap(editor.state.doc);
+    const [start, length] = shouldReplaceSentence(match)
+      ? [match.sentenceOffset, match.sentenceLength]
+      : [match.offset, match.length];
+    // Relocate covered matches too, so a later dismiss restores
+    // spans that still locate.
+    const next = relocateDeepResults(
+      fresh.text,
+      matches.filter((m) => m.id !== match.id),
+      { start, end: start + length, delta: fresh.text.length - previousLength },
+      fresh.map,
+    );
+    if (next.length === 0) {
+      setActiveErrorId(null);
+      activeErrorRef.current = null;
+    }
     if (isDeep) {
-      const fresh = buildTextWithMap(editor.state.doc);
-      // Relocate covered matches too, so a later dismiss restores
-      // spans that still locate. Then chain one verification pass
-      // when fixes just emptied the list and auto re-check is on.
-      const [start, length] = shouldReplaceSentence(match)
-        ? [match.sentenceOffset, match.sentenceLength]
-        : [match.offset, match.length];
-      const next = relocateDeepResults(
-        fresh.text,
-        deepMatchesRef.current.filter((m) => m.id !== match.id),
-        { start, end: start + length, delta: fresh.text.length - previousLength },
-        fresh.map,
-      );
       setDeepMatches(next);
       deepMatchesRef.current = next;
       deepSnapshotRef.current = fresh;
-      if (next.length === 0) {
-        setActiveErrorId(null);
-        activeErrorRef.current = null;
-      }
       renderModeDecorations();
+      // Chain one verification pass when fixes just emptied the list
+      // and auto re-check is on.
       if (
         shouldAutoRecheck({
           enabled: autoRecheckRef.current,
@@ -2772,6 +2766,14 @@ export default function App() {
       }
       return;
     }
+    // The key holds the sentence, which this edit can change. Refresh it so the
+    // re-check keeps the id that a pending click uses.
+    const remaining = next.map((m) => ({
+      ...m,
+      identityKey: matchIdentityKey(m, fresh.text),
+    }));
+    matchesRef.current = remaining;
+    setGrammarMatches(remaining);
     runGrammarCheck();
   }
 
