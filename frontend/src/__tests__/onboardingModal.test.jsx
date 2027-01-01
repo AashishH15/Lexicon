@@ -161,6 +161,80 @@ describe("OnboardingModal keyboard access", () => {
   });
 });
 
+describe("OnboardingModal Step 4 actions", () => {
+  let container;
+  let root;
+
+  const buttonByText = (text) =>
+    Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes(text),
+    );
+
+  async function openStep4() {
+    await act(async () => {
+      root.render(<OnboardingModal onClose={vi.fn()} onFinish={vi.fn()} />);
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        buttonByText("Continue").click();
+      });
+    }
+    expect(container.textContent).toContain("Step 4 of 5");
+  }
+
+  function expectOutsideScrollArea(label) {
+    const button = buttonByText(label);
+    expect(button, label).toBeTruthy();
+    expect(button.closest('[role="dialog"]'), label).not.toBeNull();
+    expect(button.closest(".lex-scroll"), label).toBeNull();
+  }
+
+  beforeEach(() => {
+    api.getGpuPackages.mockResolvedValue({ packages: [] });
+    localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.clearAllMocks();
+  });
+
+  it("keeps Back, Skip and Download visible outside the scrolling body", async () => {
+    await openStep4();
+    for (const label of ["Back", "Skip AI Setup", "Download & Enable Lex"]) {
+      expectOutsideScrollArea(label);
+    }
+
+    await act(async () => {
+      buttonByText("Back").click();
+    });
+    expect(container.textContent).toContain("Step 3 of 5");
+    expect(buttonByText("Skip AI Setup")).toBeUndefined();
+  });
+
+  it("keeps Continue visible outside the scrolling body when a model is ready", async () => {
+    const ready = {
+      models_ready: { "2b": true },
+      preference: { backend: "auto", model_key: "2b" },
+      active_backend: "bundled",
+    };
+    api.getAiStatus.mockResolvedValueOnce(ready);
+    await openStep4();
+    expectOutsideScrollArea("Continue");
+
+    await act(async () => {
+      buttonByText("Continue").click();
+    });
+    expect(container.textContent).toContain("Step 5 of 5");
+  });
+});
+
 describe("OnboardingModal Dynamic GPU Acceleration Step", () => {
   let container;
   let root;

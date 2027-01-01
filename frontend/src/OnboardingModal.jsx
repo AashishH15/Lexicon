@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import {
   X,
   ShieldCheck,
@@ -55,6 +56,9 @@ export default function OnboardingModal({
 }) {
   const [step, setStep] = useState(1);
   const dialogRef = useRef(null);
+  // State, not a ref: ModelManager renders the actions before the slot mounts,
+  // so the slot must trigger a second render.
+  const [footerSlot, setFooterSlot] = useState(null);
   const [language, setLanguage] = useState(() => {
     if (activeLanguageProp) return activeLanguageProp;
     try {
@@ -711,6 +715,15 @@ export default function OnboardingModal({
           )}
         </div>
 
+        {/* ModelManager owns the Step 4 state and portals its actions here, so
+            they stay visible while the model list scrolls. */}
+        {step === 4 && (
+          <div
+            ref={setFooterSlot}
+            className="shrink-0 border-t border-hairline bg-hairline/20 px-6 py-4"
+          />
+        )}
+
         {/* Footer Navigation */}
         {step !== 4 && (
           <div className="flex items-center justify-between border-t border-hairline px-6 py-4 bg-hairline/20">
@@ -744,8 +757,9 @@ export default function OnboardingModal({
   function renderStep3Footer({ phase, wantBundle, modelKey, status, handleDownload }) {
     const ollamaActive = status?.preference?.backend === "ollama";
     const lmStudioActive = status?.preference?.backend === "lmstudio";
-    return (
-      <div className="mt-3 flex items-center justify-between border-t border-hairline pt-3">
+    if (!footerSlot) return null;
+    return createPortal(
+      <div className="flex items-center justify-between">
         <button
           type="button"
           onClick={() => setStep(3)}
@@ -802,7 +816,8 @@ export default function OnboardingModal({
             </button>
           )}
         </div>
-      </div>
+      </div>,
+      footerSlot,
     );
   }
 }
