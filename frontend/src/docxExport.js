@@ -499,7 +499,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
 
 function buildContentTypes(media) {
   const defaults = [
-    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package/relationships+xml"/>',
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
     '<Default Extension="xml" ContentType="application/xml"/>',
   ];
   if (media.some((m) => m.ext === "png")) {

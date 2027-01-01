@@ -104,6 +104,23 @@ describe("buildDocx — structure", () => {
     expect(files["word/_rels/document.xml.rels"]).toBeTruthy();
   });
 
+  it("declares a valid type/subtype for every part", async () => {
+    const { files } = await loadDocx(
+      await buildDocx({
+        html: `<p>Hi</p><p><img src="data:image/png;base64,${PNG_1PX}"></p>`,
+      })
+    );
+    const contentTypes = files["[Content_Types].xml"];
+    const declared = [...contentTypes.matchAll(/ContentType="([^"]*)"/g)];
+    expect(declared.length).toBeGreaterThan(0);
+    for (const [, type] of declared) {
+      expect(type).toMatch(/^[\w.+-]+\/[\w.+-]+$/);
+    }
+    expect(contentTypes).toContain(
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    );
+  });
+
   it("produces well-formed XML in every part", async () => {
     const blob = await buildDocx({ html: SAMPLE_HTML });
     const { files } = await loadDocx(blob);
