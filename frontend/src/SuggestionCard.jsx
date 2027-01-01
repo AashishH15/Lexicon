@@ -44,15 +44,17 @@ export default function SuggestionCard({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState(null);
   const cardRef = useRef(null);
-  const matchIdRef = useRef(match.id);
-  const [stateMatchId, setStateMatchId] = useState(match.id);
+  const matchStateKey = `${match.id}::${match.sentence || ""}`;
+  const currentKeyRef = useRef(matchStateKey);
+  const [stateKey, setStateKey] = useState(matchStateKey);
   useEffect(() => { setEntered(true); }, []);
-  useEffect(() => { matchIdRef.current = match.id; }, [match.id]);
+  useEffect(() => { currentKeyRef.current = matchStateKey; }, [matchStateKey]);
 
-  // This state belongs to one match. Reset it during render so a different
-  // match never paints with the collapsed slide-out style.
-  if (stateMatchId !== match.id) {
-    setStateMatchId(match.id);
+  // This state belongs to one match and one version of its sentence. Reset it
+  // during render so a different match never paints with the collapsed
+  // slide-out style, and a rewrite of an older sentence cannot undo a fix.
+  if (stateKey !== matchStateKey) {
+    setStateKey(matchStateKey);
     setExiting(false);
     setAiLoading(false);
     setAiResult(null);
@@ -74,7 +76,7 @@ export default function SuggestionCard({
       match.sentence,
       isPassive ? "activeVoice" : "prose",
     );
-    if (matchIdRef.current !== match.id) return;
+    if (currentKeyRef.current !== matchStateKey) return;
     setAiLoading(false);
     if (result) setAiResult(result);
   }

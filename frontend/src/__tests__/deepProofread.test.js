@@ -1264,6 +1264,44 @@ describe("relocateDeepResults", () => {
     expect(next[0].subsumedMatches[0].original).toBe("go");
   });
 
+  describe("sentence range", () => {
+    const passive = {
+      id: 1,
+      offset: 11,
+      length: 11,
+      original: "was written",
+      sentence: "The report was written by her.",
+      sentenceOffset: 0,
+      sentenceLength: 30,
+    };
+
+    it("moves with the match and follows an edited sentence", () => {
+      const text = "Added words. The long report was written by her.";
+      const [next] = relocateDeepResults(text, [passive]);
+      const { sentence, sentenceOffset, sentenceLength } = next;
+      expect(sentence).toBe("The long report was written by her.");
+      expect(text.slice(sentenceOffset, sentenceOffset + sentenceLength)).toBe(sentence);
+    });
+
+    it("moves for covered matches too", () => {
+      const text = "Added words. The report was written by her.";
+      const [next] = relocateDeepResults(text, [
+        { id: 2, offset: 0, length: 30, original: passive.sentence, subsumedMatches: [passive] },
+      ]);
+      expect(next.subsumedMatches[0].sentenceOffset).toBe("Added words. ".length);
+    });
+
+    it("is dropped when the new sentence holds a hidden node", () => {
+      const text = "The law was written by her.";
+      const map = Array.from(text, (_, i) => (i < 8 ? i + 1 : i + 2));
+      const [next] = relocateDeepResults(text, [passive], map);
+      expect(next.offset).toBe(8);
+      expect(next.sentence).toBeUndefined();
+      expect(next.sentenceOffset).toBeUndefined();
+      expect(next.sentenceLength).toBeUndefined();
+    });
+  });
+
   it("leaves matches without covered spans alone", () => {
     const list = [{ id: "deep-0", offset: 0, length: 3, original: "abc" }];
     expect(relocateDeepResults("abc", list)).toEqual(list);

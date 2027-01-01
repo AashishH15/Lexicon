@@ -52,7 +52,7 @@ const MATH = '<span data-type="inline-math" data-latex="E = mc^2"></span>';
 const WITH_MATH = `<p>The law ${MATH} was written by her.</p>`;
 const WITHOUT_MATH = "<p>The report was written by her.</p>";
 
-describe("Rewrite with Lex next to inline math", () => {
+describe("Rewrite with Lex replaces only its own sentence", () => {
   let container;
   let root;
 
@@ -120,6 +120,61 @@ describe("Rewrite with Lex next to inline math", () => {
       340,
     );
     expect(proseMirror().textContent).toBe("She wrote it.");
+  });
+
+  describe("after another Deep Proofread card is accepted", () => {
+    const acceptButton = () =>
+      container.querySelector('button[aria-label="Accept replacement"]');
+    const acceptRewriteButton = () =>
+      container.querySelector('button[aria-label="Accept AI rewrite"]');
+
+    beforeEach(() => {
+      api.checkGrammar.mockImplementation(async (text) =>
+        [...text.matchAll(/Teh/g)].map((hit) => ({
+          offset: hit.index,
+          length: 3,
+          message: "Possible spelling mistake found.",
+          replacements: ["The big old"],
+          category: "Spelling",
+          rule: { id: "TEST_TYPO" },
+        })),
+      );
+      // Only the document scan sends a requestId. Return its text unchanged.
+      api.transformText.mockImplementation(async ({ text, requestId }) => ({
+        text: requestId ? text : "She wrote it.",
+      }));
+    });
+
+    afterEach(() => {
+      api.checkGrammar.mockReset();
+      api.checkGrammar.mockResolvedValue([]);
+    });
+
+    it("replaces the right sentence", async () => {
+      await openTool(
+        "Deep Proofread",
+        "<p>Teh cat sat down. The report was written by her. It was good.</p>",
+      );
+      await click(acceptButton(), 340);
+      await click(rewriteButton());
+      await click(acceptRewriteButton(), 340);
+      expect(proseMirror().textContent).toBe(
+        "The big old cat sat down. She wrote it. It was good.",
+      );
+    });
+
+    it("discards a rewrite of the sentence as it was before the change", async () => {
+      await openTool("Deep Proofread", "<p>Teh report was written by her.</p>");
+      await click(rewriteButton());
+      expect(acceptRewriteButton()).not.toBeNull();
+
+      await click(acceptButton(), 340);
+      expect(acceptRewriteButton()).toBeNull();
+      await click(rewriteButton());
+      expect(api.transformText).toHaveBeenLastCalledWith(
+        expect.objectContaining({ text: "The big old report was written by her." }),
+      );
+    });
   });
 
   it.each(["Proofread", "Deep Proofread"])(

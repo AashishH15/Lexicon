@@ -2741,6 +2741,7 @@ export default function App() {
       const next = relocateDeepResults(
         fresh.text,
         deepMatchesRef.current.filter((m) => m.id !== match.id),
+        fresh.map,
       );
       setDeepMatches(next);
       deepMatchesRef.current = next;

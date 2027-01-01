@@ -1081,7 +1081,7 @@ export function reinstateSubsumedMatches(list, dismissedId) {
   }
 }
 
-export function relocateDeepMatches(text, matches) {
+export function relocateDeepMatches(text, matches, map = []) {
   const source = String(text ?? "");
   let cursor = 0;
   const relocated = [];
@@ -1097,7 +1097,16 @@ export function relocateDeepMatches(text, matches) {
     if (index < 0) {
       continue;
     }
-    relocated.push({ ...match, offset: index, length: original.length });
+    const next = { ...match, offset: index, length: original.length };
+    // A rewrite replaces this whole range, so a stale one overwrites other text.
+    if (match.sentenceOffset != null) {
+      const context = extractSentenceContext(source, index);
+      const rewritable = !spansHiddenNode(map, context);
+      next.sentence = rewritable ? context.text : undefined;
+      next.sentenceOffset = rewritable ? context.offset : undefined;
+      next.sentenceLength = rewritable ? context.length : undefined;
+    }
+    relocated.push(next);
     cursor = index + original.length;
   }
   return relocated;
@@ -1105,11 +1114,13 @@ export function relocateDeepMatches(text, matches) {
 
 // Relocate deep results to edited text, including baseline matches
 // covered by a rewrite. Drop spans that no longer locate. Never throw.
-export function relocateDeepResults(text, matches) {
+// `map` comes from buildTextWithMap for the same text.
+export function relocateDeepResults(text, matches, map = []) {
   try {
     const relocated = relocateDeepMatches(
       text,
       Array.isArray(matches) ? matches : [],
+      map,
     );
     return relocated.map((match) => {
       if (
@@ -1120,7 +1131,7 @@ export function relocateDeepResults(text, matches) {
       }
       return {
         ...match,
-        subsumedMatches: relocateDeepMatches(text, match.subsumedMatches),
+        subsumedMatches: relocateDeepMatches(text, match.subsumedMatches, map),
       };
     });
   } catch (e) {
