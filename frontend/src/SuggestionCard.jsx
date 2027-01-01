@@ -44,7 +44,19 @@ export default function SuggestionCard({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState(null);
   const cardRef = useRef(null);
+  const matchIdRef = useRef(match.id);
+  const [stateMatchId, setStateMatchId] = useState(match.id);
   useEffect(() => { setEntered(true); }, []);
+  useEffect(() => { matchIdRef.current = match.id; }, [match.id]);
+
+  // This state belongs to one match. Reset it during render so a different
+  // match never paints with the collapsed slide-out style.
+  if (stateMatchId !== match.id) {
+    setStateMatchId(match.id);
+    setExiting(false);
+    setAiLoading(false);
+    setAiResult(null);
+  }
 
   const isPassive =
     match.category === "Prose Style" &&
@@ -62,6 +74,7 @@ export default function SuggestionCard({
       match.sentence,
       isPassive ? "activeVoice" : "prose",
     );
+    if (matchIdRef.current !== match.id) return;
     setAiLoading(false);
     if (result) setAiResult(result);
   }

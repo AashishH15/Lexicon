@@ -1,0 +1,149 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import React from "react";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: vi.fn(),
+  convertFileSrc: vi.fn((p) => p),
+}));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: vi.fn(async () => () => {}),
+  }),
+}));
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+vi.mock("../updater.js", () => ({
+  checkForUpdate: vi.fn().mockResolvedValue(null),
+  downloadAndInstallUpdate: vi.fn(),
+  installAvailableUpdate: vi.fn(),
+  restartApp: vi.fn(),
+  updaterIsAvailable: vi.fn(() => false),
+  updatesManagedByFlatpak: vi.fn().mockResolvedValue(false),
+}));
+vi.mock("../api.js", async (importOriginal) => {
+  const actual = await importOriginal();
+  const aiStatus = {
+    models_ready: { "2b": false, "0.8b": false, quality: false },
+    preference: { backend: "auto", model_key: "2b", device: "cpu" },
+    active_backend: "bundled",
+  };
+  return {
+    ...actual,
+    ensureBackend: vi.fn().mockResolvedValue(true),
+    getAiStatus: vi.fn().mockResolvedValue(aiStatus),
+    getAiStatusLite: vi.fn().mockResolvedValue(aiStatus),
+    getGpuPackages: vi.fn().mockResolvedValue({ packages: [] }),
+    getDictionary: vi.fn().mockResolvedValue({ words: [], revision: 0 }),
+    setProofreadingLanguage: vi.fn().mockResolvedValue({ ok: true }),
+    checkGrammar: vi.fn(),
+  };
+});
+
+import App from "../App.jsx";
+import * as api from "../api.js";
+import { resetDraftStorageForTests } from "../draftStorage.js";
+
+const FIXES = { teh: "the", recieve: "receive", definately: "definitely" };
+
+async function findTypos(text) {
+  return [...text.matchAll(/teh|recieve|definately/g)].map((hit) => ({
+    offset: hit.index,
+    length: hit[0].length,
+    message: "Possible spelling mistake found.",
+    replacements: [FIXES[hit[0]]],
+    category: "Spelling",
+    rule: { id: "TEST_TYPO" },
+  }));
+}
+
+describe("Review card identity", () => {
+  let container;
+  let root;
+
+  const cards = () => Array.from(container.querySelectorAll("li[data-match-id]"));
+  const settle = (ms = 0) =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+    });
+  const clickIn = async (card, label) => {
+    await act(async () => {
+      card.querySelector(`button[aria-label="${label}"]`).click();
+    });
+    // SuggestionCard waits 280 ms before it calls the parent.
+    await settle(340);
+  };
+
+  async function proofread(html) {
+    localStorage.setItem("lexicon:document", html);
+    await act(async () => {
+      root.render(<App />);
+    });
+    for (let i = 0; i < 20 && !container.querySelector(".ProseMirror"); i++) {
+      await settle(15);
+    }
+    const button = Array.from(
+      container.querySelectorAll('[aria-label="Tool actions"] button'),
+    ).find((b) => b.textContent.trim().startsWith("Proofread"));
+    await act(async () => {
+      button.click();
+    });
+    await settle(30);
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("lexicon:aiSetupDone", "true");
+    resetDraftStorageForTests();
+    api.checkGrammar.mockImplementation(findTypos);
+    globalThis.ResizeObserver ??= class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+    // jsdom has no layout, so stub the calls that scroll to a card or the caret.
+    Element.prototype.animate ??= () => ({ cancel() {}, onfinish: null });
+    Element.prototype.scrollTo ??= () => {};
+    Range.prototype.getClientRects ??= () => [];
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(async () => {
+    await act(async () => {
+      root.unmount();
+    });
+    container.remove();
+  });
+
+  it("keeps the last card usable after Accept then Dismiss", async () => {
+    await proofread("<p>We saw teh cat.</p><p>I recieve mail.</p><p>It definately works.</p>");
+    expect(cards()).toHaveLength(3);
+
+    await clickIn(cards()[0], "Accept replacement");
+    expect(cards()).toHaveLength(2);
+    expect(cards().map((card) => card.className).join(" ")).not.toContain("lex-card-slide-out");
+
+    await clickIn(cards()[0], "Dismiss suggestion");
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].textContent).toContain("definately");
+    expect(cards()[0].className).not.toContain("lex-card-slide-out");
+
+    await clickIn(cards()[0], "Accept replacement");
+    expect(container.querySelector(".ProseMirror").textContent).toContain("It definitely works.");
+  });
+
+  it("keeps an identical twin's card usable after the first is accepted", async () => {
+    await proofread("<p>We saw teh cat.</p><p>We saw teh cat.</p>");
+    expect(cards()).toHaveLength(2);
+
+    await clickIn(cards()[0], "Accept replacement");
+    expect(cards()).toHaveLength(1);
+    expect(cards()[0].className).not.toContain("lex-card-slide-out");
+  });
+});

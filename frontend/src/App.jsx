@@ -185,6 +185,7 @@ import {
   findErrorAt,
   grammarPluginKey,
 } from "./grammarHighlight.js";
+import { assignMatchIds } from "./grammarMatches.js";
 import {
   checkProseQuality,
   extractSentenceContext,
@@ -2148,6 +2149,14 @@ export default function App() {
     return `${match.message}::${original}::${sentence}`;
   }
 
+  function matchIdentityKey(match, text) {
+    return [
+      matchKey(match, text),
+      match.replacements?.[0] ?? "",
+      match.engine || "",
+    ].join("::");
+  }
+
   function validateDictionarySnapshot(snapshot) {
     if (
       !snapshot ||
@@ -2313,7 +2322,13 @@ export default function App() {
     next = next.filter(
       (match) => !dismissedKeysRef.current.has(matchKey(match, snapshot.text)),
     );
-    const numbered = next.map((match, index) => ({ ...match, id: `deep-${index}` }));
+    const numbered = assignMatchIds(
+      next.map((match) => ({
+        ...match,
+        identityKey: matchIdentityKey(match, snapshot.text),
+      })),
+      deepMatchesRef.current,
+    );
     setDeepMatches(numbered);
     deepMatchesRef.current = numbered;
     renderModeDecorations();
@@ -2619,14 +2634,18 @@ export default function App() {
         pm.sentenceLength = ctx.length;
       }
       const allRaw = [...rawMatches, ...proseMatches];
-      const matches = allRaw
-        .filter((match) => !dismissedKeysRef.current.has(matchKey(match, text)))
-        .map((match, i) => ({
-          ...match,
-          id: i,
-          original: text.slice(match.offset, match.offset + match.length),
-          category: match.category || categoryLabel(match),
-        }));
+      const matches = assignMatchIds(
+        allRaw
+          .filter((match) => !dismissedKeysRef.current.has(matchKey(match, text)))
+          .map((match) => ({
+            ...match,
+            identityKey: matchIdentityKey(match, text),
+            original: text.slice(match.offset, match.offset + match.length),
+            category: match.category || categoryLabel(match),
+          })),
+        matchesRef.current,
+      );
+      matchesRef.current = matches;
       setGrammarMatches(matches);
       applyGrammarDecorations(
         editor,
@@ -2647,6 +2666,12 @@ export default function App() {
         setChecking(false);
       }
     }
+  }
+
+  // The re-check that follows can finish before React commits the new list.
+  // Drop the id now so the re-check cannot give it to an identical match.
+  function forgetGrammarMatch(id) {
+    matchesRef.current = matchesRef.current.filter((match) => match.id !== id);
   }
 
   function handleApplySuggestion(match, replacement) {
@@ -2691,6 +2716,7 @@ export default function App() {
         proofreadApplyRef.current = false;
       }
     }
+    forgetGrammarMatch(match.id);
     setGrammarMatches((current) => {
       const next = current.filter((m) => m.id !== match.id);
       if (next.length === 0) {
@@ -2768,6 +2794,7 @@ export default function App() {
       setHoveredError(null);
       return;
     }
+    forgetGrammarMatch(match.id);
     setGrammarMatches((current) => {
       const next = current.filter((m) => m.id !== match.id);
       if (next.length === 0) {
@@ -2800,6 +2827,7 @@ export default function App() {
     }
     // Remove this card and re-run so any other occurrences of the word clear.
     dismissError(editor, match.id);
+    forgetGrammarMatch(match.id);
     setGrammarMatches((current) => {
       const remaining = current.filter((m) => m.id !== match.id);
       if (remaining.length === 0) {
@@ -2885,6 +2913,7 @@ export default function App() {
       }
       return;
     }
+    matchesRef.current = [];
     setGrammarMatches([]);
     runGrammarCheck();
   }
@@ -2906,6 +2935,7 @@ export default function App() {
       deepMatchesRef.current = [];
       return;
     }
+    matchesRef.current = [];
     setGrammarMatches([]);
     runGrammarCheck();
   }
