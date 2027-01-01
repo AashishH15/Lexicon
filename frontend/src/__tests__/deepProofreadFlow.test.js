@@ -85,7 +85,11 @@ describe("deep suggestions through the editor layer", () => {
     applyGrammarDecorations(editor, matches, snapshot.map, null);
     applySuggestion(editor, "deep-0", "Dogs!", matches[0]);
     const after = buildTextWithMap(editor.state.doc);
-    const next = relocateDeepMatches(after.text, [matches[1]]);
+    const next = relocateDeepMatches(after.text, [matches[1]], {
+      start: 0,
+      end: 4,
+      delta: 1,
+    });
     expect(next).toHaveLength(1);
     expect(next[0].offset).toBe(after.text.indexOf("Cats"));
     expect(after.text.slice(next[0].offset, next[0].offset + 4)).toBe("Cats");

@@ -2681,11 +2681,17 @@ export default function App() {
     matchesRef.current = matchesRef.current.filter((match) => match.id !== id);
   }
 
-  function handleApplySuggestion(match, replacement) {
+  function handleApplySuggestion(clickedMatch, replacement) {
     if (!editor) {
       return;
     }
     const isDeep = activeToolRef.current === DEEP_PROOFREAD_TOOL;
+    // The card slides out before it applies. Another accept can move this match
+    // in that time, so read its current position.
+    const match =
+      (isDeep && deepMatchesRef.current.find((m) => m.id === clickedMatch.id)) ||
+      clickedMatch;
+    const previousLength = buildTextWithMap(editor.state.doc).text.length;
     if (isDeep) {
       deepApplyRef.current = true;
     }
@@ -2738,9 +2744,13 @@ export default function App() {
       // Relocate covered matches too, so a later dismiss restores
       // spans that still locate. Then chain one verification pass
       // when fixes just emptied the list and auto re-check is on.
+      const [start, length] = shouldReplaceSentence(match)
+        ? [match.sentenceOffset, match.sentenceLength]
+        : [match.offset, match.length];
       const next = relocateDeepResults(
         fresh.text,
         deepMatchesRef.current.filter((m) => m.id !== match.id),
+        { start, end: start + length, delta: fresh.text.length - previousLength },
         fresh.map,
       );
       setDeepMatches(next);

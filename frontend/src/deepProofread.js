@@ -1081,9 +1081,11 @@ export function reinstateSubsumedMatches(list, dismissedId) {
   }
 }
 
-export function relocateDeepMatches(text, matches, map = []) {
+// `edit` is the replaced range in the old text and the change in text length.
+// A search of the whole text would move a match to an earlier identical phrase.
+export function relocateDeepMatches(text, matches, edit, map = []) {
   const source = String(text ?? "");
-  let cursor = 0;
+  let cursor = edit.start;
   const relocated = [];
   const ordered = [...(Array.isArray(matches) ? matches : [])].sort(
     (left, right) => left.offset - right.offset,
@@ -1093,8 +1095,20 @@ export function relocateDeepMatches(text, matches, map = []) {
     if (!original) {
       continue;
     }
-    const index = source.indexOf(original, cursor);
-    if (index < 0) {
+    let index;
+    if (match.offset + match.length <= edit.start) {
+      index = match.offset;
+    } else if (match.offset >= edit.end) {
+      index = match.offset + edit.delta;
+    } else {
+      // The edit replaced this text. Keep the match only if the new text has it.
+      index = source.indexOf(original, cursor);
+      if (index < 0 || index + original.length > edit.end + edit.delta) {
+        continue;
+      }
+      cursor = index + original.length;
+    }
+    if (!source.startsWith(original, index)) {
       continue;
     }
     const next = { ...match, offset: index, length: original.length };
@@ -1107,7 +1121,6 @@ export function relocateDeepMatches(text, matches, map = []) {
       next.sentenceLength = rewritable ? context.length : undefined;
     }
     relocated.push(next);
-    cursor = index + original.length;
   }
   return relocated;
 }
@@ -1115,11 +1128,12 @@ export function relocateDeepMatches(text, matches, map = []) {
 // Relocate deep results to edited text, including baseline matches
 // covered by a rewrite. Drop spans that no longer locate. Never throw.
 // `map` comes from buildTextWithMap for the same text.
-export function relocateDeepResults(text, matches, map = []) {
+export function relocateDeepResults(text, matches, edit, map = []) {
   try {
     const relocated = relocateDeepMatches(
       text,
       Array.isArray(matches) ? matches : [],
+      edit,
       map,
     );
     return relocated.map((match) => {
@@ -1131,7 +1145,7 @@ export function relocateDeepResults(text, matches, map = []) {
       }
       return {
         ...match,
-        subsumedMatches: relocateDeepMatches(text, match.subsumedMatches, map),
+        subsumedMatches: relocateDeepMatches(text, match.subsumedMatches, edit, map),
       };
     });
   } catch (e) {

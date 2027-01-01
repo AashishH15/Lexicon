@@ -163,6 +163,40 @@ describe("Rewrite with Lex replaces only its own sentence", () => {
       );
     });
 
+    it("stays on its own sentence when a dismissed card has the same phrase", async () => {
+      await openTool(
+        "Deep Proofread",
+        "<p>The memo was written by her. Teh cat sat down. The report was written by her.</p>",
+      );
+      const firstPassiveCard = rewriteButton().closest("li");
+      await click(
+        firstPassiveCard.querySelector('button[aria-label="Dismiss suggestion"]'),
+        340,
+      );
+      await click(acceptButton(), 340);
+      await click(rewriteButton());
+      await click(acceptRewriteButton(), 340);
+      expect(proseMirror().textContent).toBe(
+        "The memo was written by her. The big old cat sat down. She wrote it.",
+      );
+    });
+
+    it("replaces the right sentence when both cards are accepted at once", async () => {
+      await openTool(
+        "Deep Proofread",
+        "<p>Teh cat sat down. The report was written by her. It was good.</p>",
+      );
+      await click(rewriteButton());
+      await act(async () => {
+        acceptButton().click();
+        acceptRewriteButton().click();
+      });
+      await settle(400);
+      expect(proseMirror().textContent).toBe(
+        "The big old cat sat down. She wrote it. It was good.",
+      );
+    });
+
     it("discards a rewrite of the sentence as it was before the change", async () => {
       await openTool("Deep Proofread", "<p>Teh report was written by her.</p>");
       await click(rewriteButton());
