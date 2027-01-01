@@ -213,7 +213,7 @@ test.describe("Website CSP & Hardening", () => {
     const validChromeExt =
       "https://github.com/AashishH15/Lexicon/releases/download/v0.11.0-beta.1/lexicon-chrome-0.11.0-beta.1.zip";
     const chromeStoreUrl =
-      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+      "https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai";
     const firefoxStoreUrl =
       "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
     const fallbackLatest = "https://github.com/AashishH15/Lexicon/releases/latest";
@@ -287,36 +287,23 @@ test.describe("Website CSP & Hardening", () => {
     await expect(page.locator("#dl-linux-flatpak")).toHaveAttribute("href", validLinuxFlatpak);
     await expect(page.locator("#dl-linux-flatpak-beta")).toBeHidden();
     const chromeBtn = page.locator("#dl-extension-chrome");
-    await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
-    await expect(chromeBtn).toHaveAttribute("tabindex", "-1");
-    await expect(chromeBtn).toHaveAttribute("data-store-url", chromeStoreUrl);
-    await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
-    await expect(chromeBtn).toHaveClass(/\bis-store-pending\b/);
-    await expect(chromeBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
-    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText(
-      "Chrome Web Store · In review",
-    );
+    await expect(chromeBtn).toHaveAttribute("href", chromeStoreUrl);
+    await expect(chromeBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(chromeBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(chromeBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(chromeBtn).toHaveClass(/\bbtn-primary-cta\b/);
+    await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText("Chrome Web Store");
     await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
 
     const firefoxBtn = page.locator("#dl-extension-firefox");
-    await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
-    await expect(firefoxBtn).toHaveAttribute("tabindex", "-1");
-    await expect(firefoxBtn).toHaveAttribute("data-store-url", firefoxStoreUrl);
-    await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
-    await expect(firefoxBtn).toHaveClass(/\bis-store-pending\b/);
-    await expect(firefoxBtn).not.toHaveClass(/\bbtn-primary-cta\b/);
-    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText(
-      "Firefox Add-ons · In review",
-    );
+    await expect(firefoxBtn).toHaveAttribute("href", firefoxStoreUrl);
+    await expect(firefoxBtn).not.toHaveAttribute("aria-disabled", /.+/);
+    await expect(firefoxBtn).not.toHaveAttribute("tabindex", /.+/);
+    await expect(firefoxBtn).not.toHaveClass(/\bis-store-pending\b/);
+    await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText("Firefox Add-ons");
     await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
-    await expect(page.locator("#extension-store-review-note")).toBeVisible();
-    await expect(page.locator("#extension-github-release-tag")).toHaveText("v0.11.0-beta.1");
-    await expect(page.locator("#dl-extension-chrome-github")).toHaveAttribute("href", validChromeExt);
-    await expect(page.locator("#dl-extension-firefox-github")).toHaveAttribute(
-      "href",
-      "https://github.com/AashishH15/Lexicon/releases",
-    );
-    await expect(page.locator("#extension-manual-install")).toBeVisible();
+    await expect(page.locator("#extension-store-review-note")).toBeHidden();
+    await expect(page.locator("#extension-manual-install")).toBeHidden();
     await expect(page.locator("#release-version")).toHaveText("Latest version: v0.10.3");
     await expect(page.locator("#release-beta-badge")).toBeHidden();
     await expect(page.locator("#primary-beta-badge")).toBeHidden();
@@ -586,7 +573,7 @@ test.describe("Website CSP & Hardening", () => {
   }) => {
     const csp = readGlobalCspFromHeaders();
     const chromeStoreUrl =
-      "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai";
+      "https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai";
     const firefoxStoreUrl =
       "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/";
 
@@ -596,8 +583,16 @@ test.describe("Website CSP & Hardening", () => {
       const response = await route.fetch();
       const body = (await response.text())
         .replace(
+          `href="${chromeStoreUrl}"`,
+          'href="javascript:alert(1)"',
+        )
+        .replace(
           `data-store-url="${chromeStoreUrl}"`,
           'data-store-url="javascript:alert(1)"',
+        )
+        .replace(
+          `href="${firefoxStoreUrl}"`,
+          'href="javascript:alert(2)"',
         )
         .replace(
           `data-store-url="${firefoxStoreUrl}"`,
@@ -608,15 +603,6 @@ test.describe("Website CSP & Hardening", () => {
         headers: { ...response.headers(), "content-security-policy": csp },
         body,
       });
-    });
-
-    await page.route(`${websiteServer.url}/script.js`, async (route) => {
-      const response = await route.fetch();
-      const body = (await response.text()).replace(
-        "const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };",
-        "const EXTENSION_STORE_STATUS = { chrome: 'live', firefox: 'live' };",
-      );
-      await route.fulfill({ response, body });
     });
 
     await page.goto(`${websiteServer.url}/index.html`, { waitUntil: "networkidle" });

@@ -601,14 +601,14 @@ test.describe("Website Marketing Pages & Navigation", () => {
     expect(minFooterHeight).toBeGreaterThanOrEqual(24);
     const toggleHeight = await page.locator("#platform-toggle").evaluate((el) => el.getBoundingClientRect().height);
     expect(toggleHeight).toBeGreaterThanOrEqual(28);
-    const minFallbackHeight = await page.evaluate(() =>
+    const minExtBtnHeight = await page.evaluate(() =>
       Math.min(
-        ...Array.from(document.querySelectorAll("#extension-store-review-note a")).map(
+        ...Array.from(document.querySelectorAll("#dl-extension-chrome, #dl-extension-firefox")).map(
           (el) => el.getBoundingClientRect().height,
         ),
       ),
     );
-    expect(minFallbackHeight).toBeGreaterThanOrEqual(28);
+    expect(minExtBtnHeight).toBeGreaterThanOrEqual(28);
 
     await page.setViewportSize({ width: 1440, height: 900 });
     const minDesktopFooterHeight = await page.evaluate(() =>
@@ -787,22 +787,23 @@ for (const width of [320, 440]) {
 
       const chromeBtn = page.locator("#dl-extension-chrome");
       const firefoxBtn = page.locator("#dl-extension-firefox");
-      await expect(chromeBtn).toHaveAttribute("aria-disabled", "true");
-      await expect(chromeBtn).not.toHaveAttribute("href", /.+/);
+      await expect(chromeBtn).not.toHaveAttribute("aria-disabled", /.+/);
+      await expect(chromeBtn).not.toHaveClass(/\bis-store-pending\b/);
       await expect(chromeBtn).toHaveAttribute(
-        "data-store-url",
-        "https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai",
+        "href",
+        "https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai",
       );
-      await expect(chromeBtn.locator(".extension-dl-tag")).toBeVisible();
-      await expect(chromeBtn.locator(".extension-dl-tag")).toContainText("In review");
-      await expect(firefoxBtn).toHaveAttribute("aria-disabled", "true");
-      await expect(firefoxBtn).not.toHaveAttribute("href", /.+/);
+      await expect(chromeBtn.locator(".extension-dl-tag")).toBeHidden();
+      await expect(chromeBtn.locator(".extension-dl-tag")).toHaveText("Chrome Web Store");
+      await expect(firefoxBtn).not.toHaveAttribute("aria-disabled", /.+/);
+      await expect(firefoxBtn).not.toHaveClass(/\bis-store-pending\b/);
       await expect(firefoxBtn).toHaveAttribute(
-        "data-store-url",
+        "href",
         "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/",
       );
-      await expect(firefoxBtn.locator(".extension-dl-tag")).toBeVisible();
-      await expect(firefoxBtn.locator(".extension-dl-tag")).toContainText("In review");
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toBeHidden();
+      await expect(firefoxBtn.locator(".extension-dl-tag")).toHaveText("Firefox Add-ons");
+      await expect(page.locator("#extension-store-review-note")).toBeHidden();
       expect(pageErrors).toEqual([]);
     });
 

@@ -11,11 +11,11 @@
  const API_REPO_URL = `https://api.github.com/repos/${GITHUB_REPO}`;
  const FALLBACK_RELEASE_PAGE = `https://github.com/${GITHUB_REPO}/releases/latest`;
  const FALLBACK_EXTENSION_RELEASES_PAGE = `https://github.com/${GITHUB_REPO}/releases`;
- const EXTENSION_STORE_STATUS = { chrome: 'pending', firefox: 'pending' };
+ const EXTENSION_STORE_STATUS = { chrome: 'live', firefox: 'live' };
  const EXTENSION_STORE_LISTINGS = {
    chrome: {
      label: 'Chrome Web Store',
-     url: 'https://chromewebstore.google.com/detail/mpobgieneiepladgdcdmjneggffjaoai',
+     url: 'https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai',
    },
    firefox: {
      label: 'Firefox Add-ons',
