@@ -8,8 +8,8 @@ jinja2==3.1.6 \
     --hash=sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
     # via llama-cpp-python
-llama-cpp-python==0.3.34 \
-    --hash=sha256:d849d286d808284f1d3ec1bd6875572430d29d1f9574a010232caa4e9cef0e35
+llama-cpp-python==0.3.38 \
+    --hash=sha256:0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f
     # via -r requirements-llama.in
 markupsafe==3.0.4 \
     --hash=sha256:007e1ffd9bf65bb6ee96df7b258fc632a4868dd5566037986c64781f35a36e98 \
@@ -235,6 +235,4 @@ numpy==2.5.5 \
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
     --hash=sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5
-    # via
-    #   -c requirements.txt
-    #   llama-cpp-python
+    # via llama-cpp-python
