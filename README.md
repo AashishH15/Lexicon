@@ -15,7 +15,7 @@
   &nbsp;&middot;&nbsp;
   <a href="https://github.com/AashishH15/Lexicon/releases/tag/v0.11.0-beta.10">Download pre-release</a>
   &nbsp;&middot;&nbsp;
-  <a href="https://discord.gg/nDCedWH3SV">Report an issue</a>
+  <a href="https://github.com/AashishH15/Lexicon/issues/new/choose">Report an issue</a>
   &nbsp;&middot;&nbsp;
   <a href="https://discord.gg/nDCedWH3SV">Discord</a>
 </p>

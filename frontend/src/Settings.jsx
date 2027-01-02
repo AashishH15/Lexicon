@@ -24,6 +24,7 @@ import {
   FileText,
   Robot,
   PaperPlaneTilt,
+  DiscordLogo,
   Palette,
   CaretDown,
   ArrowSquareOut,
@@ -155,6 +156,8 @@ LexiconLogo.displayName = "LexiconLogo";
 
 const GITHUB_URL = "https://github.com/AashishH15/Lexicon";
 const RELEASES_URL = `${GITHUB_URL}/releases`;
+const ISSUES_CHOOSE_URL = `${GITHUB_URL}/issues/new/choose`;
+const DISCORD_URL = "https://discord.gg/nDCedWH3SV";
 const EXTENSION_STORES = [
   {
     label: "Chrome Web Store",
@@ -3173,15 +3176,21 @@ export default function Settings({
                       <GithubLogo size={16} weight="bold" />
                       View source on GitHub
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => openExternalUrl(DISCORD_URL)}
+                      className="mt-2 flex w-full items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
+                    >
+                      <DiscordLogo size={16} weight="bold" />
+                      Join the Discord community
+                    </button>
                     <div
                       data-setting-key="feedback-link"
                       className={`mt-1.5 ${getHighlightClass("feedback-link")}`}
                     >
                       <button
                         type="button"
-                        onClick={() =>
-                          openExternalUrl("https://discord.gg/nDCedWH3SV")
-                        }
+                        onClick={() => openExternalUrl(ISSUES_CHOOSE_URL)}
                         className={
                           betaOptIn
                             ? "flex w-full items-center justify-center gap-2 rounded-md border border-[#DDD6FE] bg-[#F5F3FF] py-2 font-sans text-xs font-semibold text-[#6D28D9] shadow-sm transition-colors hover:border-[#C4B5FD] hover:bg-[#EDE9FE]"
