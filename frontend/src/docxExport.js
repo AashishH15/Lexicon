@@ -21,7 +21,8 @@ function escAttr(value) {
 // ---------------------------------------------------------------------------
 // HTML walk — mirrors buildTextWithMap (grammarHighlight.js) for offsets:
 //   - block boundaries contribute a single "\n" (deduped) exactly like PM blocks
-//   - math, images, and <br> contribute NO plain characters
+//   - <br> contributes a single "\n" under the same dedupe rule
+//   - math and images contribute NO plain characters
 //   - text blocks are split into formatting runs for OOXML rendering
 // ---------------------------------------------------------------------------
 
@@ -76,9 +77,12 @@ function parseDocument(html) {
     else if (tag === "sup") next.sup = true;
     else if (tag === "a") next.link = true;
     else if (tag === "code") next.mono = true;
-    else if (tag === "br")
-      return; // hard breaks are invisible to offsets
-    else if (
+    else if (tag === "br") {
+      const counted =
+        result.plainText.length > 0 && !result.plainText.endsWith("\n");
+      pushRun({ ...fmt, br: true, text: counted ? "\n" : "" });
+      return;
+    } else if (
       tag === "span" &&
       node.getAttribute("data-type") === "inline-math"
     ) {
@@ -277,9 +281,12 @@ function runPropsXml(run) {
   return parts.length ? `<w:rPr>${parts.join("")}</w:rPr>` : "";
 }
 
+// Word trims spaces at the edges of a run unless xml:space is "preserve".
+// Formatting and tracked changes split a sentence at those spaces.
 function renderTextRun(run) {
   if (run.image) return renderImageRun(run);
-  return `<w:r>${runPropsXml(run)}<w:t>${esc(run.text)}</w:t></w:r>`;
+  if (run.br) return "<w:r><w:br/></w:r>";
+  return `<w:r>${runPropsXml(run)}<w:t xml:space="preserve">${esc(run.text)}</w:t></w:r>`;
 }
 
 function renderImageRun(run) {
@@ -357,12 +364,14 @@ function renderParagraph(paragraph, revCtx) {
 function renderParagraphTracked(paragraph, runs, revCtx) {
   // Build plain-text units. Math/image/marker runs are opaque: they occupy
   // zero plain-text width (never inside a match range) and pass through
-  // untouched. Text units carry absolute plain-text positions so revisions
-  // slice in correctly regardless of surrounding markup.
+  // untouched. A break that adds no plain text is opaque too, so a revision at
+  // the same offset cannot delete it. Text units carry absolute plain-text
+  // positions so revisions slice in correctly regardless of surrounding markup.
   const units = [];
   let pos = paragraph.plainStart;
   for (const run of runs) {
-    if (run.math || run.image || run.marker || run.code) {
+    const uncountedBreak = run.br && !run.text;
+    if (run.math || run.image || run.marker || run.code || uncountedBreak) {
       units.push({ run, start: pos, end: pos, opaque: true });
     } else {
       units.push({ run, start: pos, end: pos + run.text.length });
@@ -420,14 +429,17 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
 
     // collect the deleted range [ls, le) across text units
     const delPieces = [];
+    const keptOpaque = [];
     let props = {};
     while (unitIndex < units.length) {
       const unit = units[unitIndex];
+      if (unit.start >= le) break;
       if (unit.opaque) {
+        // The change covers only text, so math and images inside it stay.
+        keptOpaque.push(unit.run);
         unitIndex += 1;
         continue;
       }
-      if (unit.start >= le) break;
       if (unit.end <= le) {
         delPieces.push(unit.run);
         if (!props.b && !props.i && !props.u && !props.s && !props.mono)
@@ -450,9 +462,10 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
     const id = revCtx.nextId();
     if (delPieces.length) {
       const delRuns = delPieces
-        .map(
-          (p) =>
-            `<w:r>${runPropsXml(p)}<w:delText>${esc(p.text)}</w:delText></w:r>`
+        .map((p) =>
+          p.br
+            ? renderTextRun(p)
+            : `<w:r>${runPropsXml(p)}<w:delText xml:space="preserve">${esc(p.text)}</w:delText></w:r>`
         )
         .join("");
       out.push(
@@ -462,7 +475,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
     if (rev.suggestion) {
       const lines = rev.suggestion.split("\n");
       const insRun = (line) =>
-        `<w:r>${runPropsXml(props)}<w:t>${esc(line)}</w:t></w:r>`;
+        `<w:r>${runPropsXml(props)}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`;
       out.push(
         `<w:ins w:id="${id}" w:author="${escAttr(revCtx.author)}" w:date="${escAttr(revCtx.date)}">${insRun(lines[0])}</w:ins>`
       );
@@ -472,6 +485,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
         );
       }
     }
+    out.push(...keptOpaque.map(renderTextRun));
   }
 
   emitUntil(Infinity);
@@ -485,7 +499,7 @@ function renderParagraphTracked(paragraph, runs, revCtx) {
 
 function buildContentTypes(media) {
   const defaults = [
-    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package/relationships+xml"/>',
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
     '<Default Extension="xml" ContentType="application/xml"/>',
   ];
   if (media.some((m) => m.ext === "png")) {

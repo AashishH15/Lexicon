@@ -22,6 +22,219 @@ vi.mock("../api.js", async (importOriginal) => {
   };
 });
 
+describe("OnboardingModal keyboard access", () => {
+  let container;
+  let root;
+  let outside;
+  let onFinish;
+
+  const dialog = () => container.querySelector('[role="dialog"]');
+  const buttonByText = (text) =>
+    Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes(text),
+    );
+
+  async function press(key, init = {}) {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    await act(async () => {
+      document.activeElement.dispatchEvent(event);
+    });
+    return event;
+  }
+
+  async function click(button) {
+    await act(async () => {
+      button.click();
+    });
+  }
+
+  beforeEach(async () => {
+    api.getGpuPackages.mockResolvedValue({ packages: [] });
+    localStorage.clear();
+    outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    onFinish = vi.fn();
+    await act(async () => {
+      root.render(<OnboardingModal onClose={vi.fn()} onFinish={onFinish} />);
+    });
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    outside.remove();
+    vi.clearAllMocks();
+  });
+
+  it("moves focus into the dialog on open and on every step change", async () => {
+    expect(document.activeElement).toBe(dialog());
+
+    buttonByText("Continue").focus();
+    await click(buttonByText("Continue"));
+    expect(container.textContent).toContain("Step 2 of 5");
+    expect(document.activeElement).toBe(dialog());
+  });
+
+  it("wraps Tab and Shift+Tab inside the dialog", async () => {
+    const first = container.querySelector('[title="Skip onboarding"]');
+    const last = buttonByText("Continue");
+
+    last.focus();
+    expect((await press("Tab")).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    await press("Tab", { shiftKey: true });
+    expect(document.activeElement).toBe(last);
+
+    dialog().focus();
+    await press("Tab", { shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it("leaves Tab to the browser between controls inside the dialog", async () => {
+    await click(buttonByText("Continue"));
+    buttonByText("Back").focus();
+    expect((await press("Tab")).defaultPrevented).toBe(false);
+  });
+
+  it("pulls focus back when it has escaped the dialog", async () => {
+    outside.focus();
+    await press("Tab");
+    expect(document.activeElement).toBe(
+      container.querySelector('[title="Skip onboarding"]'),
+    );
+  });
+
+  it("closes without the sample draft on Escape", async () => {
+    await press("Escape");
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledWith(
+      expect.objectContaining({ loadSample: false }),
+    );
+    expect(localStorage.getItem("lexicon:aiSetupDone")).toBe("true");
+  });
+
+  it("yields Escape and Tab to a dialog opened on top of it", async () => {
+    const nested = document.createElement("div");
+    nested.setAttribute("role", "dialog");
+    const nestedButton = document.createElement("button");
+    nested.appendChild(nestedButton);
+    dialog().appendChild(nested);
+
+    await press("Escape");
+    expect(onFinish).not.toHaveBeenCalled();
+
+    await press("Tab");
+    expect(document.activeElement).toBe(nestedButton);
+    nested.remove();
+  });
+
+  it("closes only the language list on the first Escape", async () => {
+    await click(buttonByText("Continue"));
+    const trigger = buttonByText("English");
+    await click(trigger);
+    const search = container.querySelector(
+      'input[placeholder="Search languages..."]',
+    );
+    search.focus();
+
+    await press("Escape");
+    expect(
+      container.querySelector('input[placeholder="Search languages..."]'),
+    ).toBeNull();
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+
+    await press("Escape");
+    expect(onFinish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("OnboardingModal Step 4 actions", () => {
+  let container;
+  let root;
+
+  const buttonByText = (text) =>
+    Array.from(container.querySelectorAll("button")).find((b) =>
+      b.textContent.includes(text),
+    );
+
+  async function openStep4() {
+    await act(async () => {
+      root.render(<OnboardingModal onClose={vi.fn()} onFinish={vi.fn()} />);
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        buttonByText("Continue").click();
+      });
+    }
+    expect(container.textContent).toContain("Step 4 of 5");
+  }
+
+  function expectOutsideScrollArea(label) {
+    const button = buttonByText(label);
+    expect(button, label).toBeTruthy();
+    expect(button.closest('[role="dialog"]'), label).not.toBeNull();
+    expect(button.closest(".lex-scroll"), label).toBeNull();
+  }
+
+  beforeEach(() => {
+    api.getGpuPackages.mockResolvedValue({ packages: [] });
+    localStorage.clear();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => {
+      root.unmount();
+    });
+    container.remove();
+    vi.clearAllMocks();
+  });
+
+  it("keeps Back, Skip and Download visible outside the scrolling body", async () => {
+    await openStep4();
+    for (const label of ["Back", "Skip AI Setup", "Download & Enable Lex"]) {
+      expectOutsideScrollArea(label);
+    }
+
+    await act(async () => {
+      buttonByText("Back").click();
+    });
+    expect(container.textContent).toContain("Step 3 of 5");
+    expect(buttonByText("Skip AI Setup")).toBeUndefined();
+  });
+
+  it("keeps Continue visible outside the scrolling body when a model is ready", async () => {
+    const ready = {
+      models_ready: { "2b": true },
+      preference: { backend: "auto", model_key: "2b" },
+      active_backend: "bundled",
+    };
+    api.getAiStatus.mockResolvedValueOnce(ready);
+    await openStep4();
+    expectOutsideScrollArea("Continue");
+
+    await act(async () => {
+      buttonByText("Continue").click();
+    });
+    expect(container.textContent).toContain("Step 5 of 5");
+  });
+});
+
 describe("OnboardingModal Dynamic GPU Acceleration Step", () => {
   let container;
   let root;

@@ -32,6 +32,7 @@ export default function LanguageDropdown({ options, value, onChange }) {
   const [search, setSearch] = useState("");
   const containerRef = useRef(null);
   const searchInputRef = useRef(null);
+  const triggerRef = useRef(null);
 
   const selected = options.find((item) => item.code === value);
 
@@ -62,9 +63,19 @@ export default function LanguageDropdown({ options, value, onChange }) {
       .map((row) => row.item);
   }, [options, search]);
 
+  // Stop propagation so Escape closes the list and not the dialog around it.
+  function handleKeyDown(event) {
+    if (!open || event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+
   return (
-    <div ref={containerRef} className="relative w-full">
+    <div ref={containerRef} className="relative w-full" onKeyDown={handleKeyDown}>
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((current) => !current)}
         className="flex w-full items-center justify-between rounded-xl border border-hairline bg-canvas px-3.5 py-2.5 font-sans text-sm text-ink outline-none transition-colors hover:border-muted focus:border-ink"

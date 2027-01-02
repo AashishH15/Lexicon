@@ -44,7 +44,21 @@ export default function SuggestionCard({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiResult, setAiResult] = useState(null);
   const cardRef = useRef(null);
+  const matchStateKey = `${match.id}::${match.sentence || ""}`;
+  const currentKeyRef = useRef(matchStateKey);
+  const [stateKey, setStateKey] = useState(matchStateKey);
   useEffect(() => { setEntered(true); }, []);
+  useEffect(() => { currentKeyRef.current = matchStateKey; }, [matchStateKey]);
+
+  // This state belongs to one match and one version of its sentence. Reset it
+  // during render so a different match never paints with the collapsed
+  // slide-out style, and a rewrite of an older sentence cannot undo a fix.
+  if (stateKey !== matchStateKey) {
+    setStateKey(matchStateKey);
+    setExiting(false);
+    setAiLoading(false);
+    setAiResult(null);
+  }
 
   const isPassive =
     match.category === "Prose Style" &&
@@ -62,6 +76,7 @@ export default function SuggestionCard({
       match.sentence,
       isPassive ? "activeVoice" : "prose",
     );
+    if (currentKeyRef.current !== matchStateKey) return;
     setAiLoading(false);
     if (result) setAiResult(result);
   }

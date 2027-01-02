@@ -463,10 +463,10 @@ test.describe("Frontend Import, Export & Print Pipelines", () => {
     const files = readZipEntries(await readDownload(await downloadPromise));
     const xml = files.get("word/document.xml")!.toString("utf8");
 
-    expect((xml.match(/<w:delText>teh<\/w:delText>/g) || []).length).toBe(2);
-    expect(xml).toContain("<w:t> first</w:t>");
-    expect(xml).toContain("<w:t> second</w:t>");
-    expect(xml).toContain("<w:t>code line</w:t>");
-    expect(xml).not.toContain("<w:delText>code");
+    expect((xml.match(/<w:delText xml:space="preserve">teh<\/w:delText>/g) || []).length).toBe(2);
+    expect(xml).toContain('<w:t xml:space="preserve"> first</w:t>');
+    expect(xml).toContain('<w:t xml:space="preserve"> second</w:t>');
+    expect(xml).toContain('<w:t xml:space="preserve">code line</w:t>');
+    expect(xml).not.toContain('<w:delText xml:space="preserve">code');
   });
 });

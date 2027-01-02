@@ -297,6 +297,7 @@ describe("Settings smart defaults & reset", () => {
       editorWidth: "standard",
       proseScanEnabled: false,
       betaOptIn: false,
+      docxAuthor: "",
       typographyPreset: "current",
       paperTexture: "plain-white",
       readingMode: "off",

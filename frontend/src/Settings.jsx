@@ -155,6 +155,16 @@ LexiconLogo.displayName = "LexiconLogo";
 
 const GITHUB_URL = "https://github.com/AashishH15/Lexicon";
 const RELEASES_URL = `${GITHUB_URL}/releases`;
+const EXTENSION_STORES = [
+  {
+    label: "Chrome Web Store",
+    url: "https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai",
+  },
+  {
+    label: "Firefox Add-ons",
+    url: "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/",
+  },
+];
 const RELEASE_PATH_RE = /^\/aashishh15\/lexicon\/releases(?:\/.*)?$/;
 const UNSAFE_RELEASE_URL_CHARS_RE = /[\u0000-\u001f\u007f\\]/;
 const ENCODED_RELEASE_PATH_TRICK_RE = /%(?:2e|2f|5c)/i;
@@ -226,6 +236,7 @@ export const SETTINGS_DEFAULTS = {
   editorWidth: "standard",
   proseScanEnabled: false,
   betaOptIn: false,
+  docxAuthor: "",
   typographyPreset: "current",
   paperTexture: "plain-white",
   readingMode: "off",
@@ -754,6 +765,7 @@ export default function Settings({
     continueAuto === false &&
     continueIdleSeconds === CONTINUE_IDLE_DEFAULT_SECONDS &&
     continueTemperature === CONTINUE_TEMPERATURE_DEFAULT &&
+    docxAuthor.trim() === SETTINGS_DEFAULTS.docxAuthor &&
     typographyPreset === SETTINGS_DEFAULTS.typographyPreset &&
     paperTexture === SETTINGS_DEFAULTS.paperTexture &&
     readingMode === SETTINGS_DEFAULTS.readingMode &&
@@ -2867,8 +2879,7 @@ export default function Settings({
                       Use Lexicon in Chrome or Firefox with the browser
                       extension. The Lexicon window does not need to stay open,
                       but the app must keep running in the background.
-                      Official store links will be added when v0.11.0 is the
-                      latest stable release.
+                      Install it from the Chrome Web Store or Firefox Add-ons.
                     </p>
                     <div className="mt-4 border-t border-hairline pt-3.5">
                       <div className="flex items-start justify-between gap-4">
@@ -2944,18 +2955,19 @@ export default function Settings({
                         )}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openExternalUrl(
-                          "https://github.com/AashishH15/Lexicon/releases",
-                        )
-                      }
-                      className="mt-3 flex w-full items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
-                    >
-                      View extension releases
-                      <ArrowSquareOut size={14} className="text-muted" />
-                    </button>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {EXTENSION_STORES.map(({ label, url }) => (
+                        <button
+                          key={url}
+                          type="button"
+                          onClick={() => openExternalUrl(url)}
+                          className="flex flex-1 items-center justify-center gap-2 rounded border border-hairline bg-white py-2.5 font-sans text-sm font-medium text-ink transition-colors hover:border-muted hover:bg-hairline/40"
+                        >
+                          {label}
+                          <ArrowSquareOut size={14} className="text-muted" />
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               )}

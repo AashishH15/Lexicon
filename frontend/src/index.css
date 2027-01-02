@@ -1174,8 +1174,10 @@
     .lex-app-shell[data-paper-texture="warm-cream"] button[role="switch"]:not([aria-checked="true"]),
     .lex-app-shell[data-paper-texture="linen"] button[role="switch"]:not([aria-checked="true"]),
     .lex-app-shell[data-paper-texture="newsprint"] button[role="switch"]:not([aria-checked="true"]) {
-      background-color: var(--lex-surround-color);
-      border-color: var(--lex-surround-color);
+      /* The surround color hides the track on the surround. The border keeps
+         3:1 contrast on all three papers. */
+      background-color: #C9C1B0;
+      border-color: #78716C;
     }
 
     /* Dark Slate only: light ink on the dark page, dark code chips, and

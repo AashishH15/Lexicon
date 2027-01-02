@@ -551,7 +551,7 @@ describe("relocateDeepMatches", () => {
       { id: "deep-0", offset: 0, length: 4, original: "Dogs" },
       { id: "deep-1", offset: 24, length: 4, original: "Dogs" },
     ];
-    const next = relocateDeepMatches(text, matches);
+    const next = relocateDeepMatches(text, matches, { start: 0, end: 0, delta: 0 });
     expect(next.map((match) => match.offset)).toEqual([0, 24]);
   });
 
@@ -561,8 +561,38 @@ describe("relocateDeepMatches", () => {
       { id: "deep-1", offset: 5, length: 4, original: "bark" },
       { id: "deep-2", offset: 30, length: 4, original: "Gone" },
     ];
-    const next = relocateDeepMatches("Dogs! bark loudly today.", matches);
+    const next = relocateDeepMatches("Dogs! bark loudly today.", matches, {
+      start: 4,
+      end: 4,
+      delta: 1,
+    });
     expect(next.map((match) => match.offset)).toEqual([0, 6]);
+  });
+
+  it("stays on its own occurrence of a repeated phrase", () => {
+    const before = "It was written. Teh cat sat. It was written.";
+    const after = before.replace("Teh", "The big old");
+    const start = before.indexOf("Teh");
+    const match = { id: 2, offset: before.lastIndexOf("was written"), length: 11, original: "was written" };
+    const [next] = relocateDeepMatches(after, [match], { start, end: start + 3, delta: 8 });
+    expect(next.offset).toBe(after.lastIndexOf("was written"));
+  });
+
+  it("drops a changed phrase instead of moving it to another occurrence", () => {
+    const before = "It was written. It was written.";
+    const after = "It was written. She wrote it.";
+    const match = { id: 2, offset: before.lastIndexOf("was written"), length: 11, original: "was written" };
+    const edit = { start: 16, end: before.length, delta: after.length - before.length };
+    expect(relocateDeepMatches(after, [match], edit)).toEqual([]);
+  });
+
+  it("finds phrases that survive inside a rewritten sentence", () => {
+    const before = "See teh end. Well teh cat and teh dog.";
+    const after = "See teh end. Here teh small cat met teh dog.";
+    const matches = [18, 30].map((offset, id) => ({ id, offset, length: 3, original: "teh" }));
+    const edit = { start: 13, end: before.length, delta: after.length - before.length };
+    const next = relocateDeepMatches(after, matches, edit);
+    expect(next.map((match) => match.offset)).toEqual([18, 36]);
   });
 });
 
@@ -1236,7 +1266,11 @@ describe("relocateDeepResults", () => {
         ],
       },
     ];
-    const next = relocateDeepResults("Well. She go home now.", list);
+    const next = relocateDeepResults("Well. She go home now.", list, {
+      start: 0,
+      end: 0,
+      delta: 6,
+    });
     expect(next).toHaveLength(1);
     expect(next[0].offset).toBe(6);
     expect(next[0].subsumedMatches).toHaveLength(1);
@@ -1257,16 +1291,58 @@ describe("relocateDeepResults", () => {
         ],
       },
     ];
-    const next = relocateDeepResults("She go home now.", list);
+    const next = relocateDeepResults("She go home now.", list, {
+      start: 11,
+      end: 11,
+      delta: 4,
+    });
     expect(next).toHaveLength(1);
     expect(next[0].offset).toBe(0);
     expect(next[0].subsumedMatches).toHaveLength(1);
     expect(next[0].subsumedMatches[0].original).toBe("go");
   });
 
+  describe("sentence range", () => {
+    const passive = {
+      id: 1,
+      offset: 11,
+      length: 11,
+      original: "was written",
+      sentence: "The report was written by her.",
+      sentenceOffset: 0,
+      sentenceLength: 30,
+    };
+
+    it("moves with the match and follows an edited sentence", () => {
+      const text = "Added words. The long report was written by her.";
+      const [next] = relocateDeepResults(text, [passive], { start: 0, end: 4, delta: 18 });
+      const { sentence, sentenceOffset, sentenceLength } = next;
+      expect(sentence).toBe("The long report was written by her.");
+      expect(text.slice(sentenceOffset, sentenceOffset + sentenceLength)).toBe(sentence);
+    });
+
+    it("moves for covered matches too", () => {
+      const text = "Added words. The report was written by her.";
+      const [next] = relocateDeepResults(text, [
+        { id: 2, offset: 0, length: 30, original: passive.sentence, subsumedMatches: [passive] },
+      ], { start: 0, end: 0, delta: 13 });
+      expect(next.subsumedMatches[0].sentenceOffset).toBe("Added words. ".length);
+    });
+
+    it("is dropped when the new sentence holds a hidden node", () => {
+      const text = "The law was written by her.";
+      const map = Array.from(text, (_, i) => (i < 8 ? i + 1 : i + 2));
+      const [next] = relocateDeepResults(text, [passive], { start: 4, end: 10, delta: -3 }, map);
+      expect(next.offset).toBe(8);
+      expect(next.sentence).toBeUndefined();
+      expect(next.sentenceOffset).toBeUndefined();
+      expect(next.sentenceLength).toBeUndefined();
+    });
+  });
+
   it("leaves matches without covered spans alone", () => {
     const list = [{ id: "deep-0", offset: 0, length: 3, original: "abc" }];
-    expect(relocateDeepResults("abc", list)).toEqual(list);
+    expect(relocateDeepResults("abc", list, { start: 0, end: 0, delta: 0 })).toEqual(list);
   });
 });
 

@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from "vitest";
 import JSZip from "jszip";
+import { Editor } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
 import { buildDocx, buildPlainText } from "../docxExport.js";
+import { buildTextWithMap } from "../grammarHighlight.js";
 
 const PNG_1PX =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
@@ -60,13 +63,28 @@ describe("buildPlainText", () => {
     );
   });
 
-  it("skips math, images, and <br> but keeps newline boundaries", () => {
+  it("skips math and images but keeps <br> and block newlines", () => {
     const html =
       '<p>Line one<br>Line two <span data-type="inline-math" data-latex="E = mc^2">x</span>.</p>' +
       '<div data-type="block-math" data-latex="a+b"></div>' +
       '<p><img src="data:image/png;base64,AA"></p>' +
       "<p>After.</p>";
-    expect(buildPlainText(html)).toBe("Line oneLine two .\nAfter.");
+    expect(buildPlainText(html)).toBe("Line one\nLine two .\nAfter.");
+  });
+
+  it.each([
+    "<p>One<br>two</p><p>Three</p>",
+    "<p>One<br><br>two</p>",
+    "<p><br>One</p>",
+    "<p>One<br></p><p>Two</p>",
+    "<p><strong>One<br>two</strong> three</p>",
+    "<ul><li><p>One<br>two</p></li><li><p>Three</p></li></ul>",
+  ])("matches buildTextWithMap for line breaks in %s", (html) => {
+    const editor = new Editor({ extensions: [StarterKit], content: html });
+    expect(buildPlainText(editor.getHTML())).toBe(
+      buildTextWithMap(editor.state.doc).text
+    );
+    editor.destroy();
   });
 });
 
@@ -84,6 +102,23 @@ describe("buildDocx — structure", () => {
     expect(files["word/styles.xml"]).toBeTruthy();
     expect(files["word/numbering.xml"]).toBeTruthy();
     expect(files["word/_rels/document.xml.rels"]).toBeTruthy();
+  });
+
+  it("declares a valid type/subtype for every part", async () => {
+    const { files } = await loadDocx(
+      await buildDocx({
+        html: `<p>Hi</p><p><img src="data:image/png;base64,${PNG_1PX}"></p>`,
+      })
+    );
+    const contentTypes = files["[Content_Types].xml"];
+    const declared = [...contentTypes.matchAll(/ContentType="([^"]*)"/g)];
+    expect(declared.length).toBeGreaterThan(0);
+    for (const [, type] of declared) {
+      expect(type).toMatch(/^[\w.+-]+\/[\w.+-]+$/);
+    }
+    expect(contentTypes).toContain(
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+    );
   });
 
   it("produces well-formed XML in every part", async () => {
@@ -111,8 +146,8 @@ describe("buildDocx — structure", () => {
     expect(doc).toContain("<w:tbl>");
     expect(doc).toContain("<w:tr>");
     expect(doc).toContain("<w:tc>");
-    expect(doc).toContain("<w:t>Chapter</w:t>");
-    expect(doc).toContain("<w:t>const x = 1;</w:t>");
+    expect(doc).toContain('<w:t xml:space="preserve">Chapter</w:t>');
+    expect(doc).toContain('<w:t xml:space="preserve">const x = 1;</w:t>');
   });
 });
 
@@ -135,8 +170,8 @@ describe("buildDocx — tracked changes", () => {
     const insMatches = [...doc.matchAll(/<w:ins /g)];
     expect(delMatches.length).toBe(1);
     expect(insMatches.length).toBe(1);
-    expect(doc).toContain("<w:delText>dog</w:delText>");
-    expect(doc).toContain("<w:t>hound</w:t>");
+    expect(doc).toContain('<w:delText xml:space="preserve">dog</w:delText>');
+    expect(doc).toContain('<w:t xml:space="preserve">hound</w:t>');
     expect(doc).toContain('w:author="Lex"');
     expect(doc).toMatch(/w:date="\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"/);
     const delIds = [...doc.matchAll(/<w:del w:id="(\d+)"/g)].map((m) => m[1]);
@@ -155,13 +190,13 @@ describe("buildDocx — tracked changes", () => {
     });
     const { files } = await loadDocx(blob);
     const doc = files["word/document.xml"];
-    const delIndex = doc.indexOf("<w:delText>dog</w:delText>");
-    const catIndex = doc.indexOf("<w:t>The cat sat.</w:t>");
+    const delIndex = doc.indexOf('<w:delText xml:space="preserve">dog</w:delText>');
+    const catIndex = doc.indexOf('<w:t xml:space="preserve">The cat sat.</w:t>');
     const secondParagraph = doc.indexOf("<w:p>", doc.indexOf("</w:p>"));
     expect(delIndex).toBeGreaterThan(catIndex);
     expect(delIndex).toBeGreaterThan(secondParagraph);
-    expect(doc).toContain("<w:t>The </w:t>");
-    expect(doc).not.toContain("<w:delText>cat</w:delText>");
+    expect(doc).toContain('<w:t xml:space="preserve">The </w:t>');
+    expect(doc).not.toContain('<w:delText xml:space="preserve">cat</w:delText>');
   });
 
   it("uses the configured author name", async () => {
@@ -185,7 +220,7 @@ describe("buildDocx — tracked changes", () => {
     const doc = files["word/document.xml"];
     expect(doc).not.toContain("<w:ins");
     expect(doc).not.toContain("<w:del");
-    expect(doc).toContain("<w:t>The dog ran.</w:t>");
+    expect(doc).toContain('<w:t xml:space="preserve">The dog ran.</w:t>');
   });
 
   it("splits multi-paragraph replacements into separate paragraphs", async () => {
@@ -197,8 +232,8 @@ describe("buildDocx — tracked changes", () => {
     const { files } = await loadDocx(blob);
     const doc = files["word/document.xml"];
     expect((doc.match(/<w:ins /g) || []).length).toBe(2);
-    expect(doc).toContain("<w:t>hound</w:t>");
-    expect(doc).toContain("<w:t>fled</w:t>");
+    expect(doc).toContain('<w:t xml:space="preserve">hound</w:t>');
+    expect(doc).toContain('<w:t xml:space="preserve">fled</w:t>');
   });
 
   it("ignores out-of-range and zero-length revisions", async () => {
@@ -213,6 +248,73 @@ describe("buildDocx — tracked changes", () => {
     });
     const { files } = await loadDocx(blob);
     expect((files["word/document.xml"].match(/<w:del /g) || []).length).toBe(1);
+  });
+
+  it("marks the right word after line breaks and keeps the breaks", async () => {
+    const html = "<p>One<br><br>two teh end.</p>";
+    const offset = buildPlainText(html).indexOf("teh");
+    expect(offset).toBe("One\ntwo ".length);
+    const blob = await buildDocx({
+      html,
+      revisions: [{ offset, length: 3, suggestion: "the" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    const xml = files["word/document.xml"];
+    assertWellFormedXml(xml);
+    expect(xml).toContain('<w:delText xml:space="preserve">teh</w:delText>');
+    expect(xml).toContain(
+      '<w:t xml:space="preserve">One</w:t></w:r><w:r><w:br/></w:r><w:r><w:br/></w:r><w:r><w:t xml:space="preserve">two </w:t>'
+    );
+  });
+
+  it("keeps both breaks when the change starts right after them", async () => {
+    const blob = await buildDocx({
+      html: "<p>One<br><br>teh end.</p>",
+      revisions: [{ offset: 4, length: 3, suggestion: "the" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toMatch(
+      /<w:r><w:br\/><\/w:r><w:r><w:br\/><\/w:r><w:del /
+    );
+  });
+
+  it.each([
+    ["directly after the change", "<p>teh[] end</p>", "the", "ins>[] end"],
+    ["directly before the change", "<p>[]teh end</p>", "the", "[]<del"],
+    ["inside the changed range", "<p>te[]h end</p>", "the", "ins>[] end"],
+    ["after a removal", "<p>teh[] end</p>", "", "del>[] end"],
+  ])("keeps math and images %s", async (_, html, suggestion, expected) => {
+    for (const node of [
+      '<span data-type="inline-math" data-latex="x"></span>',
+      '<img src="https://example.com/a.png">',
+    ]) {
+      const blob = await buildDocx({
+        html: html.replace("[]", node),
+        revisions: [{ offset: 0, length: 3, suggestion }],
+        trackChanges: true,
+      });
+      const { files } = await loadDocx(blob);
+      const outline = files["word/document.xml"]
+        .replace(/\\\(x\\\)|\[image\]/g, "[]")
+        .replace(/<(\/?)w:(ins|del)\b[^>]*>/g, "<$1$2>")
+        .replace(/<\/?w:[^>]*>/g, "");
+      expect(outline).toContain(expected);
+      expect(outline).toContain("<del>teh</del>");
+    }
+  });
+
+  it("tracks a break inside a deleted range as a break", async () => {
+    const blob = await buildDocx({
+      html: "<p>One<br>two end.</p>",
+      revisions: [{ offset: 0, length: 7, suggestion: "Both" }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toContain(
+      '<w:delText xml:space="preserve">One</w:delText></w:r><w:r><w:br/></w:r><w:r><w:delText xml:space="preserve">two</w:delText></w:r></w:del>'
+    );
   });
 
   it("keeps tracked changes aligned around code blocks without mutating code", async () => {
@@ -235,15 +337,50 @@ describe("buildDocx — tracked changes", () => {
     assertWellFormedXml(doc);
     expect((doc.match(/<w:del /g) || []).length).toBe(2);
     expect((doc.match(/<w:ins /g) || []).length).toBe(2);
-    expect((doc.match(/<w:delText>teh<\/w:delText>/g) || []).length).toBe(2);
-    expect(doc).toContain("<w:t> first</w:t>");
-    expect(doc).toContain("<w:t> second</w:t>");
-    expect(doc).toContain("<w:t>code line</w:t>");
-    expect(doc).not.toContain("<w:delText>code");
+    expect((doc.match(/<w:delText xml:space="preserve">teh<\/w:delText>/g) || []).length).toBe(2);
+    expect(doc).toContain('<w:t xml:space="preserve"> first</w:t>');
+    expect(doc).toContain('<w:t xml:space="preserve"> second</w:t>');
+    expect(doc).toContain('<w:t xml:space="preserve">code line</w:t>');
+    expect(doc).not.toContain('<w:delText xml:space="preserve">code');
   });
 });
 
 describe("buildDocx — content mapping", () => {
+  it("preserves spaces at the edges of every text run", async () => {
+    const html = "<p>Hello <strong>bold</strong> teh  end</p>";
+    const offset = buildPlainText(html).indexOf("teh ");
+    const blob = await buildDocx({
+      html,
+      revisions: [{ offset, length: 4, suggestion: "the " }],
+      trackChanges: true,
+    });
+    const { files } = await loadDocx(blob);
+    const doc = new DOMParser().parseFromString(files["word/document.xml"], "text/xml");
+    const runs = [
+      ...doc.getElementsByTagName("w:t"),
+      ...doc.getElementsByTagName("w:delText"),
+    ];
+    expect(runs.map((run) => run.textContent)).toEqual([
+      "Hello ",
+      "bold",
+      " ",
+      "the ",
+      " end",
+      "teh ",
+    ]);
+    for (const run of runs) {
+      expect(run.getAttribute("xml:space"), run.textContent).toBe("preserve");
+    }
+  });
+
+  it("exports a line break as a Word line break", async () => {
+    const blob = await buildDocx({ html: "<p>One<br>two</p>" });
+    const { files } = await loadDocx(blob);
+    expect(files["word/document.xml"]).toContain(
+      '<w:t xml:space="preserve">One</w:t></w:r><w:r><w:br/></w:r><w:r><w:t xml:space="preserve">two</w:t>'
+    );
+  });
+
   it("renders math as LaTeX text and skips it in plain text", async () => {
     const html =
       '<p>Mass <span data-type="inline-math" data-latex="E = mc^2">m</span>.</p>' +
@@ -267,9 +404,9 @@ describe("buildDocx — content mapping", () => {
     const { files } = await loadDocx(blob);
     const doc = files["word/document.xml"];
     expect(doc).toContain("☑ ");
-    expect(doc).toContain("<w:t>Done</w:t>");
+    expect(doc).toContain('<w:t xml:space="preserve">Done</w:t>');
     expect(doc).toContain("☐ ");
-    expect(doc).toContain("<w:t>TODO</w:t>");
+    expect(doc).toContain('<w:t xml:space="preserve">TODO</w:t>');
   });
 
   it("embeds base64 images as media and placeholders for remote ones", async () => {

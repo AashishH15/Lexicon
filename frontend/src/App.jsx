@@ -185,6 +185,7 @@ import {
   findErrorAt,
   grammarPluginKey,
 } from "./grammarHighlight.js";
+import { assignMatchIds, spansHiddenNode } from "./grammarMatches.js";
 import {
   checkProseQuality,
   extractSentenceContext,
@@ -326,8 +327,8 @@ const SAMPLE_DOC_HTML = `
 <h2>Inline Proofreading & Grammar</h2>
 <p>They is going to love how fast Lexicon proofreads your text. There are many error in this draft, and the color and colour of the text looks great. She receive the document yesterday. Try clicking on any flagged red text to view suggestions in the Review panel on the right.</p>
 <h2>Mathematical Expressions</h2>
-<p>Lexicon support inline and block LaTeX math rendering. For example, Einstein's mass-energy equivalence is $E = mc^2$, and the quadratic formula is:</p>
-<p>$$x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}$$</p>
+<p>Lexicon support inline and block LaTeX math rendering. For example, Einstein's mass-energy equivalence is <span data-type="inline-math" data-latex="E = mc^2"></span>, and the quadratic formula is:</p>
+<div data-type="block-math" data-latex="x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"></div>
 <h2>AI Writing Assistant (Lex)</h2>
 <p>Highlight any sentence or paragraph to rewrites it, adjust tone, or makes it concise using Lex, your local AI writing companion.</p>
 `;
@@ -368,10 +369,9 @@ function loadLineSpacing() {
 
 function loadDocxAuthor() {
   try {
-    const saved = localStorage.getItem(docxAuthorKey);
-    return saved != null && saved !== "" ? saved : "";
+    return localStorage.getItem(docxAuthorKey) ?? SETTINGS_DEFAULTS.docxAuthor;
   } catch {
-    return "";
+    return SETTINGS_DEFAULTS.docxAuthor;
   }
 }
 
@@ -2014,6 +2014,9 @@ export default function App() {
       const id = findErrorAt(editor, editor.state.selection.from);
       activeErrorRef.current = id;
       setActiveErrorId(id);
+      // The matches still hold their old positions while a suggestion applies.
+      // The accept handler redraws the squiggles after it moves them.
+      if (proofreadApplyRef.current) return;
       // Re-emphasize the squiggle under the caret so the user can see which
       // suggestion Ctrl/Cmd+Alt+A / +D will target.
       setGrammarMatches((current) => {
@@ -2146,6 +2149,14 @@ export default function App() {
       sentence = extractSentenceContext(text, match.offset).text;
     }
     return `${match.message}::${original}::${sentence}`;
+  }
+
+  function matchIdentityKey(match, text) {
+    return [
+      matchKey(match, text),
+      match.replacements?.[0] ?? "",
+      match.engine || "",
+    ].join("::");
   }
 
   function validateDictionarySnapshot(snapshot) {
@@ -2313,7 +2324,13 @@ export default function App() {
     next = next.filter(
       (match) => !dismissedKeysRef.current.has(matchKey(match, snapshot.text)),
     );
-    const numbered = next.map((match, index) => ({ ...match, id: `deep-${index}` }));
+    const numbered = assignMatchIds(
+      next.map((match) => ({
+        ...match,
+        identityKey: matchIdentityKey(match, snapshot.text),
+      })),
+      deepMatchesRef.current,
+    );
     setDeepMatches(numbered);
     deepMatchesRef.current = numbered;
     renderModeDecorations();
@@ -2421,11 +2438,15 @@ export default function App() {
       const prose = proseScanEnabled ? checkProseQuality(snapshot.text) : [];
       for (const pm of prose) {
         const ctx = extractSentenceContext(snapshot.text, pm.offset);
+        // A rewrite replaces the whole sentence. Without one, the card offers
+        // no rewrite, so an equation in the sentence stays in the document.
+        if (spansHiddenNode(snapshot.map, ctx)) continue;
         pm.sentence = ctx.text;
         pm.sentenceOffset = ctx.offset;
         pm.sentenceLength = ctx.length;
       }
       baselineMatches = [...rawBase, ...prose]
+        .filter((m) => !spansHiddenNode(snapshot.map, m))
         .filter((m) => !dismissedKeysRef.current.has(matchKey(m, snapshot.text)))
         .map((m, i) => ({
           ...m,
@@ -2614,19 +2635,27 @@ export default function App() {
       const proseMatches = proseScanEnabled ? checkProseQuality(text) : [];
       for (const pm of proseMatches) {
         const ctx = extractSentenceContext(text, pm.offset);
+        // A rewrite replaces the whole sentence. Without one, the card offers
+        // no rewrite, so an equation in the sentence stays in the document.
+        if (spansHiddenNode(currentSnapshot.map, ctx)) continue;
         pm.sentence = ctx.text;
         pm.sentenceOffset = ctx.offset;
         pm.sentenceLength = ctx.length;
       }
       const allRaw = [...rawMatches, ...proseMatches];
-      const matches = allRaw
-        .filter((match) => !dismissedKeysRef.current.has(matchKey(match, text)))
-        .map((match, i) => ({
-          ...match,
-          id: i,
-          original: text.slice(match.offset, match.offset + match.length),
-          category: match.category || categoryLabel(match),
-        }));
+      const matches = assignMatchIds(
+        allRaw
+          .filter((match) => !spansHiddenNode(currentSnapshot.map, match))
+          .filter((match) => !dismissedKeysRef.current.has(matchKey(match, text)))
+          .map((match) => ({
+            ...match,
+            identityKey: matchIdentityKey(match, text),
+            original: text.slice(match.offset, match.offset + match.length),
+            category: match.category || categoryLabel(match),
+          })),
+        matchesRef.current,
+      );
+      matchesRef.current = matches;
       setGrammarMatches(matches);
       applyGrammarDecorations(
         editor,
@@ -2649,11 +2678,25 @@ export default function App() {
     }
   }
 
-  function handleApplySuggestion(match, replacement) {
+  // The re-check that follows can finish before React commits the new list.
+  // Drop the id now so the re-check cannot give it to an identical match.
+  function forgetGrammarMatch(id) {
+    matchesRef.current = matchesRef.current.filter((match) => match.id !== id);
+  }
+
+  function handleApplySuggestion(clickedMatch, replacement) {
     if (!editor) {
       return;
     }
     const isDeep = activeToolRef.current === DEEP_PROOFREAD_TOOL;
+    // The card slides out before it applies. Another accept can move or replace
+    // this match in that time. An old position would overwrite other text.
+    const matches = isDeep ? deepMatchesRef.current : matchesRef.current;
+    const match = matches.find((m) => m.id === clickedMatch.id);
+    if (!match) {
+      return;
+    }
+    const previousLength = buildTextWithMap(editor.state.doc).text.length;
     if (isDeep) {
       deepApplyRef.current = true;
     }
@@ -2691,32 +2734,30 @@ export default function App() {
         proofreadApplyRef.current = false;
       }
     }
-    setGrammarMatches((current) => {
-      const next = current.filter((m) => m.id !== match.id);
-      if (next.length === 0) {
-        setActiveErrorId(null);
-        activeErrorRef.current = null;
-      }
-      return next;
-    });
     setHoveredError(null);
+    const fresh = buildTextWithMap(editor.state.doc);
+    const [start, length] = shouldReplaceSentence(match)
+      ? [match.sentenceOffset, match.sentenceLength]
+      : [match.offset, match.length];
+    // Relocate covered matches too, so a later dismiss restores
+    // spans that still locate.
+    const next = relocateDeepResults(
+      fresh.text,
+      matches.filter((m) => m.id !== match.id),
+      { start, end: start + length, delta: fresh.text.length - previousLength },
+      fresh.map,
+    );
+    if (next.length === 0) {
+      setActiveErrorId(null);
+      activeErrorRef.current = null;
+    }
     if (isDeep) {
-      const fresh = buildTextWithMap(editor.state.doc);
-      // Relocate covered matches too, so a later dismiss restores
-      // spans that still locate. Then chain one verification pass
-      // when fixes just emptied the list and auto re-check is on.
-      const next = relocateDeepResults(
-        fresh.text,
-        deepMatchesRef.current.filter((m) => m.id !== match.id),
-      );
       setDeepMatches(next);
       deepMatchesRef.current = next;
       deepSnapshotRef.current = fresh;
-      if (next.length === 0) {
-        setActiveErrorId(null);
-        activeErrorRef.current = null;
-      }
       renderModeDecorations();
+      // Chain one verification pass when fixes just emptied the list
+      // and auto re-check is on.
       if (
         shouldAutoRecheck({
           enabled: autoRecheckRef.current,
@@ -2728,25 +2769,39 @@ export default function App() {
       }
       return;
     }
+    // The key holds the sentence, which this edit can change. Refresh it so the
+    // re-check keeps the id that a pending click uses.
+    const remaining = next.map((m) => ({
+      ...m,
+      identityKey: matchIdentityKey(m, fresh.text),
+    }));
+    matchesRef.current = remaining;
+    setGrammarMatches(remaining);
+    renderModeDecorations();
     runGrammarCheck();
   }
 
   function rememberDismissed(match, text = null) {
     const key = matchKey(match, text);
-    setDismissedKeys((current) => {
-      if (current.has(key)) {
-        return current;
-      }
-      const next = new Set(current);
-      next.add(key);
-      saveDismissedKeys(next);
-      dismissedKeysRef.current = next;
-      return next;
-    });
+    if (dismissedKeysRef.current.has(key)) {
+      return;
+    }
+    // The re-check that follows can finish before React renders, so it must
+    // see this key now.
+    const next = new Set(dismissedKeysRef.current).add(key);
+    dismissedKeysRef.current = next;
+    saveDismissedKeys(next);
+    setDismissedKeys(next);
   }
 
-  function handleDismiss(match) {
+  function handleDismiss(clickedMatch) {
     if (!editor) {
+      return;
+    }
+    // The card slides out before it is dismissed. An accept in that time can
+    // move this match, and the saved key must hold its current text.
+    const match = findVisibleMatch(clickedMatch.id);
+    if (!match) {
       return;
     }
     const { text } = buildTextWithMap(editor.state.doc);
@@ -2768,6 +2823,7 @@ export default function App() {
       setHoveredError(null);
       return;
     }
+    forgetGrammarMatch(match.id);
     setGrammarMatches((current) => {
       const next = current.filter((m) => m.id !== match.id);
       if (next.length === 0) {
@@ -2800,6 +2856,7 @@ export default function App() {
     }
     // Remove this card and re-run so any other occurrences of the word clear.
     dismissError(editor, match.id);
+    forgetGrammarMatch(match.id);
     setGrammarMatches((current) => {
       const remaining = current.filter((m) => m.id !== match.id);
       if (remaining.length === 0) {
@@ -2885,6 +2942,7 @@ export default function App() {
       }
       return;
     }
+    matchesRef.current = [];
     setGrammarMatches([]);
     runGrammarCheck();
   }
@@ -2906,6 +2964,7 @@ export default function App() {
       deepMatchesRef.current = [];
       return;
     }
+    matchesRef.current = [];
     setGrammarMatches([]);
     runGrammarCheck();
   }
@@ -3407,7 +3466,7 @@ export default function App() {
     setEditorWidth(SETTINGS_DEFAULTS.editorWidth);
     setProseScanEnabled(SETTINGS_DEFAULTS.proseScanEnabled);
     setBetaOptIn(SETTINGS_DEFAULTS.betaOptIn);
-    setDocxAuthor("Lex");
+    setDocxAuthor(SETTINGS_DEFAULTS.docxAuthor);
     setTypographyPreset(SETTINGS_DEFAULTS.typographyPreset);
     setPaperTexture(SETTINGS_DEFAULTS.paperTexture);
     setReadingMode(SETTINGS_DEFAULTS.readingMode);
@@ -3541,7 +3600,12 @@ export default function App() {
       // Accept / dismiss the suggestion under the caret when one is active,
       // otherwise fall back to the first card in the stream. Values are read
       // through refs so this handler never acts on a stale closure.
-      const matches = matchesRef.current;
+      const matches =
+        activeToolRef.current === DEEP_PROOFREAD_TOOL
+          ? deepMatchesRef.current
+          : matchesRef.current;
+      // A running deep scan hides its cards, so there is nothing to act on.
+      if (deepRunningRef.current) return;
       const activeId = activeErrorRef.current;
       const suggestionTarget =
         (activeId != null && matches.find((m) => m.id === activeId)) ||
@@ -3566,7 +3630,9 @@ export default function App() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [editor, settingsOpen, shortcuts]);
+    // No dependency list: the commands above read state such as the AI status,
+    // and a handler from an earlier render would act on old values.
+  });
 
   // Express gate. External servers skip the Light tier check.
   // Bundled tiers need Standard (2b) or Quality for the JSON task.
@@ -5311,6 +5377,9 @@ export default function App() {
               if (loadSample && editor) {
                 editor.commands.setContent(SAMPLE_DOC_HTML);
                 setTimeout(() => {
+                  // The Review panel shows cards only while a tool is active.
+                  setActiveTool("Proofread");
+                  setUserResolvedAll(false);
                   runGrammarCheck(false, null, true, selectedLanguage ?? language);
                 }, 150);
               }

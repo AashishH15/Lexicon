@@ -60,6 +60,49 @@ function renderCard(matchOverrides = {}, propOverrides = {}) {
   return props;
 }
 
+describe("SuggestionCard match identity", () => {
+  it("clears the slide-out state when the card receives a different match", () => {
+    renderCard({ id: "m1" });
+    act(() => {
+      container.querySelector("button[aria-label='Dismiss suggestion']").click();
+    });
+    expect(container.querySelector("li").className).toContain("lex-card-slide-out");
+
+    renderCard({ id: "m2", original: "teh", replacements: ["the"] });
+    expect(container.querySelector("li").className).not.toContain("lex-card-slide-out");
+  });
+
+  it("drops an AI rewrite that resolves after the card moved to a different match", async () => {
+    let resolveRewrite;
+    const onAiRewrite = vi.fn(
+      () => new Promise((resolve) => {
+        resolveRewrite = resolve;
+      }),
+    );
+    const prose = {
+      category: "Prose Style",
+      message: "Wordy sentence.",
+      replacements: [],
+    };
+    renderCard({ ...prose, id: "m1", sentence: "First sentence." }, { onAiRewrite });
+    act(() => {
+      container
+        .querySelector("button[aria-label='Rewrite prose suggestion with Lex']")
+        .click();
+    });
+
+    renderCard({ ...prose, id: "m2", sentence: "Second sentence." }, { onAiRewrite });
+    await act(async () => {
+      resolveRewrite("Rewrite of the first sentence.");
+    });
+
+    expect(container.textContent).not.toContain("Rewrite of the first sentence.");
+    expect(
+      container.querySelector("button[aria-label='Rewrite prose suggestion with Lex']").disabled,
+    ).toBe(false);
+  });
+});
+
 describe("SuggestionCard Add to Dictionary button", () => {
   it("renders a visible full-width secondary button outside the primary action row", () => {
     renderCard();

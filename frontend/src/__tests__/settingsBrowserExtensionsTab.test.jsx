@@ -196,6 +196,40 @@ describe("Settings Browser Extensions tab", () => {
     expect(api.getExtensionPairingStatus).toHaveBeenCalledTimes(2);
   });
 
+  it("opens the live Chrome and Firefox store listings", async () => {
+    await act(async () => {
+      root.render(
+        <Settings {...settingsProps({ focusSettingKey: "browser-extensions" })} />,
+      );
+    });
+    await flushPromises();
+
+    const card = container.querySelector(
+      '[data-setting-key="browser-extensions"]',
+    );
+    expect(card.textContent).not.toContain("Official store links will be added");
+    expect(card.textContent).not.toContain("View extension releases");
+
+    for (const [label, url] of [
+      [
+        "Chrome Web Store",
+        "https://chromewebstore.google.com/detail/lexicon/mpobgieneiepladgdcdmjneggffjaoai",
+      ],
+      [
+        "Firefox Add-ons",
+        "https://addons.mozilla.org/en-US/firefox/addon/lexicon-writer/",
+      ],
+    ]) {
+      const button = findButtonByText(label, card);
+      expect(button).toBeDefined();
+      await act(async () => {
+        button.click();
+      });
+      expect(api.openExternalUrl).toHaveBeenLastCalledWith(url);
+    }
+    expect(api.openExternalUrl).toHaveBeenCalledTimes(2);
+  });
+
   it("generates and revokes a pairing code from the Browser Extensions tab", async () => {
     api.getExtensionPairingStatus.mockResolvedValueOnce({ paired: true });
 
