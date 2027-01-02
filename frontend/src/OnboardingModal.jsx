@@ -150,7 +150,7 @@ export default function OnboardingModal({
 
   async function openFeedbackUrl(e) {
     e?.preventDefault?.();
-    const url = "https://discord.gg/nDCedWH3SV";
+    const url = "https://github.com/AashishH15/Lexicon/issues/new/choose";
     try {
       const { openUrl } = await import("@tauri-apps/plugin-opener");
       await openUrl(url);
